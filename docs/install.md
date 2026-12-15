@@ -231,8 +231,16 @@ On a rooted phone, turning the module off is enough.
 ## Logs
 
 Fushicho writes its own log files into its folder inside Discord's files, so you can
-read them on the phone. Without root, turn on [files access](#files-access-optional),
-then in the Files app open **Discord** in the side menu and go to `files/fushicho/logs`:
+read them on the phone. The quickest way to send one:
+
+- In Discord: **Settings › Fushicho › Logs › Share loader log** (or **Share core log**).
+  This opens Android's share sheet with the newest part of the file.
+- In the manager: **Share a Fushicho log from Discord…** opens the system file picker
+  (this needs [files access](#files-access-optional)); choose **Discord** in its side menu,
+  then `files › fushicho › logs`.
+
+Some phones' own Files apps (Samsung's My Files, for example) don't list other apps'
+folders. The system picker the manager opens does. The files in `files/fushicho/logs`:
 
 - `loader.log`: this start of Discord, with the phone, Android and Discord versions.
   `loader.previous.log` is the start before.

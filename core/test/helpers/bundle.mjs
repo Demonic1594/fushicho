@@ -55,6 +55,10 @@ const MODULES = {
       get Alert() { return require(${IDS.alert}); },
       get AccessibilityInfo() { return require(${IDS.accessibility}).default; },
       View: "View", Text: "Text", ScrollView: "ScrollView", Switch: "Switch", Pressable: "Pressable",
+      get Share() {
+        if (__test.options.noShare) return undefined;
+        return { share: function (o) { (__test.shared || (__test.shared = [])).push(o); return Promise.resolve({ action: "sharedAction" }); } };
+      },
     };`,
   [IDS.toastAndroid]: `
     module.exports = { SHORT: 0, LONG: 1, show: function (msg, d) { __test.toasts.push(String(msg)); } };`,

@@ -151,8 +151,50 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Lets the user pick one of Fushicho's log files inside the patched Discord (through Discord's
+     * own files entry in the system file picker, which needs files access) and share it. The
+     * manager never reads Discord's data itself: it only passes on the file the user picked.
+     */
+    private fun pickLogToShare() {
+        AlertDialog.Builder(this).setTitle("Share a Fushicho log")
+            .setMessage("In the file picker, open the side menu and choose Discord, then open files › fushicho › logs " +
+                "and pick loader.log (or core.log, or a crash file).\n\nDiscord only shows up there if it was " +
+                "patched with \"Show Discord's files in the Files app\" on. Logs can contain your user ID and server " +
+                "names: check them before sharing them publicly.")
+            .setPositiveButton("Choose file") { _, _ ->
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                try {
+                    startActivityForResult(intent, REQUEST_LOG)
+                } catch (e: ActivityNotFoundException) {
+                    toast("No file picker is available on this phone.")
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun shareLog(uri: Uri) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri("Fushicho log", uri)
+        try {
+            startActivity(Intent.createChooser(send, "Share log").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (e: Exception) {
+            toast("Could not share the file: ${e.message}")
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_LOG) {
+            if (resultCode == RESULT_OK) data?.data?.let(::shareLog)
+            return
+        }
         if (requestCode != REQUEST_PICK || resultCode != RESULT_OK || data == null) return
         val uris = buildList {
             data.clipData?.let { clip -> for (i in 0 until clip.itemCount) add(clip.getItemAt(i).uri) }
@@ -446,6 +488,7 @@ class MainActivity : Activity() {
         listOf(installButton, filesButton, pendingButton, sigBypass, filesAccess, openButton, uninstallButton,
             button("Get official Discord", ::openPlayStore),
             button("Copy log", ::copyLog),
+            button("Share a Fushicho log from Discord…", ::pickLogToShare),
             button("About & license", ::showAbout)).forEach(column::addView)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
@@ -499,6 +542,7 @@ class MainActivity : Activity() {
     companion object {
         private const val TAG = "FushichoManager"
         private const val REQUEST_PICK = 1
+        private const val REQUEST_LOG = 2
         private const val KEY_AWAITING_PERMISSION = "awaitingInstallPermission"
         private val EXECUTOR = Executors.newSingleThreadExecutor()
         private val STATUS_EXECUTOR = Executors.newSingleThreadExecutor()

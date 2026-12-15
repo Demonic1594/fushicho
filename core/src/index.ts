@@ -38,6 +38,8 @@ const METRO_WAIT_MS = 15000;
 
 const LOG_FILE = "logs/core.log";
 const LOG_FILE_DELAY_MS = 2000;
+/** How much of a log file "Share log" sends: the newest characters, so the share sheet stays fast. */
+const SHARE_LOG_MAX = 60000;
 const LOG_FILE_MAX_FAILURES = 3;
 
 /**
@@ -229,6 +231,34 @@ function main(): void {
     });
   }
 
+  // Shares the end of a log file through Android's share sheet (React Native's Share), or
+  // copies it when Share isn't there, so a log can be sent without a file manager.
+  function shareLog(which: "loader" | "core"): void {
+    const path = which === "loader" ? "logs/loader.log" : LOG_FILE;
+    bridge.call("fs.read", path).then(function (text: unknown): Promise<void> | void {
+      if (typeof text !== "string" || !text) {
+        toast("No " + which + " log yet.");
+        return;
+      }
+      if (text.length > SHARE_LOG_MAX) text = "[... first " + (text.length - SHARE_LOG_MAX) + " characters cut]\n" + text.slice(-SHARE_LOG_MAX);
+      const RN = metro.find(metro.filters.byProps("View", "Text", "ScrollView", "Switch"));
+      const Share = RN && RN.Share;
+      if (Share && typeof Share.share === "function") {
+        return Promise.resolve(Share.share({ message: text, title: "Fushicho " + which + " log" })).then(function () {});
+      }
+      const Clipboard = metro.find(metro.filters.byProps("setString", "getString"));
+      if (Clipboard && typeof Clipboard.setString === "function") {
+        Clipboard.setString(text);
+        toast("Copied the " + which + " log. Paste it where you want to send it.");
+        return;
+      }
+      toast("Fushicho can't share or copy here. The file is files/fushicho/" + path + " in Discord's data.");
+    }).then(undefined, function (e: unknown) {
+      log.error("sharing the " + which + " log failed:", e);
+      toast("Could not share the " + which + " log: " + errorMessage(e));
+    });
+  }
+
   const settingsScope = makeScope("settings");
   const settings = createSettingsUi({
     metro: metro,
@@ -253,6 +283,7 @@ function main(): void {
     setTweak: function (id, on) { tweaks.api.setEnabled(id, on); },
     setPlugin: function (id, on) { plugins.api.setEnabled(id, on); },
     restart: restart,
+    shareLog: shareLog,
   });
 
   // ---------------------------------------------------------------- app.info

@@ -40,7 +40,7 @@ test("the screen renders plugins, tweaks, safe mode and restart; switches work",
   assert.equal(typeof Screen, "function");
   const tree = render(w.T.React.createElement(Screen, null));
   const texts = textsOf(tree);
-  for (const t of ["Fushicho", "Safe mode", "Block tracking", "Start notice", "Block crash reporting", "Demo", "Restart Discord"]) {
+  for (const t of ["Fushicho", "Safe mode", "Block tracking", "Start notice", "Block crash reporting", "Demo", "Share loader log", "Share core log", "Restart Discord"]) {
     assert.ok(texts.includes(t), "missing text " + t + " in " + texts.join(" | "));
   }
   const switches = collectElements(tree).filter((e) => e.type === "Switch");
@@ -52,7 +52,7 @@ test("the screen renders plugins, tweaks, safe mode and restart; switches work",
   switches[1].props.onValueChange(false);
   assert.equal(w.fushicho.tweaks.list()[0].enabled, false);
   // restart button
-  const button = collectElements(tree).find((e) => e.type === "Pressable");
+  const button = collectElements(tree).find((e) => e.type === "Pressable" && e.props.key === "restart");
   button.props.onPress();
   await w.settle();
   assert.equal(w.T.restarts, 1);
@@ -150,3 +150,57 @@ function createWorldNative() {
     bridge: { version: 1 },
   };
 }
+
+function pressByKey(tree, key) {
+  const el = collectElements(tree).find((e) => e.type === "Pressable" && e.props.key === key);
+  assert.ok(el, "no button " + key);
+  el.props.onPress();
+}
+
+function settingsTree(w) {
+  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`)[ROUTE].screen.getComponent();
+  return render(w.T.React.createElement(Screen, null));
+}
+
+test("Share loader log sends the file's text through Android's share sheet", async () => {
+  const w = createWorld().loadCore().boot();
+  await w.settle();
+  w.T.fs["logs/loader.log"] = "loader line 1\nloader line 2\n";
+  pressByKey(settingsTree(w), "log-loader");
+  await w.settle();
+  assert.equal(w.T.shared.length, 1);
+  assert.equal(w.T.shared[0].message, "loader line 1\nloader line 2\n");
+  assert.match(w.T.shared[0].title, /loader log/);
+});
+
+test("Share log sends only the newest part of a long file", async () => {
+  const w = createWorld().loadCore().boot();
+  await w.settle();
+  w.T.fs["logs/loader.log"] = "a".repeat(70000) + "END";
+  pressByKey(settingsTree(w), "log-loader");
+  await w.settle();
+  const msg = w.T.shared[0].message;
+  assert.ok(msg.length < 60100, "length " + msg.length);
+  assert.match(msg, /^\[\.\.\. first \d+ characters cut\]/);
+  assert.ok(msg.endsWith("END"));
+});
+
+test("Share core log with no file yet shows a toast", async () => {
+  const w = createWorld().loadCore().boot();
+  await w.settle();
+  delete w.T.fs["logs/core.log"];
+  pressByKey(settingsTree(w), "log-core");
+  await w.settle();
+  assert.equal((w.T.shared || []).length, 0);
+  assert.ok(w.T.toasts.some((t) => /No core log yet/.test(t)), w.T.toasts.join("|"));
+});
+
+test("Share log copies the text when Android's share sheet isn't there", async () => {
+  const w = createWorld({ options: { noShare: true } }).loadCore().boot();
+  await w.settle();
+  w.T.fs["logs/loader.log"] = "copied text";
+  pressByKey(settingsTree(w), "log-loader");
+  await w.settle();
+  assert.equal((w.T.shared || []).length, 0);
+  assert.ok(w.T.toasts.some((t) => /Copied the loader log|can't share or copy/.test(t)), w.T.toasts.join("|"));
+});

@@ -7,11 +7,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
-First alpha, planned as 0.1.0. Patched and installed on a phone with Discord 357.17;
-not yet confirmed working inside Discord.
+First alpha, planned as 0.1.0. Patched and installed on a phone with Discord 357.17
+on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- Share Fushicho's logs from the phone: **Settings › Fushicho › Logs** in Discord
+  shares `loader.log` or `core.log` through Android's share sheet (copies it when
+  sharing isn't available), and the manager's **Share a Fushicho log from Discord…**
+  shares a log file picked in the system file picker.
 - Loader (Xposed module, Kotlin) that hooks React Native's script loading in
   the Discord Android app and injects the native payload, the core and the
   plugins before Discord's bundle.

@@ -61,6 +61,8 @@ export interface SettingsDeps {
   setTweak(id: string, on: boolean): void;
   setPlugin(id: string, on: boolean): void;
   restart(): void;
+  /** Shares (or copies) one of Fushicho's log files: "loader" or "core". */
+  shareLog?(which: "loader" | "core"): void;
 }
 
 export function createSettingsUi(deps: SettingsDeps) {
@@ -156,6 +158,10 @@ export function createSettingsUi(deps: SettingsDeps) {
         card("Safe mode", [switchRow("safe", "Safe mode", safeNote, s.safeMode, function (v) { deps.setSafeMode(v); rerender(); }, s.safeMode ? COLORS.danger : undefined)]),
         card("Tweaks", tweakRows),
         card("Plugins", pluginRows),
+        card("Logs", deps.shareLog ? [
+          button("log-loader", "Share loader log", function () { deps.shareLog!("loader"); }),
+          button("log-core", "Share core log", function () { deps.shareLog!("core"); }),
+        ] : [h(RN.View, { key: "none", style: { padding: 14 } }, sub("Not available."))]),
         card("App", [button("restart", "Restart Discord", deps.restart)]));
     }
 
