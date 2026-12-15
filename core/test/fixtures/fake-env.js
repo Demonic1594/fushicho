@@ -270,6 +270,14 @@
       if (children.length) p.children = children.length === 1 ? children[0] : children;
       return { $$typeof: "react.element", type: type, props: p };
     },
+    cloneElement: function (el, props) {
+      var p = {};
+      for (var k in el.props) p[k] = el.props[k];
+      if (props) for (var j in props) p[j] = props[j];
+      var children = Array.prototype.slice.call(arguments, 2);
+      if (children.length) p.children = children.length === 1 ? children[0] : children;
+      return { $$typeof: "react.element", type: el.type, props: p };
+    },
     useState: function (initial) {
       return [initial, function () { T.stateUpdates = (T.stateUpdates || 0) + 1; }];
     },

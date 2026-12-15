@@ -29,6 +29,8 @@ import { later } from "../util";
 export const ROUTE = "FUSHICHO_SETTINGS";
 const RENDERER_KEY = "SETTING_RENDERER_CONFIG";
 const TITLE = "Fushicho";
+// Source paths Discord's modules report (see metro.waitForPath).
+const OVERVIEW_PATH = "modules/user_settings/overview/native/SettingsOverviewScreen.tsx";
 
 const COLORS = {
   bg: "#1e1f22",
@@ -69,6 +71,9 @@ export function createSettingsUi(deps: SettingsDeps) {
   const { metro, log, scope } = deps;
   let rowInstalled = false;
   let sectionWarned = false;
+  let overviewPatched = false;
+  let createListPatched = false;
+  let sectionShown = false;
   let installed = false;
   let Screen: any = null;
 
@@ -178,7 +183,10 @@ export function createSettingsUi(deps: SettingsDeps) {
   // ------------------------------------------------------------ the row
   const row = {
     type: "route",
+    parent: null,
+    // Discord renamed title to useTitle (a hook) in 2026; both are given.
     title: function () { return TITLE; },
+    useTitle: function () { return TITLE; },
     screen: { route: ROUTE, getComponent: function () { return getScreen(); } },
   };
 
@@ -273,6 +281,70 @@ export function createSettingsUi(deps: SettingsDeps) {
     return visit(root, 0);
   }
 
+  /** A copy of `sections` with Fushicho's section after the account section, or null when it is there already. */
+  function withSection(sections: any[]): any[] | null {
+    for (let i = 0; i < sections.length; i++) {
+      const sec = sections[i];
+      if (sec && Array.isArray(sec.settings) && sec.settings.indexOf(ROUTE) !== -1) return null;
+    }
+    const copy = sections.slice();
+    let at = -1;
+    for (let i = 0; i < copy.length; i++) {
+      const sec = copy[i];
+      if (sec && Array.isArray(sec.settings) && sec.settings.indexOf("ACCOUNT") !== -1) { at = i + 1; break; }
+    }
+    if (at < 0) at = Math.min(1, copy.length);
+    copy.splice(at, 0, { label: TITLE, title: TITLE, settings: [ROUTE] });
+    return copy;
+  }
+
+  function hasAccountSection(sections: any): boolean {
+    if (!Array.isArray(sections)) return false;
+    for (let i = 0; i < sections.length; i++) {
+      const sec = sections[i];
+      if (sec && Array.isArray(sec.settings) && sec.settings.indexOf("ACCOUNT") !== -1) return true;
+    }
+    return false;
+  }
+
+  function noteShown(how: string): void {
+    if (sectionShown) return;
+    sectionShown = true;
+    log.info("settings: section added (" + how + ")");
+  }
+
+  // Discord 350+: the screen returns <List node={node} />, with node memoized.
+  // Clone the element with a new node instead of changing Discord's node.
+  let lastNode: any;
+  let lastPatchedNode: any;
+  function cloneWithSection(ret: any): any {
+    if (!ret || typeof ret !== "object" || !ret.props || typeof ret.props !== "object") return undefined;
+    const React = react();
+    if (!React || typeof React.cloneElement !== "function") return undefined;
+    const keys = Object.keys(ret.props);
+    for (let i = 0; i < keys.length; i++) {
+      const node = ret.props[keys[i]];
+      if (!node || typeof node !== "object" || !Array.isArray(node.sections)) continue;
+      if (node !== lastNode) {
+        const sections = withSection(node.sections);
+        lastNode = node;
+        if (!sections) {
+          lastPatchedNode = node;
+        } else {
+          const copy: any = {};
+          Object.keys(node).forEach(function (k) { copy[k] = node[k]; });
+          copy.sections = sections;
+          lastPatchedNode = copy;
+        }
+      }
+      const extra: any = {};
+      extra[keys[i]] = lastPatchedNode;
+      noteShown("overview screen");
+      return React.cloneElement(ret, extra);
+    }
+    return undefined;
+  }
+
   function injectSection(tree: any): void {
     if (!rowInstalled) return;
     const holder = findSectionsHolder(tree);
@@ -281,32 +353,63 @@ export function createSettingsUi(deps: SettingsDeps) {
       sectionWarned = true;
       return;
     }
-    const sections: any[] = holder.sections;
-    for (let i = 0; i < sections.length; i++) if (sections[i].settings.indexOf(ROUTE) !== -1) return;
-    const copy = sections.slice();
-    let at = -1;
-    for (let i = 0; i < copy.length; i++) if (copy[i].settings.indexOf("ACCOUNT") !== -1) { at = i + 1; break; }
-    if (at < 0) at = Math.min(1, copy.length);
-    copy.splice(at, 0, { label: TITLE, title: TITLE, settings: [ROUTE] });
+    const copy = withSection(holder.sections);
+    if (!copy) return;
     try {
       holder.sections = copy;
+      noteShown("overview tree");
     } catch (e) {
       if (!sectionWarned) log.warn("settings: could not add the section:", e);
       sectionWarned = true;
     }
   }
 
-  function patchOverview(mod: any): void {
-    const def = mod.default;
+  function overviewAfter(_args: any[], ret: any): any {
+    if (!rowInstalled) return ret;
+    try {
+      const cloned = cloneWithSection(ret);
+      if (cloned) return cloned;
+    } catch (e) {
+      log.warn("settings: adding the section by copy failed, trying in place:", e);
+    }
+    injectSection(ret);
+    return ret;
+  }
+
+  function patchOverview(mod: any, how: string): void {
+    if (overviewPatched) return;
+    const def = mod && mod.default;
     if (typeof def === "function") {
-      scope.patcher.after(mod, "default", function (_args: any[], ret: any) { injectSection(ret); });
+      scope.patcher.after(mod, "default", overviewAfter);
     } else if (def && typeof def === "object" && typeof def.type === "function") {
-      scope.patcher.after(def, "type", function (_args: any[], ret: any) { injectSection(ret); });
+      scope.patcher.after(def, "type", overviewAfter);
     } else {
       log.warn("settings: SettingsOverviewScreen has an unknown shape; section not added");
       return;
     }
-    log.info("settings: overview screen patched");
+    overviewPatched = true;
+    log.info("settings: overview screen patched (found " + how + ")");
+  }
+
+  // Discord's settings lists are built with createList({ sections, ... }).
+  // Adding the section to the overview's sections there works even when the
+  // overview screen itself isn't found.
+  function patchCreateList(mod: any): void {
+    if (createListPatched || !mod || typeof mod.createList !== "function") return;
+    scope.patcher.before(mod, "createList", function (args: any[]) {
+      if (!rowInstalled) return;
+      const config = args[0];
+      if (!config || typeof config !== "object" || !hasAccountSection(config.sections)) return;
+      const sections = withSection(config.sections);
+      if (!sections) return;
+      const copy: any = {};
+      Object.keys(config).forEach(function (k) { copy[k] = config[k]; });
+      copy.sections = sections;
+      args[0] = copy;
+      noteShown("createList");
+    });
+    createListPatched = true;
+    log.info("settings: createList patched");
   }
 
   const isOverviewModule = function (e: any): boolean {
@@ -328,11 +431,22 @@ export function createSettingsUi(deps: SettingsDeps) {
           log.error("settings: adding the row failed:", e);
         }
       });
-      scope.waitFor(isOverviewModule, function (mod) {
+      const overview = function (how: string) {
+        return function (mod: any) {
+          try {
+            patchOverview(mod, how);
+          } catch (e) {
+            log.error("settings: patching the overview failed:", e);
+          }
+        };
+      };
+      scope.waitForPath(OVERVIEW_PATH, overview("by path"));
+      scope.waitFor(isOverviewModule, overview("by name"));
+      scope.waitFor(metro.filters.byProps("createList"), function (mod) {
         try {
-          patchOverview(mod);
+          patchCreateList(mod);
         } catch (e) {
-          log.error("settings: patching the overview failed:", e);
+          log.error("settings: patching createList failed:", e);
         }
       });
     } catch (e) {
@@ -342,6 +456,9 @@ export function createSettingsUi(deps: SettingsDeps) {
 
   function reportLater(): void {
     later(function () {
+      log.info("settings: row " + (rowInstalled ? "added" : "missing") + ", overview " + (overviewPatched ? "patched" : "not found") +
+        ", createList " + (createListPatched ? "patched" : "not found") + ", section " + (sectionShown ? "shown" : "not shown yet") +
+        "; " + metro.moduleCount + " modules seen, " + metro.pathCount + " with paths");
       if (!rowInstalled) {
         log.warn("settings: Discord's settings modules not seen yet (" + RENDERER_KEY + "); the Fushicho entry appears only if this Discord version matches. fushicho.ui.openSettings() still works.");
       }
@@ -393,5 +510,6 @@ export function createSettingsUi(deps: SettingsDeps) {
     reportLater: reportLater,
     openSettings: openSettings,
     get rowInstalled() { return rowInstalled; },
+    get sectionShown() { return sectionShown; },
   };
 }

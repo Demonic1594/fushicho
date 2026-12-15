@@ -124,6 +124,7 @@ needs it.
 | `find(filter)` | First loaded export that matches, or `undefined`. |
 | `findAll(filter)` | Every loaded export that matches. |
 | `findByProps(...names)`, `findByName(name)`, `findByStoreName(name)` | Shortcuts for `find` with the filter above. |
+| `findByPath(path)`, `waitForPath(path, callback)` | Find a Discord module by the source path it reports when it loads, such as `modules/user_settings/overview/native/SettingsOverviewScreen.tsx`. This survives renamed functions. `waitForPath` returns a cancel function and is cancelled when the plugin stops. |
 | `waitFor(filter, callback)` | Calls `callback(export)` once with the first match: straight away if it is already loaded, otherwise when Discord loads it. Returns `cancel()`. Cancelled automatically on stop. |
 | `moduleCount` | How many modules the core has seen so far. |
 

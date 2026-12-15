@@ -204,3 +204,73 @@ test("Share log copies the text when Android's share sheet isn't there", async (
   assert.equal((w.T.shared || []).length, 0);
   assert.ok(w.T.toasts.some((t) => /Copied the loader log|can't share or copy/.test(t)), w.T.toasts.join("|"));
 });
+
+// Discord 350+: an import tracker module, and an overview screen that is only
+// known by its source path, returns <List node={node} /> and keeps node frozen.
+const TRACKER_ID = 200;
+const OVERVIEW_PATH = "modules/user_settings/overview/native/SettingsOverviewScreen.tsx";
+const trackerModule = {
+  id: TRACKER_ID,
+  code: "exports.fileFinishedImporting = function (p) { (__test.imported || (__test.imported = [])).push(p); };",
+};
+const modernOverview = {
+  id: IDS.overview,
+  code: `
+    Object.defineProperty(exports, "__esModule", { value: true });
+    var tracker = require(${TRACKER_ID});
+    var React = require(${IDS.react});
+    var node = Object.freeze({ sections: Object.freeze([
+      Object.freeze({ label: "Benutzereinstellungen", settings: ["ACCOUNT", "PRIVACY"] }),
+      Object.freeze({ label: "App", settings: ["APPEARANCE"] }),
+    ]) });
+    __test.overviewNode = node;
+    exports.default = function () { return React.createElement("SettingsList", { node: node }); };
+    tracker.fileFinishedImporting(${JSON.stringify(OVERVIEW_PATH)});`,
+};
+
+test("modules are found by the source path they report", () => {
+  const w = createWorld().loadCore().boot({ extraModules: [trackerModule, modernOverview] });
+  assert.deepEqual([...w.T.imported], [OVERVIEW_PATH], "Discord's own tracker still runs");
+  const exportsByPath = w.fushicho.metro.findByPath(OVERVIEW_PATH);
+  assert.equal(exportsByPath, w.run(`__r(${IDS.overview})`));
+  assert.equal(w.fushicho.metro.pathCount, 1);
+  assert.equal(w.fushicho.metro.findByPath("modules/nope.tsx"), undefined);
+  let got;
+  w.fushicho.metro.waitForPath(OVERVIEW_PATH, (e) => { got = e; });
+  assert.equal(got, exportsByPath, "an already loaded path calls back at once");
+});
+
+test("Discord 350+ overview: section added to a copy of the frozen node, found by path", () => {
+  const w = createWorld().loadCore().boot({ extraModules: [trackerModule, modernOverview] });
+  const el = w.run(`__r(${IDS.overview}).default()`);
+  const node = el.props.node;
+  assert.notEqual(node, w.T.overviewNode, "Discord's node is not changed");
+  assert.deepEqual([...node.sections].map((s) => s.label), ["Benutzereinstellungen", "Fushicho", "App"]);
+  assert.deepEqual([...node.sections[1].settings], [ROUTE]);
+  assert.equal(w.T.overviewNode.sections.length, 2);
+  // the same node gives the same copy, so Discord's list doesn't re-render for nothing
+  assert.equal(w.run(`__r(${IDS.overview}).default()`).props.node, node);
+});
+
+test("settings row has useTitle and parent for Discord's 2026 settings renderer", () => {
+  const w = createWorld().loadCore().boot();
+  const row = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`)[ROUTE];
+  assert.equal(row.useTitle(), "Fushicho");
+  assert.equal(row.title(), "Fushicho");
+  assert.equal(row.parent, null);
+});
+
+test("createList: the section is added to the overview's sections only", () => {
+  const w = createWorld().loadCore().boot({
+    extraModules: [{ id: 201, code: "exports.createList = function (config) { return { config: config }; };" }],
+    mainExtra: `require(201);`,
+  });
+  const create = (sections) => w.run(`__r(201)`).createList({ sections, other: 1 });
+  const out = create([{ label: "User Settings", settings: ["ACCOUNT"] }, { label: "App", settings: ["APPEARANCE"] }]);
+  assert.deepEqual(out.config.sections.map((s) => s.label), ["User Settings", "Fushicho", "App"]);
+  assert.equal(out.config.other, 1);
+  const unrelated = create([{ label: "Voice", settings: ["VOICE"] }]);
+  assert.deepEqual(unrelated.config.sections.map((s) => s.label), ["Voice"]);
+  const twice = create([{ label: "User Settings", settings: ["ACCOUNT"] }, { label: "Fushicho", settings: [ROUTE] }]);
+  assert.equal(twice.config.sections.length, 2);
+});

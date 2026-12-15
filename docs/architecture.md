@@ -15,9 +15,10 @@ fushicho/
   .github/     CI: builds core, copies it into the loader, builds APKs
 ```
 
-Ideas (not code) come from Revenge (GPL-3.0) and Kettu/Bunny (OSL-3.0):
-the script-loader hook, the "hijack an existing native module method" bridge,
-blocking Sentry, and scoping plugin patches. **No code is copied from them.**
+Ideas (not code) come from Revenge, Valenced, Kettu and Bunny (see
+`docs/CREDITS.md` for each license): the script-loader hook, the "hijack an
+existing native module method" bridge, blocking Sentry and analytics, finding
+modules by source path, adding the settings entry, and scoping plugin patches. **No code is copied from them.**
 LSPatch (GPL-3.0) is used as a library only by the manager, which is therefore GPL-3.0-or-later.
 
 ## Names
@@ -148,7 +149,7 @@ fushicho.version: string
 fushicho.ready: boolean
 fushicho.onReady(fn)
 fushicho.log: { debug, info, warn, error }
-fushicho.metro: { filters: { byProps, byName, byStoreName }, find, findAll, findByProps, findByName, findByStoreName, waitFor(filter, cb) => cancel, moduleCount }
+fushicho.metro: { filters: { byProps, byName, byStoreName }, find, findAll, findByProps, findByName, findByStoreName, waitFor(filter, cb) => cancel, findByPath(path), waitForPath(path, cb) => cancel, moduleCount, pathCount }
 fushicho.patcher: { before(obj, name, fn(args) => args?), after(obj, name, fn(args, result) => result?), instead(obj, name, fn(args, original)) } // each returns unpatch()
 fushicho.plugins: { register(def), start(id), stop(id), setEnabled(id, bool), list() }
 fushicho.tweaks: { list(), setEnabled(id, bool) }

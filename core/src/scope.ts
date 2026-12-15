@@ -16,6 +16,7 @@ export interface Scope {
   patcher: Patcher;
   waitFor(filter: Filter, callback: (value: any) => void): Cancel;
   onEach(filter: Filter, callback: (value: any) => void): Cancel;
+  waitForPath(path: string, callback: (exports: any) => void): Cancel;
   onDispose(fn: () => void): void;
   dispose(): void;
   readonly size: number;
@@ -66,6 +67,10 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
     onEach: function (filter, callback) {
       if (disposed) return track(noopLike, "module watch") as Cancel;
       return track(metro.onEach(filter, callback), "module watch") as Cancel;
+    },
+    waitForPath: function (path, callback) {
+      if (disposed) return track(noopLike, "module wait") as Cancel;
+      return track(metro.waitForPath(path, callback), "module wait") as Cancel;
     },
     onDispose: function (fn) {
       if (typeof fn !== "function") throw new TypeError("onStop/onDispose needs a function");

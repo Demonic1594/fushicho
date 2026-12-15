@@ -261,7 +261,8 @@ test("start notice: on by default, one toast once Discord is ready", () => {
   const w = createWorld({ native }).loadCore();
   assert.deepEqual([...w.T.toasts], []);
   w.boot();
-  assert.deepEqual([...w.T.toasts], ["Fushicho " + w.fushicho.version + " loaded."]);
+  assert.equal(w.T.toasts.length, 1);
+  assert.match(w.T.toasts[0], new RegExp("^Fushicho " + w.fushicho.version.replace(/\./g, "\\.") + " loaded\\. \\(\\d+ Discord modules\\)$"));
   w.tick(60000);
   assert.equal(w.T.toasts.length, 1);
 });

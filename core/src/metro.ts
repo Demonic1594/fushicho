@@ -103,7 +103,16 @@ export interface Metro {
   findByStoreName(name: string): any;
   waitFor(filter: Filter, callback: (value: any) => void): Cancel;
   onEach(filter: Filter, callback: (value: any) => void): Cancel;
+  /**
+   * Discord's modules call `fileFinishedImporting("modules/.../File.tsx")` with
+   * their source path when they finish loading. These find a module by that
+   * path, which survives minification and renamed functions.
+   */
+  findByPath(path: string): any;
+  waitForPath(path: string, callback: (exports: any) => void): Cancel;
   readonly moduleCount: number;
+  /** How many modules reported their source path. */
+  readonly pathCount: number;
 }
 
 export interface MetroInternals {
@@ -126,6 +135,12 @@ export function createMetro(log: Logger): MetroInternals {
   let waiters: Waiter[] = [];
   const cache = new Map<string, unknown>(); // filterKey -> module id
   let globalRequireListener: (() => void) | null = null;
+  // Source paths, from Discord's fileFinishedImporting(path) calls.
+  let initialising: unknown[] = []; // ids of the module factories running now, innermost last
+  const pendingPath = new Map<unknown, string>(); // id -> path, until the factory returns
+  const pathIds = new Map<string, unknown>(); // path -> id
+  let pathWaiters: { path: string; callback: (exports: any) => void; done: boolean }[] = [];
+  let importTrackerHooked = false;
 
   function notify(mod: ModuleObject): void {
     if (!waiters.length) return;
@@ -151,14 +166,69 @@ export function createMetro(log: Logger): MetroInternals {
 
   function onModuleInitialised(id: unknown, mod: ModuleObject): void {
     if (!mod || typeof mod !== "object") return;
-    modules.set(id === undefined ? mod.id : id, mod);
+    const key = id === undefined ? mod.id : id;
+    modules.set(key, mod);
+    if (!importTrackerHooked) hookImportTracker(mod);
+    const path = pendingPath.get(key);
+    if (path !== undefined) {
+      pendingPath.delete(key);
+      pathIds.set(path, key);
+      notifyPath(path, mod);
+    }
     notify(mod);
+  }
+
+  function notifyPath(path: string, mod: ModuleObject): void {
+    if (!pathWaiters.length) return;
+    const exports = readExports(mod);
+    if (exports == null) return;
+    const hits = pathWaiters.filter(function (w) { return !w.done && w.path === path; });
+    if (!hits.length) return;
+    pathWaiters = pathWaiters.filter(function (w) { return hits.indexOf(w) === -1; });
+    for (let i = 0; i < hits.length; i++) {
+      hits[i].done = true;
+      try {
+        hits[i].callback(exports);
+      } catch (e) {
+        log.error("a module callback failed:", e);
+      }
+    }
+  }
+
+  // Discord's import tracker: a module exporting fileFinishedImporting(path),
+  // which every Discord module calls with its own source path as it finishes.
+  function hookImportTracker(mod: ModuleObject): void {
+    const exports = readExports(mod);
+    if (exports == null || typeof exports !== "object" || typeof exports.fileFinishedImporting !== "function") return;
+    const original = exports.fileFinishedImporting;
+    if (isOurs(original)) return;
+    const wrapped = markOurs(function fushichoFileFinishedImporting(this: unknown, path: unknown) {
+      if (typeof path === "string" && initialising.length) pendingPath.set(initialising[initialising.length - 1], path);
+      return original.apply(this, arguments);
+    });
+    try {
+      exports.fileFinishedImporting = wrapped;
+      if (exports.fileFinishedImporting !== wrapped) {
+        Object.defineProperty(exports, "fileFinishedImporting", { value: wrapped, configurable: true, writable: true, enumerable: true });
+      }
+    } catch (e) {
+      log.warn("could not follow Discord's module paths:", e);
+      return;
+    }
+    importTrackerHooked = exports.fileFinishedImporting === wrapped;
+    if (importTrackerHooked) log.info("following Discord's module paths");
   }
 
   function wrapFactory(factory: Function, id: unknown): Function {
     // Metro calls: factory(global, require, importDefault, importAll, module, exports, dependencyMap)
     return function fushichoFactory(this: unknown) {
-      const result = factory.apply(this, arguments);
+      initialising.push(id);
+      let result: unknown;
+      try {
+        result = factory.apply(this, arguments);
+      } finally {
+        initialising.pop();
+      }
       // Only reached when the factory did not throw: a module that throws keeps
       // Metro's own error handling and is not tracked.
       try {
@@ -483,7 +553,34 @@ export function createMetro(log: Logger): MetroInternals {
     findByStoreName: function (name: string) { return find(filters.byStoreName(name)); },
     waitFor: function (filter, callback) { return addWaiter(filter, callback, true); },
     onEach: function (filter, callback) { return addWaiter(filter, callback, false); },
+    findByPath: function (path: string) {
+      const id = pathIds.get(path);
+      const mod = id === undefined ? undefined : modules.get(id);
+      return mod ? readExports(mod) : undefined;
+    },
+    waitForPath: function (path: string, callback: (exports: any) => void): Cancel {
+      if (typeof path !== "string" || !path) throw new TypeError("metro: path must be a non-empty string");
+      if (typeof callback !== "function") throw new TypeError("metro: callback must be a function");
+      const id = pathIds.get(path);
+      const mod = id === undefined ? undefined : modules.get(id);
+      const exports = mod ? readExports(mod) : undefined;
+      if (exports != null) {
+        try {
+          callback(exports);
+        } catch (e) {
+          log.error("a module callback failed:", e);
+        }
+        return noop;
+      }
+      const w = { path: path, callback: callback, done: false };
+      pathWaiters.push(w);
+      return function () {
+        w.done = true;
+        pathWaiters = pathWaiters.filter(function (x) { return x !== w; });
+      };
+    },
     get moduleCount() { return modules.size; },
+    get pathCount() { return pathIds.size; },
   };
 
   return {

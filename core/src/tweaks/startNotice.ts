@@ -4,7 +4,7 @@ import type { TweakDef } from "./index";
  * startNotice: a short "Fushicho loaded" notice once Discord has started,
  * so it is easy to see on the phone that Fushicho loaded.
  */
-export function createStartNotice(version: string, toast: (text: string) => void): TweakDef {
+export function createStartNotice(version: string, toast: (text: string) => void, details?: () => string): TweakDef {
   return {
     id: "startNotice",
     name: "Start notice",
@@ -12,7 +12,13 @@ export function createStartNotice(version: string, toast: (text: string) => void
     default: true,
     apply: function (ctx) {
       ctx.onReady(function () {
-        toast("Fushicho " + version + " loaded.");
+        let extra = "";
+        try {
+          extra = details ? details() : "";
+        } catch (_) {
+          extra = "";
+        }
+        toast("Fushicho " + version + " loaded." + (extra ? " " + extra : ""));
       });
     },
   };

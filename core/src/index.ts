@@ -147,7 +147,11 @@ function main(): void {
     function () { return safeMode; },
   );
   tweaks.register(createNoTrack());
-  tweaks.register(createStartNotice(VERSION, toast));
+  // The start notice says how much of Discord Fushicho can see, so a problem shows on the phone without logs.
+  tweaks.register(createStartNotice(VERSION, toast, function () {
+    if (metro.moduleCount === 0) return "It can't see Discord's modules, so its settings and tracking blocking are off.";
+    return "(" + metro.moduleCount + " Discord modules)";
+  }));
   createNativeTweaks().forEach(function (def) { tweaks.register(def); });
 
   // ---------------------------------------------------------------- plugins
@@ -179,6 +183,8 @@ function main(): void {
           findByStoreName: metro.findByStoreName,
           waitFor: scope.waitFor,
           onEach: scope.onEach,
+          findByPath: metro.findByPath,
+          waitForPath: scope.waitForPath,
           get moduleCount() { return metro.moduleCount; },
         }),
         patcher: Object.freeze(scope.patcher),
@@ -330,7 +336,10 @@ function main(): void {
       findByStoreName: metro.findByStoreName,
       waitFor: metro.waitFor,
       onEach: metro.onEach,
+      findByPath: metro.findByPath,
+      waitForPath: metro.waitForPath,
       get moduleCount() { return metro.moduleCount; },
+      get pathCount() { return metro.pathCount; },
     }),
     patcher: Object.freeze(patcher),
     plugins: Object.freeze(plugins.api),

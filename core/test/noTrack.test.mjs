@@ -128,7 +128,7 @@ test("counter shows in the tweak status; switching off sends analytics again and
   request(w, "POST", "https://discord.com/api/v9/science");
   request(w, "POST", "https://discord.com/api/v9/metrics");
   w.tick(10);
-  assert.match(w.fushicho.tweaks.list()[0].status, /Blocked 2 requests/);
+  assert.match(w.fushicho.tweaks.list()[0].status, /^Blocked 2 requests this session$/);
   assert.equal(w.fushicho.tweaks.setEnabled("noTrack", false), true);
   assert.equal(w.fushicho.tweaks.list()[0].active, false);
   request(w, "POST", "https://discord.com/api/v9/science");
@@ -211,4 +211,22 @@ test("XMLHttpRequest without React Native internals still gets a completed fake 
   assert.equal(xhr.status, 204);
   assert.equal(xhr.readyState, 4);
   assert.equal(loaded, 1);
+});
+
+test("Discord's analytics handler: TRACK events are dropped and counted", () => {
+  const w = createWorld({ native: { ...DEFAULT_NATIVE } }).loadCore().boot({
+    extraModules: [{
+      id: 202,
+      code: "exports.AnalyticsActionHandlers = { handleTrack: function (a) { (__test.tracked || (__test.tracked = [])).push(a.event); return 'queued'; }, handleConnectionOpen: function () { return 'open'; } };",
+    }],
+    mainExtra: "require(202);",
+  });
+  const h = w.run("__r(202)").AnalyticsActionHandlers;
+  assert.equal(h.handleTrack({ event: "app_opened" }), undefined);
+  assert.equal(w.T.tracked, undefined, "Discord's handler did not run");
+  assert.equal(h.handleConnectionOpen(), "open", "other handlers are untouched");
+  assert.match(w.fushicho.tweaks.list()[0].status, /^Dropped 1 analytics event this session$/);
+  w.fushicho.tweaks.setEnabled("noTrack", false);
+  h.handleTrack({ event: "x" });
+  assert.deepEqual([...w.T.tracked], ["x"]);
 });

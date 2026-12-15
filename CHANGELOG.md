@@ -12,6 +12,14 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- Modules can be found by the source path Discord reports for them
+  (`metro.findByPath`, `metro.waitForPath`), through Discord's own
+  `fileFinishedImporting` calls. Idea from Revenge Next / Valenced.
+- Block tracking also drops events in Discord's own analytics handler
+  (`AnalyticsActionHandlers.handleTrack`), before any request is made, as
+  Kettu and Valenced do. Its status counts dropped events and blocked requests.
+- The start notice says how many Discord modules Fushicho sees, or that it
+  sees none.
 - Share Fushicho's logs from the phone: **Settings › Fushicho › Logs** in Discord
   shares `loader.log` or `core.log` through Android's share sheet (copies it when
   sharing isn't available), and the manager's **Share a Fushicho log from Discord…**
@@ -63,6 +71,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Settings entry for Discord's 2026 settings screens: the row has `useTitle`
+  and `parent`; the overview screen is found by its source path as well as its
+  name, and the section is added to a copy of Discord's memoized list instead
+  of changing it in place; Discord's `createList` is patched too, so the
+  section is added wherever the overview list is built.
 - Loader: on Discord 357.17 Fushicho's scripts never reached Discord (no
   `native.js` in its folder). It now hooks the bridgeless `ReactInstance`
   at its native bundle-load methods, whose names can't be changed by app

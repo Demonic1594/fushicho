@@ -15,6 +15,8 @@ dependency), under its own license.
 | [Revenge](https://github.com/revenge-mod) (revenge-bundle-next, revenge-xposed) | GPL-3.0 (revenge-manager: OSL-3.0) | Running code before Discord's bundle by hooking React Native's script loading; watching Metro's module definitions to find modules, including lazy ones; giving each plugin a scoped API; a "no track" tweak for analytics and crash reporting. |
 | [Bunny](https://github.com/pyoncord/BunnyXposed) (BunnyXposed) | OSL-3.0 | An Xposed module that loads a JavaScript mod into the React Native Discord app by hooking its script loading. |
 | [Kettu](https://github.com/C0C0B01/KettuXposed) (KettuXposed) | OSL-3.0 | A bridge from JavaScript to the loader that hooks an existing React Native native module (`FileReaderModule.readAsDataURL`); a separate module that turns off crash reporting. |
+| [revenge-bundle](https://github.com/revenge-mod/revenge-bundle) and [Kettu](https://github.com/C0C0B01/Kettu) (the JavaScript bundles) | BSD-3-Clause | Adding the settings entry after the section that holds `ACCOUNT`, through Discord's `createList`; giving settings rows both `title` and `useTitle`; dropping analytics in Discord's own `AnalyticsActionHandlers`. |
+| [Valenced](https://github.com/Valenced/valenced) (successor of Revenge Next) | GPL-3.0 | Finding Discord modules by the source path they pass to `fileFinishedImporting`; adding the settings section to a copy of the overview screen's memoized list. |
 | [Vendetta](https://github.com/vendetta-mod/Vendetta) (archived) | BSD-3-Clause | The original React Native Discord mod and its plugin model, which the others grew from. |
 
 ## Libraries and APIs

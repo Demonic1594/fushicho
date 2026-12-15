@@ -91,13 +91,19 @@ function answerLocally(xhr: any, url: string, log: { warn: (...a: unknown[]) => 
 
 export function createNoTrack(): TweakDef {
   let blockedCount = 0;
+  let droppedEvents = 0;
   return {
     id: "noTrack",
     name: "Block tracking",
     description: "Drops Discord's analytics requests (science, metrics, track) on your phone.",
     default: true,
     status: function () {
-      return blockedCount ? "Blocked " + blockedCount + " request" + (blockedCount === 1 ? "" : "s") + " this session" : "";
+      const parts: string[] = [];
+      if (droppedEvents) parts.push("dropped " + droppedEvents + " analytics event" + (droppedEvents === 1 ? "" : "s"));
+      if (blockedCount) parts.push("blocked " + blockedCount + " request" + (blockedCount === 1 ? "" : "s"));
+      if (!parts.length) return "";
+      const text = parts.join(", ") + " this session";
+      return text.charAt(0).toUpperCase() + text.slice(1);
     },
     apply: function (ctx) {
       const pending = new WeakMap<object, string>();
@@ -124,6 +130,21 @@ export function createNoTrack(): TweakDef {
         });
         ctx.log.debug("noTrack: watching XMLHttpRequest");
       }
+
+      // Discord's own analytics: its Flux handler that turns TRACK actions into
+      // queued events. Dropping them there stops most events before any request
+      // is made (the same idea Kettu and Revenge's no-track plugins use).
+      ctx.waitFor(function (e: any) {
+        return e != null && typeof e === "object" && e.AnalyticsActionHandlers != null &&
+          typeof e.AnalyticsActionHandlers === "object" && typeof e.AnalyticsActionHandlers.handleTrack === "function";
+      }, function (mod: any) {
+        ctx.patcher.instead(mod.AnalyticsActionHandlers, "handleTrack", function () {
+          droppedEvents++;
+          if (droppedEvents === 1) ctx.log.info("noTrack: dropping Discord's analytics events");
+          return undefined;
+        });
+        ctx.log.info("noTrack: Discord's analytics handler patched");
+      });
 
       // React Native's XMLHttpRequest module(s), as Discord loads them...
       ctx.onEach(looksLikeXhrClass, patchClass);
