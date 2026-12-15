@@ -37,6 +37,28 @@ on Android 17; the core runs inside Discord (its start notice shows).
   by Discord once a Play Store Discord has been seen on the phone.
 - Manager: a Play Protect hint before the first install, cleanup of unfinished
   install sessions, and a **Clear work files** button.
+- Manager: new look with Fushicho's phoenix colours (or your wallpaper's
+  colours on Android 12+, Settings › Colours), its own icons and a bottom bar
+  for Home, Plugins, Logs and Settings.
+- Manager: Home shows the next step at the top, a card per installed Discord
+  (version, state, open, uninstall), the run's steps grouped as Prepare, Patch
+  and Install, and a result card with Open Discord and Share log.
+- Manager: patch options on their own screen before each run: app name, install
+  beside the official Discord (experimental), signature spoofing, files access,
+  keep patched APKs.
+- Manager (experimental): install Fushicho as a second app beside the official
+  Discord. Push notifications don't work in it; see docs/install.md.
+- Manager: optionally keep the patched APKs after installing, to export or
+  reinstall later; clearing work files keeps them, Settings › Delete kept APKs
+  removes them.
+- Manager: Settings screen with theme, export patched APKs, clear work files,
+  root installer, Play Protect hint reset, logs, help and about.
+- Manager: permissions checklist (install apps, notifications, battery).
+- Manager: Plugins screen to list, add and delete plugins and switch safe mode,
+  through files access.
+- Manager: Help screen with common fixes.
+- Loader: runs in a separate copy of Discord and fixes resource lookups and
+  shared-file links there.
 - `loader.log` now has the core's own log lines too (bridge method `log.write`),
   and the loader notes the core's first bridge call. If the core can't reach
   the loader, a toast says why, and the start notice names a broken link.
