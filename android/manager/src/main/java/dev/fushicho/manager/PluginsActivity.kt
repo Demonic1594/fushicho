@@ -45,6 +45,15 @@ class PluginsActivity : ScreenActivity() {
     /** What was read from the granted folder (null while loading). */
     private var loaded: Loaded? = null
 
+    /** The installed Discords were read at least once by this instance (see [reload]). */
+    private var readOnce = false
+
+    /**
+     * A picker result that came back before this instance had read anything (it was recreated, for
+     * example rotated, while the picker was open): handled once [reload] is done.
+     */
+    private var pendingResult: (() -> Unit)? = null
+
     private sealed class Loaded {
         class Ok(val docs: FushichoDocs, val home: FushichoDocs.Home, val plugins: List<Pair<PluginInfo, FushichoDocs.Child>>,
             val safeMode: Boolean?, val configProblem: String?) : Loaded()
@@ -90,7 +99,9 @@ class PluginsActivity : ScreenActivity() {
                 apps = found
                 target = pick
                 loaded = result
+                readOnce = true
                 render()
+                pendingResult?.let { pendingResult = null; it() }
             }
         }
     }
@@ -436,10 +447,12 @@ class PluginsActivity : ScreenActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) return
-        when (requestCode) {
-            REQUEST_TREE -> onTreePicked(uri, data.flags)
-            REQUEST_PLUGIN -> onPluginPicked(uri)
+        val handle: () -> Unit = when (requestCode) {
+            REQUEST_TREE -> { val flags = data.flags; { onTreePicked(uri, flags) } }
+            REQUEST_PLUGIN -> { { onPluginPicked(uri) } }
+            else -> return
         }
+        if (readOnce) handle() else pendingResult = handle
     }
 
     companion object {
