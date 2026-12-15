@@ -11,6 +11,11 @@
   "use strict";
   var PREFIX = global.__METRO_GLOBAL_PREFIX__;
   var MODERN = !!global.__METRO_TEST_MODERN__;
+  // Like production Metro's guardedLoadModule: with __METRO_TEST_GUARD__ and a
+  // global ErrorUtils, an outermost require that throws reports the error as
+  // fatal through ErrorUtils' handler and returns undefined instead of throwing.
+  var GUARD = !!global.__METRO_TEST_GUARD__;
+  var inGuard = false;
   var RPREFIX = MODERN ? PREFIX : "";
   var modules = new Map();
   var segmentDefiners = [];
@@ -31,6 +36,17 @@
   function metroRequire(moduleId) {
     var mod = modules.get(moduleId);
     if (mod && mod.isInitialized) return mod.publicModule.exports;
+    if (GUARD && !inGuard && global.ErrorUtils) {
+      inGuard = true;
+      var value;
+      try {
+        value = load(moduleId, mod);
+      } catch (e) {
+        global.ErrorUtils.getGlobalHandler()(e, true);
+      }
+      inGuard = false;
+      return value;
+    }
     return load(moduleId, mod);
   }
 

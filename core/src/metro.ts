@@ -186,8 +186,9 @@ export interface MetroDefined {
   /**
    * Initialises a module through Metro's own require, with React Native's
    * global error handler muted for the call. `ok` is false when the factory
-   * threw (Metro keeps that error; the module is never run again) or when
-   * Metro's require was never seen.
+   * threw (Metro keeps that error; the module is never run again), when
+   * Metro's guarded require swallowed the error, when the module's factory
+   * was never seen by Fushicho, or when Metro's require was never seen.
    */
   load(id: unknown): { ok: boolean; exports: any };
 }
@@ -722,9 +723,13 @@ export function createMetro(log: Logger): MetroInternals {
     }
     let out: { ok: boolean; exports: any };
     try {
-      const value = rawRequire(id);
+      rawRequire(id);
+      // Production Metro's outermost require is guarded: a factory that throws
+      // is reported to the (muted) handler and require returns undefined
+      // instead of throwing. Only a module whose factory returned under
+      // Fushicho's eyes counts as loaded; anything else is a failure.
       const mod = modules.get(id);
-      out = { ok: true, exports: mod ? readExports(mod) : value };
+      out = mod ? { ok: true, exports: readExports(mod) } : { ok: false, exports: undefined };
     } catch (_) {
       out = { ok: false, exports: undefined };
     } finally {

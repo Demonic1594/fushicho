@@ -205,6 +205,7 @@ const MAIN_REQUIRES = [
  * @param {object} o
  * @param {string} [o.prefix] value of __METRO_GLOBAL_PREFIX__
  * @param {boolean} [o.modern] metro >= 0.88 (prefixed __r)
+ * @param {boolean} [o.guard] production Metro's guarded require (errors go to ErrorUtils, not thrown)
  * @param {boolean} [o.hermesVars] emulate Hermes' handling of the prelude's `var`
  * @param {string} [o.mainExtra] extra code at the end of the main module
  * @param {Array<{id:number, code:string}>} [o.extraModules]
@@ -223,6 +224,7 @@ export function makeBundle(o = {}) {
     parts.push(`var __BUNDLE_START_TIME__=Date.now(),__DEV__=false,process=globalThis.process||{},__METRO_GLOBAL_PREFIX__=${JSON.stringify(P)};`);
   }
   parts.push(`globalThis.__METRO_TEST_MODERN__=${o.modern ? "true" : "false"};`);
+  parts.push(`globalThis.__METRO_TEST_GUARD__=${o.guard ? "true" : "false"};`);
   parts.push(runtimeSource);
   const define = (id, body) =>
     `${P}__d(function (global, require, _importDefault, _importAll, module, exports, _dependencyMap) {${body}\n}, ${id}, []);`;
