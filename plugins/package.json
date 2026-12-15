@@ -1,0 +1,13 @@
+{
+  "name": "fushicho-plugins",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sample plugins for Fushicho and their tests",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

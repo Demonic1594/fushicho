@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createWorld, DEFAULT_NATIVE } from "./helpers/harness.mjs";
+
+function withPlugin(worldOptions) {
+  const w = createWorld(worldOptions).loadCore();
+  let api;
+  w.fushicho.plugins.register({ id: "store-test", start(a) { api = a; } });
+  w.boot();
+  return { w, api: () => api };
+}
+
+test("storage: per-plugin namespace, debounced single write through the bridge, survives a restart", async () => {
+  const { w, api } = withPlugin();
+  const s = api().storage;
+  s.set("count", 1);
+  s.set("count", 2);
+  s.set("obj", { a: [1, 2], b: null });
+  assert.equal(s.get("count"), 2);
+  assert.equal(w.T.bridgeCalls.filter((c) => c.method === "config.set").length, 0, "debounced");
+  w.tick(1000);
+  await w.settle();
+  const writes = w.T.bridgeCalls.filter((c) => c.method === "config.set");
+  assert.equal(writes.length, 1);
+  const saved = w.savedConfig();
+  assert.deepEqual(saved.plugins.settings["store-test"], { count: 2, obj: { a: [1, 2], b: null } });
+  // unknown config keys are kept
+  assert.equal(saved.devCore, false);
+
+  // next app start: loader passes the saved config back
+  const w2 = createWorld({ native: { ...DEFAULT_NATIVE, config: saved } }).loadCore();
+  let api2;
+  w2.fushicho.plugins.register({ id: "store-test", start(a) { api2 = a; } });
+  w2.boot();
+  assert.equal(api2.storage.get("count"), 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(api2.storage.get("obj"))), { a: [1, 2], b: null });
+});
+
+test("storage: get returns copies, remove, keys, set(undefined) removes, bad values throw", () => {
+  const { api } = withPlugin();
+  const s = api().storage;
+  s.set("o", { n: 1 });
+  s.get("o").n = 99;
+  assert.equal(s.get("o").n, 1, "mutating a returned value doesn't change storage");
+  s.set("x", "y");
+  assert.deepEqual([...s.keys()].sort(), ["o", "x"]);
+  s.set("x", undefined);
+  assert.equal(s.get("x"), undefined);
+  s.remove("o");
+  s.remove("never-there");
+  assert.deepEqual([...s.keys()], []);
+  const cyclic = {};
+  cyclic.self = cyclic;
+  assert.throws(() => s.set("c", cyclic), /not JSON-compatible/);
+  assert.throws(() => s.set("f", () => 1), /not JSON-compatible/);
+  assert.throws(() => s.set("", 1), /non-empty string/);
+  assert.throws(() => s.get(5), /non-empty string/);
+});
+
+test("storage: plugins don't see each other's keys; global storage is separate", () => {
+  const w = createWorld().loadCore();
+  const apis = {};
+  for (const id of ["a", "b"]) w.fushicho.plugins.register({ id, start(x) { apis[id] = x; } });
+  w.boot();
+  apis.a.storage.set("k", "from a");
+  assert.equal(apis.b.storage.get("k"), undefined);
+  w.fushicho.storage.set("k", "global");
+  assert.equal(apis.a.storage.get("k"), "from a");
+  assert.equal(w.fushicho.storage.get("k"), "global");
+});
+
+test("storage works in memory when the bridge is missing, and says so once", async () => {
+  const native = { ...DEFAULT_NATIVE };
+  delete native.bridge;
+  const { w, api } = withPlugin({ native });
+  const s = api().storage;
+  s.set("a", 1);
+  w.tick(1000);
+  await w.settle();
+  s.set("a", 2);
+  w.tick(1000);
+  await w.settle();
+  assert.equal(s.get("a"), 2);
+  const warnings = w.logs(2).filter((t) => /config was not saved/.test(t));
+  assert.equal(warnings.length, 1, warnings.join("\n"));
+  assert.match(warnings[0], /bridge unavailable/);
+  assert.equal(await s.flush(), false);
+});
+
+test("config save failure (loader error) is reported and retried on flush", async () => {
+  const { w, api } = withPlugin({ options: { bridgeMode: "fail-config" } });
+  api().storage.set("a", 1);
+  w.tick(1000);
+  await w.settle();
+  assert.ok(w.hasLog(/config was not saved.*disk full/, 2));
+  w.T.options.bridgeMode = "ok";
+  assert.equal(await api().storage.flush(), true);
+  assert.equal(w.savedConfig().plugins.settings["store-test"].a, 1);
+});
+
+test("malformed config from the loader falls back to defaults without crashing", () => {
+  for (const config of [null, "nope", 5, [], { tweaks: "x", plugins: { disabled: "y", settings: [] } }, { plugins: { disabled: [1, "a", "a"], settings: { p: 3 } } }]) {
+    const w = createWorld({ native: { ...DEFAULT_NATIVE, config } }).loadCore().boot();
+    assert.equal(w.fushicho.ready, true);
+    assert.ok(Array.isArray(w.fushicho.tweaks.list()));
+  }
+});
+
+test("bridge: calls go through FileReaderModule.readAsDataURL with a fushicho payload", async () => {
+  const w = createWorld().loadCore().boot();
+  assert.equal(w.fushicho.bridge.available, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(await w.fushicho.bridge.call("bridge.info"))), { version: 1, loaderVersion: "0.1.0" });
+  assert.equal(await w.fushicho.bridge.call("fs.write", "notes/a.txt", "hi"), true);
+  assert.equal(await w.fushicho.bridge.call("fs.read", "notes/a.txt"), "hi");
+  assert.equal(await w.fushicho.bridge.call("fs.read", "missing.txt"), null);
+  await assert.rejects(w.fushicho.bridge.call("fs.read", "../etc/passwd"), /invalid path/);
+  await assert.rejects(w.fushicho.bridge.call("no.such.method"), /unknown method/);
+  await assert.rejects(w.fushicho.bridge.call(""), /needs a method name/);
+  const cyclic = {};
+  cyclic.self = cyclic;
+  await assert.rejects(w.fushicho.bridge.call("config.set", cyclic), /not JSON-compatible/);
+});
+
+for (const location of ["proxy", "turbo"]) {
+  test("bridge finds FileReaderModule via " + location, async () => {
+    const w = createWorld({ options: { nativeModuleLocation: location } }).loadCore().boot();
+    assert.equal(await w.fushicho.bridge.call("fs.exists", "x"), false);
+  });
+}
+
+test("bridge errors are clear: no payload, wrong version, unhooked, throwing, timeout", async () => {
+  const noPayload = createWorld({ native: null }).loadCore().boot();
+  await assert.rejects(noPayload.fushicho.bridge.call("bridge.info"), /native payload .* missing/);
+  assert.equal(noPayload.fushicho.bridge.available, false);
+
+  const wrongVersion = createWorld({ native: { ...DEFAULT_NATIVE, bridge: { version: 2 } } }).loadCore().boot();
+  await assert.rejects(wrongVersion.fushicho.bridge.call("bridge.info"), /bridge version 2/);
+
+  const unhooked = createWorld({ options: { bridgeMode: "unhooked" } }).loadCore().boot();
+  await assert.rejects(unhooked.fushicho.bridge.call("bridge.info"), /did not answer/);
+
+  const throwing = createWorld({ options: { bridgeMode: "throws" } }).loadCore().boot();
+  await assert.rejects(throwing.fushicho.bridge.call("bridge.info"), /native module exploded/);
+
+  const hang = createWorld({ options: { bridgeMode: "hang" } }).loadCore().boot();
+  const p = hang.fushicho.bridge.call("bridge.info");
+  hang.tick(16000);
+  await assert.rejects(p, /timed out/);
+
+  const missing = createWorld({ options: { nativeModuleLocation: "nowhere" } }).loadCore().boot();
+  await assert.rejects(missing.fushicho.bridge.call("bridge.info"), /FileReaderModule native module was not found/);
+});

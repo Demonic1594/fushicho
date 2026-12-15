@@ -1,0 +1,113 @@
+package dev.fushicho.loader.bridge
+
+import dev.fushicho.loader.LoaderInfo
+import dev.fushicho.loader.io.BootGuard
+import dev.fushicho.loader.io.ConfigStore
+import dev.fushicho.loader.io.HomeFs
+import dev.fushicho.loader.logic.BridgeProtocol
+import dev.fushicho.loader.logic.JsonValues
+import dev.fushicho.loader.logic.Logger
+
+/** What the bridge needs from the running app (kept as an interface so it can be tested on the JVM). */
+interface AppHost {
+    /** Discord's versionName, or null if unknown. */
+    fun versionName(): String?
+
+    /** Discord's versionCode, or null if unknown. */
+    fun versionCode(): Long?
+
+    /** Relaunches Discord. Throws if that is not possible right now. */
+    fun restart()
+}
+
+/**
+ * The bridge methods of docs/architecture.md section 4. [invoke] returns a plain value or throws;
+ * the caller turns a throw into `{ error }`.
+ */
+class BridgeMethods(
+    private val fs: HomeFs,
+    private val config: ConfigStore,
+    private val boot: BootGuard,
+    private val host: AppHost,
+) {
+    class BridgeException(message: String) : RuntimeException(message)
+
+    val methodNames: List<String> = listOf(
+        "bridge.info", "fs.read", "fs.write", "fs.delete", "fs.exists", "fs.list",
+        "config.get", "config.set", "boot.ok", "app.restart", "app.info",
+    )
+
+    /** Handles a parsed request and returns the full response map (`{result}` or `{error}`). */
+    fun handle(call: BridgeProtocol.Parsed.Call): Map<String, Any?> = try {
+        BridgeProtocol.result(JsonValues.toPlain(invoke(call.method, call.args)))
+    } catch (t: Throwable) {
+        Logger.w("Bridge call ${call.method} failed: ${BridgeProtocol.describe(t)}")
+        BridgeProtocol.error(BridgeProtocol.describe(t))
+    }
+
+    fun invoke(method: String, args: List<Any?>): Any? = when (method) {
+        "bridge.info" -> {
+            expectArgs(method, args, 0)
+            linkedMapOf("version" to LoaderInfo.BRIDGE_VERSION, "loaderVersion" to LoaderInfo.VERSION)
+        }
+        "fs.read" -> {
+            expectArgs(method, args, 1, "path")
+            fs.readText(args[0])
+        }
+        "fs.write" -> {
+            expectArgs(method, args, 2, "path, text")
+            fs.writeText(args[0], args[1])
+            true
+        }
+        "fs.delete" -> {
+            expectArgs(method, args, 1, "path")
+            fs.delete(args[0])
+        }
+        "fs.exists" -> {
+            expectArgs(method, args, 1, "path")
+            fs.exists(args[0])
+        }
+        "fs.list" -> {
+            expectArgs(method, args, 1, "dir")
+            fs.list(args[0])
+        }
+        "config.get" -> {
+            expectArgs(method, args, 0)
+            config.load()
+        }
+        "config.set" -> {
+            expectArgs(method, args, 1, "config")
+            val value = args[0] as? Map<*, *> ?: throw BridgeException("config.set expects an object")
+            @Suppress("UNCHECKED_CAST")
+            config.save(JsonValues.toPlain(value) as Map<String, Any?>)
+            true
+        }
+        "boot.ok" -> {
+            expectArgs(method, args, 0)
+            boot.markOk()
+            true
+        }
+        "app.restart" -> {
+            expectArgs(method, args, 0)
+            host.restart()
+            true
+        }
+        "app.info" -> {
+            expectArgs(method, args, 0)
+            val decision = boot.lastDecision
+            linkedMapOf(
+                "versionName" to host.versionName(),
+                "versionCode" to host.versionCode(),
+                "safeMode" to decision.safeMode,
+                "safeModeReason" to decision.reason,
+            )
+        }
+        else -> throw BridgeException("unknown method: $method")
+    }
+
+    private fun expectArgs(method: String, args: List<Any?>, count: Int, names: String = "") {
+        if (args.size != count) {
+            throw BridgeException("$method expects ${if (count == 0) "no arguments" else "($names)"}, got ${args.size}")
+        }
+    }
+}

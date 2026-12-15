@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { checkHermesSyntax } from "../scripts/check-syntax.mjs";
+import { makeBundle } from "./helpers/bundle.mjs";
+import { coreRoot, coreSource, DEFAULT_NATIVE, distPath, repoRoot } from "./helpers/harness.mjs";
+
+test("dist/fushicho.js: one script, ES2016 syntax, no classes, no module syntax, no Node globals", () => {
+  const code = coreSource();
+  assert.deepEqual(checkHermesSyntax(code), []);
+  assert.ok(code.length < 200 * 1024, "size " + code.length);
+  assert.doesNotMatch(code, /\brequire\(["']/, "no CommonJS requires left");
+  assert.doesNotMatch(code, /^\s*(import|export)\s/m, "no ES module syntax");
+  assert.doesNotMatch(code, /\bprocess\.|\bBuffer\b|__dirname/, "no Node globals");
+  assert.match(code, /Fushicho core 0\.1\.0/);
+});
+
+test("the syntax check rejects what Hermes can't run", () => {
+  assert.equal(checkHermesSyntax("class A {}").length, 1);
+  assert.equal(checkHermesSyntax("var B = class {};").length, 1);
+  assert.match(checkHermesSyntax("async function f() { await 1; }")[0], /ES2016/);
+  assert.match(checkHermesSyntax("var a = b?.c;")[0], /ES2016/);
+  assert.match(checkHermesSyntax("var a = { ...b };")[0], /ES2016/);
+  assert.match(checkHermesSyntax("try {} catch {}")[0], /ES2016/);
+  assert.deepEqual(checkHermesSyntax("var f = (a, ...b) => `x${a}`; function* g() { yield 1; } for (const x of []) {}"), []);
+});
+
+// Runs the real Hermes engine when available. Set HERMES_BIN to a `hermes`
+// shell binary (for example from the hermes-engine-cli npm package) and/or
+// HERMESC_BIN to a `hermesc` compiler (from the hermes-compiler npm package).
+const hermes = process.env.HERMES_BIN;
+const hermesc = process.env.HERMESC_BIN;
+
+function smokeScript(bundleOptions) {
+  return [
+    "globalThis.__testOptions = {};",
+    readFileSync(join(coreRoot, "test", "fixtures", "fake-env.js"), "utf8"),
+    "globalThis.__fushicho_native = " + JSON.stringify(DEFAULT_NATIVE) + ";",
+    readFileSync(distPath, "utf8"),
+    // The loader runs each file as its own script; indirect eval does the same
+    // here (one file would hoist the bundle's `var`s above the core).
+    "(0, eval)(" + JSON.stringify(readFileSync(join(repoRoot, "plugins", "hello.js"), "utf8")) + ");",
+    "(0, eval)(" + JSON.stringify(makeBundle(bundleOptions)) + ");",
+    `__test.tick(0);
+     var x1 = new XMLHttpRequest(); x1.open("POST", "https://discord.com/api/v9/science"); x1.send("{}");
+     var x2 = new XMLHttpRequest(); x2.open("GET", "https://discord.com/api/v9/users/@me"); x2.send();
+     __test.tick(11000);
+     var obj = { f: function (a) { return a + 1; } };
+     var un = fushicho.patcher.after(obj, "f", function (args, r) { return r * 10; });
+     var patched = obj.f(1); un();
+     var Screen = __r(7).SETTING_RENDERER_CONFIG.FUSHICHO_SETTINGS.screen.getComponent();
+     var boundary = Screen(); var inst = new boundary.type(boundary.props); var content = inst.render();
+     var screenTree = content.type(content.props);
+     var opened = fushicho.ui.openSettings();
+     function Foo(x) { this.x = x; } var holder = { Foo: Foo };
+     fushicho.patcher.after(holder, "Foo", function (a, r) { r.y = 1; });
+     var inst2 = new holder.Foo(2); var ctorOk = inst2 instanceof Foo && inst2.x === 2 && inst2.y === 1;
+     Promise.resolve().then(function () {
+       print(JSON.stringify({ ready: fushicho.ready, modules: fushicho.metro.moduleCount, toasts: __test.toasts,
+         sent: __test.requests.map(function (r) { return r.url; }), blockedStatus: x1.status, patched: patched,
+         restored: obj.f(1), bootOk: __test.bootOk, screen: screenTree.type, nav: __test.navigations, ctorOk: ctorOk, errors: __test.logs.filter(function (l) { return l.level === 3; }).length }));
+     });`,
+  ].join("\n;\n");
+}
+
+for (const variant of [{ name: "default", opts: {} }, { name: "Metro >= 0.88 globals, empty prefix", opts: { modern: true } }]) {
+  test("Hermes shell runs the core with a fake bundle (" + variant.name + ")", { skip: hermes ? false : "set HERMES_BIN to run" }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "fushicho-hermes-"));
+    const file = join(dir, "smoke.js");
+    writeFileSync(file, smokeScript(variant.opts));
+    const out = execFileSync(hermes, ["-w", file], { encoding: "utf8" });
+    const result = JSON.parse(out.trim().split("\n").pop());
+    assert.equal(result.ready, true);
+    assert.ok(result.modules >= 17);
+    assert.deepEqual(result.toasts, ["Fushicho is running"]);
+    assert.deepEqual(result.sent, ["https://discord.com/api/v9/users/@me"]);
+    assert.equal(result.blockedStatus, 204);
+    assert.equal(result.patched, 20);
+    assert.equal(result.restored, 2);
+    assert.equal(result.bootOk, 1);
+    assert.equal(result.screen, "ScrollView");
+    assert.equal(result.ctorOk, true);
+    assert.deepEqual(result.nav, ["FUSHICHO_SETTINGS"]);
+    assert.equal(result.errors, 0);
+  });
+}
+
+test("hermesc compiles dist/fushicho.js to bytecode", { skip: hermesc ? false : "set HERMESC_BIN to run" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "fushicho-hermesc-"));
+  execFileSync(hermesc, ["-emit-binary", "-out", join(dir, "fushicho.hbc"), distPath], { encoding: "utf8" });
+});

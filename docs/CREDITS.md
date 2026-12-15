@@ -1,0 +1,42 @@
+# Credits
+
+Fushicho stands on the work of other Discord mods and Android tools. This page
+says what came from where.
+
+**No code was copied** from the projects below. Fushicho's authors read them to
+learn how the Discord app and React Native work, then wrote their own code.
+The one exception is LSPatch, which the manager uses as a library (a
+dependency), under its own license.
+
+## Ideas
+
+| Project | License | What we learned from it |
+|---|---|---|
+| [Revenge](https://github.com/revenge-mod) (revenge-bundle-next, revenge-xposed) | GPL-3.0 (revenge-manager: OSL-3.0) | Running code before Discord's bundle by hooking React Native's script loading; watching Metro's module definitions to find modules, including lazy ones; giving each plugin a scoped API; a "no track" tweak for analytics and crash reporting. |
+| [Bunny](https://github.com/pyoncord/BunnyXposed) (BunnyXposed) | OSL-3.0 | An Xposed module that loads a JavaScript mod into the React Native Discord app by hooking its script loading. |
+| [Kettu](https://github.com/C0C0B01/KettuXposed) (KettuXposed) | OSL-3.0 | A bridge from JavaScript to the loader that hooks an existing React Native native module (`FileReaderModule.readAsDataURL`); a separate module that turns off crash reporting. |
+| [Vendetta](https://github.com/vendetta-mod/Vendetta) (archived) | BSD-3-Clause | The original React Native Discord mod and its plugin model, which the others grew from. |
+
+## Libraries and APIs
+
+| Project | License | How it is used |
+|---|---|---|
+| [LSPatch](https://github.com/JingMatrix/LSPatch) (maintained fork of the archived [LSPosed/LSPatch](https://github.com/LSPosed/LSPatch)) | GPL-3.0 | A pinned release is used by the manager app to patch Discord on phones without root. Because of this, the manager is licensed GPL-3.0 (`android/manager/LICENSE`). |
+| [Xposed framework API](https://github.com/rovo89/XposedBridge) | see its repository | The loader is written against the classic Xposed API. A compile-only stand-in (`android/xposed-api`) declares the classes; the real ones come from LSPosed or LSPatch at runtime. |
+
+## Sample plugins
+
+The sample plugins in `plugins/` target the same Discord modules as these
+public plugins. Their headers cite them; no code was copied.
+
+| Sample | Public plugin(s) that patch the same module |
+|---|---|
+| `silent-typing.js` | [SilentTyping](https://github.com/scrumblecat/SilentTyping) by scrumblecat (Unbound) |
+| `silent-call.js` | [better-calls](https://github.com/palmdevs/revenge-plugins) by palmdevs (Revenge); [SilentCall](https://github.com/fres621/vendetta-plugins) by fres621 (Vendetta) |
+| `clean-links.js` | [clean-urls](https://github.com/nexpid/BunnyPlugins) by nexpid (Vendetta/Bunny) |
+
+## Trademarks
+
+Discord is a trademark of Discord Inc. Fushicho is not affiliated with or
+endorsed by Discord Inc. The Fushicho logo is original artwork and does not use
+Discord's logo.

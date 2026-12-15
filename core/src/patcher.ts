@@ -1,0 +1,281 @@
+import type { Logger } from "./logger";
+import { isObjectLike } from "./util";
+
+/**
+ * Method patcher: before / after / instead hooks on `object[name]`.
+ *
+ * - Several hooks (from several plugins) can sit on one method; each call
+ *   returns its own `unpatch`, which can run in any order and more than once.
+ * - A hook that throws is logged and skipped: the original still runs.
+ * - Errors thrown by the original method propagate to the caller unchanged.
+ * - Works for constructors (`new obj.Foo()`): instances keep Foo's prototype.
+ * - If someone else replaces the method after we patched it, we never put the
+ *   old function back over theirs; a new patch then wraps their function.
+ */
+
+export type BeforeHook = (this: any, args: any[]) => any[] | void;
+export type AfterHook = (this: any, args: any[], result: any) => any;
+export type InsteadHook = (this: any, args: any[], original: (...args: any[]) => any) => any;
+export type Unpatch = () => boolean;
+
+type Kind = "before" | "after" | "instead";
+
+interface Entry {
+  fn: Function;
+  owner: string;
+}
+
+interface PatchRecord {
+  object: any;
+  key: PropertyKey;
+  original: Function;
+  hook: Function;
+  before: Entry[];
+  after: Entry[];
+  instead: Entry[];
+  /** False once someone else replaced our hook on the object. */
+  attached: boolean;
+  restore: () => void;
+}
+
+export interface Patcher {
+  before(object: any, name: PropertyKey, fn: BeforeHook): Unpatch;
+  after(object: any, name: PropertyKey, fn: AfterHook): Unpatch;
+  instead(object: any, name: PropertyKey, fn: InsteadHook): Unpatch;
+}
+
+const SKIP_PROPS: Record<string, true> = { length: true, name: true, prototype: true, caller: true, arguments: true };
+
+export function createPatcherCore(log: Logger) {
+  const records = new WeakMap<object, Map<PropertyKey, PatchRecord>>();
+
+  function keyName(key: PropertyKey): string {
+    return typeof key === "symbol" ? key.toString() : String(key);
+  }
+
+  function hookFailed(rec: PatchRecord, kind: Kind, entry: Entry, e: unknown) {
+    log.error(kind + "-hook" + (entry.owner ? " from " + entry.owner : "") + " failed on " + keyName(rec.key) + ":", e);
+  }
+
+  function makeLayer(rec: PatchRecord, entry: Entry, self: any, next: (a: any[]) => any) {
+    return function (args: any[]) {
+      let innerCalled = false;
+      let innerThrew = false;
+      let innerResult: any;
+      const original = function (callArgs?: any) {
+        const a = Array.isArray(callArgs) ? callArgs : Array.prototype.slice.call(arguments);
+        innerCalled = true;
+        try {
+          innerResult = next(a);
+          return innerResult;
+        } catch (e) {
+          innerThrew = true;
+          throw e;
+        }
+      };
+      try {
+        return entry.fn.call(self, args, original);
+      } catch (e) {
+        // An error that came out of the original keeps propagating as is.
+        if (innerThrew) throw e;
+        hookFailed(rec, "instead", entry, e);
+        // Never run the original twice.
+        return innerCalled ? innerResult : next(args);
+      }
+    };
+  }
+
+  function run(rec: PatchRecord, self: any, args: any[], newTarget: any): any {
+    const before = rec.before.slice();
+    const instead = rec.instead.slice();
+    const after = rec.after.slice();
+    let i: number;
+
+    for (i = 0; i < before.length; i++) {
+      try {
+        const out = before[i].fn.call(self, args);
+        if (Array.isArray(out)) args = out;
+      } catch (e) {
+        hookFailed(rec, "before", before[i], e);
+      }
+    }
+
+    let next = function (a: any[]): any {
+      if (newTarget !== undefined) {
+        return Reflect.construct(rec.original, a, newTarget === rec.hook ? rec.original : newTarget);
+      }
+      return rec.original.apply(self, a);
+    };
+    // The newest instead-hook is the outermost one.
+    for (i = 0; i < instead.length; i++) next = makeLayer(rec, instead[i], self, next);
+
+    let result = next(args);
+
+    for (i = 0; i < after.length; i++) {
+      try {
+        const out = after[i].fn.call(self, args, result);
+        if (out !== undefined) result = out;
+      } catch (e) {
+        hookFailed(rec, "after", after[i], e);
+      }
+    }
+    return result;
+  }
+
+  function copyStatics(from: Function, to: Function): void {
+    let keys: PropertyKey[];
+    try {
+      keys = Reflect.ownKeys(from);
+    } catch (_) {
+      return;
+    }
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (typeof k === "string" && SKIP_PROPS[k]) continue;
+      try {
+        const d = Object.getOwnPropertyDescriptor(from, k);
+        if (d) Object.defineProperty(to, k, d);
+      } catch (_) {
+        /* skip what can't be copied */
+      }
+    }
+    try {
+      Object.defineProperty(to, "name", { value: from.name, configurable: true });
+    } catch (_) {
+      /* ignore */
+    }
+    try {
+      if ("prototype" in from) (to as any).prototype = (from as any).prototype;
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  // Puts `hook` at object[key] and returns how to undo it.
+  function install(object: any, key: PropertyKey, original: Function, hook: Function): () => void {
+    const own = Object.getOwnPropertyDescriptor(object, key);
+    let assigned = false;
+    if (!own || ("value" in own && own.writable) || own.set) {
+      try {
+        object[key] = hook;
+        assigned = object[key] === hook;
+      } catch (_) {
+        assigned = false;
+      }
+    }
+    if (assigned) {
+      return function () {
+        if (object[key] !== hook) return; // replaced by someone else since
+        if (!own) {
+          try {
+            delete object[key];
+          } catch (_) {
+            /* ignore */
+          }
+          if (object[key] === hook) object[key] = original;
+        } else {
+          object[key] = original;
+        }
+      };
+    }
+    if (own && !own.configurable) {
+      throw new TypeError("patcher: " + keyName(key) + " is read-only and can't be patched");
+    }
+    if (!Object.isExtensible(object) && !own) {
+      throw new TypeError("patcher: object is not extensible, can't patch " + keyName(key));
+    }
+    Object.defineProperty(object, key, {
+      configurable: true,
+      enumerable: own ? !!own.enumerable : true,
+      writable: true,
+      value: hook,
+    });
+    return function () {
+      let cur: PropertyDescriptor | undefined;
+      try {
+        cur = Object.getOwnPropertyDescriptor(object, key);
+      } catch (_) {
+        cur = undefined;
+      }
+      if (!cur || !("value" in cur) || cur.value !== hook) return;
+      if (own) Object.defineProperty(object, key, own);
+      else delete object[key];
+    };
+  }
+
+  function addHook(kind: Kind, object: any, key: PropertyKey, fn: Function, owner: string): Unpatch {
+    if (!isObjectLike(object)) throw new TypeError("patcher: target object is missing for " + keyName(key));
+    if (typeof fn !== "function") throw new TypeError("patcher: hook for " + keyName(key) + " must be a function");
+
+    let byKey = records.get(object);
+    if (!byKey) {
+      byKey = new Map();
+      records.set(object, byKey);
+    }
+    const current = object[key];
+    let rec = byKey.get(key);
+    if (rec && current !== rec.hook) {
+      // Someone replaced our hook: leave theirs in place and wrap it anew.
+      rec.attached = false;
+      byKey.delete(key);
+      rec = undefined;
+    }
+    if (!rec) {
+      if (typeof current !== "function") throw new TypeError("patcher: " + keyName(key) + " is not a function");
+      const created: PatchRecord = {
+        object: object,
+        key: key,
+        original: current,
+        hook: null as any,
+        before: [],
+        after: [],
+        instead: [],
+        attached: true,
+        restore: null as any,
+      };
+      created.hook = function (this: any) {
+        return run(created, this, Array.prototype.slice.call(arguments), new.target);
+      };
+      copyStatics(current, created.hook);
+      created.restore = install(object, key, current, created.hook);
+      byKey.set(key, created);
+      rec = created;
+    }
+
+    const record = rec;
+    const entry: Entry = { fn: fn, owner: owner };
+    record[kind].push(entry);
+
+    let undone = false;
+    return function unpatch() {
+      if (undone) return false;
+      undone = true;
+      const list = record[kind];
+      const i = list.indexOf(entry);
+      if (i >= 0) list.splice(i, 1);
+      if (!record.before.length && !record.after.length && !record.instead.length) {
+        if (record.attached) {
+          record.attached = false;
+          try {
+            record.restore();
+          } catch (e) {
+            log.warn("could not restore " + keyName(key) + ":", e);
+          }
+          const map = records.get(object);
+          if (map && map.get(key) === record) map.delete(key);
+        }
+      }
+      return true;
+    };
+  }
+
+  function create(owner: string): Patcher {
+    return {
+      before: function (o, n, f) { return addHook("before", o, n, f, owner); },
+      after: function (o, n, f) { return addHook("after", o, n, f, owner); },
+      instead: function (o, n, f) { return addHook("instead", o, n, f, owner); },
+    };
+  }
+
+  return { create: create };
+}

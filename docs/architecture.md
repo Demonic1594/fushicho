@@ -44,7 +44,9 @@ In a *before* hook, once per React instance, it runs these with the original
    (or `home/dev/fushicho.js` if `config.devCore` is true, for local testing)
 3. every `home/plugins/*.js`, sorted by file name
 
-If `config.safeMode` is true, steps 2 and 3 are skipped (native tweaks still apply).
+In safe mode (`config.safeMode` true, or crash-loop safe mode from section 5) the loader runs the
+**packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
+off, so the user can still open the Fushicho settings and switch safe mode off. Native tweaks still apply.
 
 ## 2. Native payload (`home/native.js`)
 
@@ -108,9 +110,10 @@ Methods (all paths relative to `home`; reject absolute paths and `..`):
 
 The loader increments `home/boot-count` each time it injects. The core calls
 `boot.ok` about 10 seconds after Discord finished booting. If the counter
-reaches 3 before a `boot.ok`, the loader starts in safe mode
-(`safeModeReason: "crash-loop"`) and resets the counter. The core shows a toast
-in that case and plugins stay off until the user turns safe mode off.
+reaches 3 before a `boot.ok`, the loader starts in safe mode for that one boot
+(`safeModeReason: "crash-loop"`, payload `config.safeMode` true, config.json
+unchanged) and resets the counter. The core shows a toast and keeps plugins off.
+Closing Discord within about 10 seconds three times in a row also counts as a crash loop.
 
 ## 6. Core public API (`globalThis.fushicho`)
 
@@ -137,6 +140,31 @@ fushicho.plugins.register({
   stop() {}
 });
 ```
+
+Clarifications (v1, as implemented):
+
+- `metro.moduleCount` is a number getter. Extra metro helpers: `findModule`, `onEach`.
+- `waitFor` calls back at most once, synchronously if the module is already loaded; it also
+  tests an ES module's `default` export; filters that throw count as "no match"; `cancel()` is idempotent.
+- An `instead` hook gets `(args, original)`; call `original(args)` with an array. `unpatch()` is idempotent.
+- Plugin definition: `id` and `start` are required; `name`, `description`, `version`, `authors`, `stop` optional.
+  A duplicate id is ignored (the first copy wins). A plugin registered after boot starts at once if enabled.
+- A throwing `start` is logged, its scope is undone, and `plugins.list()` shows `running: false` and `error`.
+  A throwing hook is logged and skipped.
+- Scoped plugin `api`: `id`, `log`, `metro`, `patcher`, `storage` (per plugin), `ui.toast`, `onStop(fn)`,
+  plus read-only `version`/`ready`. Plugins do NOT get the raw bridge (it can write files and restart Discord).
+- Extra global API: `plugins.count`, `storage.remove/keys/flush`, `bridge.available`, `ui.openSettings()`,
+  `app { safeMode, safeModeReason, setSafeMode(bool), restart(), info() }`. Global `fushicho.storage`
+  uses the `_shared` namespace.
+- Logs: `[Fushicho]` / `[Fushicho:<pluginId>]` prefix, logcat tag `ReactNativeJS` (JS) and `Fushicho` (loader).
+- Plugins and the core are written to ES2016 (Hermes); the core build checks this.
+- Hermes note: a later script's top-level `var` replaces a global accessor without calling its setter,
+  so the core traps `__d`/`__r` rather than relying on `__METRO_GLOBAL_PREFIX__` being observed.
+- Bridge details: paths reject backslashes and control characters; `fs.list` of a missing folder is `[]`;
+  `fs.delete` is recursive and never follows symlinks; 16 MiB limit on `fs.read`/`fs.write`;
+  a corrupted config.json is kept as `config.json.corrupt` and defaults are used.
+- Risk: a top-level throw in an injected script reaches React Native's error handler before
+  Discord's own exists and may close the app; crash-loop protection covers repeated failures.
 
 Discord finished booting = the first zero-delay timer after the first global `__r(...)` call
 (Metro's boot calls), see `core`.

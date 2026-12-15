@@ -1,0 +1,96 @@
+# Fushicho – Android
+
+Gradle root for the Android side of Fushicho. See [`docs/architecture.md`](../docs/architecture.md)
+for the contract between the parts.
+
+| Module | What it is |
+|---|---|
+| `xposed-api/` | Compile-only stubs of the Xposed API 82 classes the loader uses. Never packaged: LSPosed / LSPatch provide the real classes at runtime. |
+| `loader/` | The Xposed module (`dev.fushicho.loader`). Injects the core and plugins into Discord, installs the bridge and native tweaks. |
+| `manager/` | Installer app for phones without root (see its own README). |
+| `compile-check/` | Standalone JVM build: compiles the loader without the Android SDK and runs its unit tests. |
+
+## Building the APKs
+
+Requirements: JDK 17+ (CI uses 21), the Android SDK with `platforms;android-35`
+(`sdk.dir` in `android/local.properties` or `ANDROID_HOME`), Node.js 22 for the core.
+
+```sh
+# 1. Build the core; the loader packages core/dist/fushicho.js as assets/fushicho.js
+cd core && npm ci && npm run build && cd ..
+
+# 2. Tests and debug APKs
+cd android
+./gradlew :loader:testDebugUnitTest :loader:assembleDebug :manager:assembleDebug
+```
+
+If step 1 was skipped, the loader build stops with
+`The Fushicho core is not built: …/core/dist/fushicho.js is missing or empty`.
+
+APKs end up in `loader/build/outputs/apk/debug/` and `manager/build/outputs/apk/debug/`.
+GitHub Actions (`.github/workflows/build.yml`) does all of this on every push and uploads both APKs.
+
+## Compile check without the Android SDK
+
+`compile-check/` compiles the loader's Kotlin sources and the Xposed stubs against Robolectric's
+`android-all` jar (the full Android 15 / API 35 framework, from Maven Central) and runs the loader
+unit tests twice: once against Android's own `org.json` (from `android-all`) and once against the
+`org.json` jar that the AGP unit tests use. Kotlin warnings are errors.
+
+```sh
+cd android
+./gradlew -p compile-check build          # or: gradle -p compile-check build
+```
+
+The first run downloads about 185 MB (`android-all`). It checks that the code compiles and that
+the pure logic works; it does not check AGP build scripts, resources or the manifest (CI does).
+
+## What the loader does
+
+Everything lives in Discord's data folder, `files/fushicho/` (`home`):
+
+| File | Written by | Purpose |
+|---|---|---|
+| `config.json` | loader, bridge | Settings (contract §3). A corrupted file is kept as `config.json.corrupt` and replaced by defaults. |
+| `native.js` | loader | Payload set as `globalThis.__fushicho_native` before anything else runs (contract §2). |
+| `fushicho.js` | loader | The core, copied out of the loader APK when its size or CRC differs. |
+| `dev/fushicho.js` | you | Used instead of the packaged core when `config.devCore` is `true`. |
+| `plugins/*.js` | you / core | Plugins, run in file-name order (code-point order, hidden files skipped). |
+| `boot-count` | loader, bridge | Crash-loop counter (contract §5). |
+
+Order of work in Discord's main process (other processes are ignored):
+
+1. Read `config.json`, apply native tweaks (`blockCrashReporting`).
+2. Hook `FileReaderModule.readAsDataURL` for the bridge (contract §4).
+3. Hook React Native's script loading. Before Discord's bundle loads into a React instance (once
+   per instance), run `native.js`, the core and the plugins with the same `loadSynchronously` flag.
+
+Every hook is wrapped: a failure is logged and Discord carries on as if Fushicho were not there.
+If no core is available, plugins are skipped too (they need `globalThis.fushicho`).
+
+### Safe mode
+
+- `config.safeMode: true` (reason `"user"`): only `native.js` runs; native tweaks still apply.
+- Crash loop (reason `"crash-loop"`): the counter goes up on every injection and back to 0 on
+  `boot.ok`. When it would reach 3 (two boots in a row ended without `boot.ok`), that third boot
+  runs in safe mode and the counter resets. `config.json` is not changed, so the boot after it is
+  normal again. Closing Discord within ~10 s of opening it also counts as a boot without `boot.ok`.
+
+### Logs
+
+```sh
+adb logcat -s Fushicho
+```
+
+Info, warnings and errors also go to the LSPosed / LSPatch log.
+
+## Verified here vs. on a device
+
+Checked locally: the Kotlin code compiles against the API 35 framework; the Xposed stubs' member
+descriptors match rovo89/XposedBridge (API 82) and LSPosed's legacy API; the pure logic is unit
+tested (paths, config, crash-loop counter, payload, script order, bridge methods, core extraction).
+
+Only a real device can confirm: that Discord's current build still has the hooked React Native
+classes and methods, that the bridge round-trip works through TurboModules, that
+`CrashReporting.isDisabled()` exists and the tweak is harmless, and that `app.restart` relaunches
+Discord cleanly.

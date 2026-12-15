@@ -1,0 +1,446 @@
+import { G } from "./env";
+import type { Logger } from "./logger";
+import { noop, type Cancel } from "./util";
+
+/**
+ * Watches Metro, the module system inside Discord's bundle.
+ *
+ * Metro's runtime (metro-runtime/src/polyfills/require.js) publishes its
+ * functions as globals before any module is defined:
+ *   global[`${__METRO_GLOBAL_PREFIX__}__d`] = define      (all versions)
+ *   global.__r = metroRequire                             (metro <= 0.87)
+ *   global[`${__METRO_GLOBAL_PREFIX__}__r`] = metroRequire (metro >= 0.88)
+ * The bundle's prelude sets `var __METRO_GLOBAL_PREFIX__ = ''` first.
+ *
+ * We run before the bundle, so we turn those globals into accessors: every
+ * `define` gets a wrapped factory that reports the module's exports once it
+ * initialised. Modules in lazily loaded segments (`__registerSegment`,
+ * `nativeRequire`) are defined through the same global `__d`, so they are
+ * covered too. We never change what Metro does with a module.
+ */
+
+export type Filter = ((exports: any) => boolean) & { filterKey?: string };
+
+interface ModuleObject {
+  exports: any;
+  id?: unknown;
+}
+
+interface Match {
+  value: any;
+  parent: any;
+}
+
+interface Waiter {
+  filter: Filter;
+  callback: (value: any) => void;
+  once: boolean;
+  done: boolean;
+}
+
+const MARK = "__fushichoWrapped";
+
+function markOurs(fn: any): any {
+  try {
+    Object.defineProperty(fn, MARK, { value: true });
+  } catch (_) {
+    /* a frozen function can't be marked; harmless */
+  }
+  return fn;
+}
+
+function isOurs(fn: any): boolean {
+  try {
+    return !!(fn && fn[MARK]);
+  } catch (_) {
+    return false;
+  }
+}
+
+function safeTest(filter: Filter, value: any): boolean {
+  try {
+    return !!filter(value);
+  } catch (_) {
+    return false;
+  }
+}
+
+/** The export that matched: the module's exports, or its ES-module default. */
+function matchExports(filter: Filter, exports: any): Match | undefined {
+  if (exports == null) return undefined;
+  // A module that exports the global object would match almost every filter.
+  if (exports === G) return undefined;
+  if (safeTest(filter, exports)) return { value: exports, parent: exports };
+  let def: any;
+  try {
+    def = (typeof exports === "object" || typeof exports === "function") && exports.__esModule ? exports.default : undefined;
+  } catch (_) {
+    def = undefined;
+  }
+  if (def != null && def !== G && safeTest(filter, def)) return { value: def, parent: exports };
+  return undefined;
+}
+
+function readExports(mod: ModuleObject): any {
+  try {
+    return mod.exports;
+  } catch (_) {
+    return undefined;
+  }
+}
+
+export interface Metro {
+  filters: {
+    byProps(...props: string[]): Filter;
+    byName(name: string): Filter;
+    byStoreName(name: string): Filter;
+  };
+  find(filter: Filter): any;
+  findAll(filter: Filter): any[];
+  findModule(filter: Filter): any;
+  findByProps(...props: string[]): any;
+  findByName(name: string): any;
+  findByStoreName(name: string): any;
+  waitFor(filter: Filter, callback: (value: any) => void): Cancel;
+  onEach(filter: Filter, callback: (value: any) => void): Cancel;
+  readonly moduleCount: number;
+}
+
+export interface MetroInternals {
+  api: Metro;
+  /** True if Metro's globals existed before the core loaded. */
+  bundleRanBefore: boolean;
+  /** Called after the first call of the global `__r` returned (or threw). */
+  setGlobalRequireListener(fn: () => void): void;
+}
+
+export function createMetro(log: Logger): MetroInternals {
+  const modules = new Map<unknown, ModuleObject>(); // id -> module object, in init order
+  let waiters: Waiter[] = [];
+  const cache = new Map<string, unknown>(); // filterKey -> module id
+  let globalRequireListener: (() => void) | null = null;
+
+  function notify(mod: ModuleObject): void {
+    if (!waiters.length) return;
+    const exports = readExports(mod);
+    if (exports == null) return;
+    const snapshot = waiters.slice();
+    for (let i = 0; i < snapshot.length; i++) {
+      const w = snapshot[i];
+      if (w.done) continue;
+      const hit = matchExports(w.filter, exports);
+      if (!hit) continue;
+      if (w.once) {
+        w.done = true;
+        waiters = waiters.filter(function (x) { return x !== w; });
+      }
+      try {
+        w.callback(hit.value);
+      } catch (e) {
+        log.error("a module callback failed:", e);
+      }
+    }
+  }
+
+  function onModuleInitialised(id: unknown, mod: ModuleObject): void {
+    if (!mod || typeof mod !== "object") return;
+    modules.set(id === undefined ? mod.id : id, mod);
+    notify(mod);
+  }
+
+  function wrapFactory(factory: Function, id: unknown): Function {
+    // Metro calls: factory(global, require, importDefault, importAll, module, exports, dependencyMap)
+    return function fushichoFactory(this: unknown) {
+      const result = factory.apply(this, arguments);
+      // Only reached when the factory did not throw: a module that throws keeps
+      // Metro's own error handling and is not tracked.
+      try {
+        onModuleInitialised(id, arguments[4]);
+      } catch (e) {
+        log.error("module tracking failed for", String(id), e);
+      }
+      return result;
+    };
+  }
+
+  function wrapDefine(define: unknown): unknown {
+    if (typeof define !== "function" || isOurs(define)) return define;
+    const original = define;
+    return markOurs(function fushichoDefine(this: unknown) {
+      const args = Array.prototype.slice.call(arguments);
+      if (typeof args[0] === "function") args[0] = wrapFactory(args[0], args[1]);
+      return original.apply(this, args);
+    });
+  }
+
+  let requireReported = false;
+  function reportGlobalRequire(): void {
+    if (requireReported) return;
+    requireReported = true;
+    // Hermes turns the bundle's `var __METRO_GLOBAL_PREFIX__ = ...` into a
+    // plain property, replacing our accessor without calling its setter, so a
+    // non-empty prefix is only noticed here. Watch it now for later segments.
+    try {
+      const prefix = G.__METRO_GLOBAL_PREFIX__;
+      if (typeof prefix === "string" && prefix && !trapped[prefix + "__d"]) {
+        watchPrefix(prefix);
+        if (modules.size === 0) {
+          log.error("Discord uses Metro global prefix '" + prefix + "'; modules defined before now could not be seen");
+        }
+      }
+    } catch (_) {
+      /* ignore */
+    }
+    const fn = globalRequireListener;
+    if (fn) {
+      try {
+        fn();
+      } catch (e) {
+        log.error("ready scheduling failed:", e);
+      }
+    }
+  }
+
+  function wrapRequire(req: unknown): unknown {
+    if (typeof req !== "function" || isOurs(req)) return req;
+    // The global `__r` is only called by the bundle's last statements (boot
+    // modules, then the main module); modules require each other through the
+    // `require` argument Metro passes to their factory. A Proxy keeps every
+    // property Metro adds to the function later (importDefault, importAll...).
+    if (typeof Proxy === "function") {
+      return markOurs(
+        new Proxy(req, {
+          apply: function (target, thisArg, args) {
+            try {
+              return Reflect.apply(target as Function, thisArg, args);
+            } finally {
+              reportGlobalRequire();
+            }
+          },
+        }),
+      );
+    }
+    const target = req as Function;
+    const wrapper = function (this: unknown) {
+      try {
+        return target.apply(this, arguments);
+      } finally {
+        reportGlobalRequire();
+      }
+    };
+    try {
+      Object.setPrototypeOf(wrapper, target); // later properties resolve through the original
+    } catch (_) {
+      /* ignore */
+    }
+    return markOurs(wrapper);
+  }
+
+  const trapped: Record<string, boolean> = {};
+
+  // Turns a global into an accessor so we see whatever gets assigned to it.
+  function trapGlobal(key: string, transform: (v: unknown) => unknown): void {
+    if (trapped[key]) return;
+    trapped[key] = true;
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(G, key);
+    } catch (_) {
+      desc = undefined;
+    }
+    if (desc && !desc.configurable) {
+      // Can't intercept future assignments; wrap the current value if we can.
+      if ("value" in desc && desc.writable) {
+        try {
+          G[key] = transform(desc.value);
+        } catch (_) {
+          /* ignore */
+        }
+      }
+      log.warn("cannot watch global", key, "(not configurable)");
+      return;
+    }
+    const prevGet = desc && desc.get;
+    const prevSet = desc && desc.set;
+    let value = desc && "value" in desc ? transform(desc.value) : undefined;
+    if (prevGet && !prevSet) {
+      // Someone else's read-only accessor: leave it alone.
+      log.warn("cannot watch global", key, "(read-only accessor)");
+      return;
+    }
+    Object.defineProperty(G, key, {
+      configurable: true,
+      enumerable: desc ? !!desc.enumerable : false,
+      get: function () {
+        return prevGet ? prevGet.call(G) : value;
+      },
+      set: function (next) {
+        const wrapped = transform(next);
+        if (prevSet) prevSet.call(G, wrapped);
+        else value = wrapped;
+      },
+    });
+  }
+
+  function watchPrefix(prefix: unknown): void {
+    if (typeof prefix !== "string" || !prefix) return;
+    try {
+      trapGlobal(prefix + "__d", wrapDefine);
+      trapGlobal(prefix + "__r", wrapRequire);
+    } catch (e) {
+      log.error("could not watch Metro globals for prefix", prefix, e);
+    }
+  }
+
+  let bundleRanBefore = false;
+  try {
+    bundleRanBefore = typeof G.__r === "function" || typeof G.__d === "function";
+    const existingPrefix = G.__METRO_GLOBAL_PREFIX__;
+    if (typeof existingPrefix === "string" && existingPrefix) {
+      bundleRanBefore = bundleRanBefore || typeof G[existingPrefix + "__d"] === "function";
+    }
+  } catch (_) {
+    /* ignore */
+  }
+  if (bundleRanBefore) {
+    log.warn("Discord's bundle ran before the core: modules it already loaded can't be seen");
+  }
+
+  try {
+    trapGlobal("__d", wrapDefine);
+    trapGlobal("__r", wrapRequire);
+    trapGlobal("__METRO_GLOBAL_PREFIX__", function (prefix) {
+      watchPrefix(prefix);
+      return prefix;
+    });
+  } catch (e) {
+    log.error("could not watch Metro's globals; module finding will not work", e);
+  }
+
+  // ---------------------------------------------------------------- finding
+  function findMatch(filter: Filter): Match | undefined {
+    if (typeof filter !== "function") throw new TypeError("metro: filter must be a function");
+    const key = filter.filterKey;
+    if (key !== undefined && cache.has(key)) {
+      const mod = modules.get(cache.get(key));
+      const hit = mod && matchExports(filter, readExports(mod));
+      if (hit) return hit;
+      cache.delete(key);
+    }
+    let result: Match | undefined;
+    modules.forEach(function (mod, id) {
+      if (result) return;
+      const hit = matchExports(filter, readExports(mod));
+      if (hit) {
+        result = hit;
+        if (key !== undefined) cache.set(key, id);
+      }
+    });
+    return result;
+  }
+
+  function findAll(filter: Filter): any[] {
+    if (typeof filter !== "function") throw new TypeError("metro: filter must be a function");
+    const out: any[] = [];
+    modules.forEach(function (mod) {
+      const hit = matchExports(filter, readExports(mod));
+      if (hit) out.push(hit.value);
+    });
+    return out;
+  }
+
+  function find(filter: Filter): any {
+    const hit = findMatch(filter);
+    return hit ? hit.value : undefined;
+  }
+
+  function addWaiter(filter: Filter, callback: (value: any) => void, once: boolean): Cancel {
+    if (typeof filter !== "function") throw new TypeError("metro: filter must be a function");
+    if (typeof callback !== "function") throw new TypeError("metro: callback must be a function");
+    const w: Waiter = { filter: filter, callback: callback, once: once, done: false };
+    const cancel = function () {
+      w.done = true;
+      waiters = waiters.filter(function (x) { return x !== w; });
+    };
+    if (once) {
+      const hit = findMatch(filter);
+      if (hit) {
+        w.done = true;
+        try {
+          callback(hit.value);
+        } catch (e) {
+          log.error("a module callback failed:", e);
+        }
+        return noop;
+      }
+    } else {
+      const existing = findAll(filter);
+      for (let i = 0; i < existing.length && !w.done; i++) {
+        try {
+          callback(existing[i]);
+        } catch (e) {
+          log.error("a module callback failed:", e);
+        }
+      }
+      if (w.done) return noop; // cancelled from inside the callback
+    }
+    waiters.push(w);
+    return cancel;
+  }
+
+  function keyed(filter: Filter, key: string): Filter {
+    filter.filterKey = key;
+    return filter;
+  }
+
+  const filters = {
+    byProps: function (...props: string[]): Filter {
+      return keyed(function (e: any) {
+        if (!props.length || e == null || (typeof e !== "object" && typeof e !== "function")) return false;
+        for (let i = 0; i < props.length; i++) if (!(props[i] in e)) return false;
+        return true;
+      }, "props:" + props.join(","));
+    },
+    byName: function (name: string): Filter {
+      return keyed(function (e: any) {
+        if (e == null) return false;
+        if (typeof e === "function") return e.displayName === name || e.name === name;
+        if (typeof e === "object") {
+          // React.memo / forwardRef wrappers
+          if (e.displayName === name) return true;
+          const inner = typeof e.type === "function" ? e.type : typeof e.render === "function" ? e.render : null;
+          return !!inner && (inner.displayName === name || inner.name === name);
+        }
+        return false;
+      }, "name:" + name);
+    },
+    // Discord's Flux stores expose getName() (returns the store's display name).
+    byStoreName: function (name: string): Filter {
+      return keyed(function (e: any) {
+        return e != null && typeof e === "object" && typeof e.getName === "function" && e.getName.length === 0 && e.getName() === name;
+      }, "store:" + name);
+    },
+  };
+
+  const api: Metro = {
+    filters: filters,
+    find: find,
+    findAll: findAll,
+    findModule: function (filter: Filter) {
+      const hit = findMatch(filter);
+      return hit ? hit.parent : undefined;
+    },
+    findByProps: function (...props: string[]) { return find(filters.byProps.apply(null, props)); },
+    findByName: function (name: string) { return find(filters.byName(name)); },
+    findByStoreName: function (name: string) { return find(filters.byStoreName(name)); },
+    waitFor: function (filter, callback) { return addWaiter(filter, callback, true); },
+    onEach: function (filter, callback) { return addWaiter(filter, callback, false); },
+    get moduleCount() { return modules.size; },
+  };
+
+  return {
+    api: api,
+    bundleRanBefore: bundleRanBefore,
+    setGlobalRequireListener: function (fn) { globalRequireListener = fn; },
+  };
+}

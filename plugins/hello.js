@@ -1,25 +1,38 @@
 /*
- * Sample plugin: proves the plugin system works.
- * Shows an Android toast once Discord's React Native module is available.
+ * Hello — sample plugin that proves the plugin system works.
  *
- * Copy this file into Discord's data folder at files/fushicho/plugins/ (the
- * loader loads every .js file there, in name order).
+ * On start it shows a toast and logs how many Discord modules the core has
+ * seen. It patches nothing, so stopping it has nothing to undo.
+ *
+ * Install: copy this file into Discord's data folder at
+ * files/fushicho/plugins/ (the loader runs every .js file there, in name
+ * order). See plugins/README.md.
  */
-fushicho.plugins.register({
-  id: "hello",
-  name: "Hello",
-  description: "Shows a toast when Fushicho starts, to prove plugins run.",
+(function () {
+  "use strict";
 
-  start: function (api) {
-    api.log.info("starting; Discord modules seen so far:", api.metro.moduleCount);
+  // The core is missing (safe mode, or it failed to load): do nothing.
+  if (typeof fushicho === "undefined" || !fushicho.plugins) return;
 
-    // React Native's own index module exposes ToastAndroid and NativeModules.
-    api.metro.waitFor(api.metro.filters.byProps("ToastAndroid", "NativeModules"), function (RN) {
-      RN.ToastAndroid.show("Fushicho is running (" + api.plugins.count + " plugin)", RN.ToastAndroid.SHORT);
-    });
-  },
+  fushicho.plugins.register({
+    id: "hello",
+    name: "Hello",
+    description: "Shows a toast when Fushicho starts, to prove plugins run.",
+    version: "1.0.0",
+    authors: ["Fushicho"],
 
-  stop: function () {
-    // Nothing to undo by hand: patches and waits made through `api` are undone automatically.
-  },
-});
+    start: function (api) {
+      // The contract lists `moduleCount` without saying whether it is a
+      // number or a function; accept both.
+      var count = typeof api.metro.moduleCount === "function"
+        ? api.metro.moduleCount()
+        : api.metro.moduleCount;
+      api.log.info("hello from a plugin; Discord modules seen so far:", count);
+      api.ui.toast("Fushicho is running");
+    },
+
+    stop: function () {
+      // Nothing to undo: this plugin made no patches.
+    },
+  });
+})();

@@ -4,8 +4,19 @@ kotlin = "2.1.0"
 compileSdk = "35"
 minSdk = "28"
 targetSdk = "35"
+junit = "4.13.2"
+# JVM implementation of org.json for loader unit tests (Android's own copy is a stub on the JVM).
+orgJson = "20250517"
+# Robolectric's full Android 15 (API 35) framework jar from Maven Central, used by android/compile-check.
+androidAll = "15-robolectric-12650502"
+
+[libraries]
+junit = { module = "junit:junit", version.ref = "junit" }
+org-json = { module = "org.json:json", version.ref = "orgJson" }
+robolectric-android-all = { module = "org.robolectric:android-all", version.ref = "androidAll" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

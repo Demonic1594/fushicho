@@ -1,0 +1,271 @@
+# Writing plugins
+
+A Fushicho plugin is one plain JavaScript file. The loader runs it inside
+Discord's JavaScript engine (Hermes) after the Fushicho core and before
+Discord's own bundle. The plugin registers itself, and the core starts it once
+Discord has finished booting.
+
+This guide follows the contract in [`architecture.md`](architecture.md) §6.
+Fushicho is alpha: the API may still change.
+
+- [Quick start](#quick-start)
+- [Lifecycle](#lifecycle)
+- [Plugin definition](#plugin-definition)
+- [API reference](#api-reference)
+- [Finding Discord's modules](#finding-discords-modules)
+- [Patching](#patching)
+- [Storage](#storage)
+- [Debugging](#debugging)
+- [Rules](#rules)
+
+## Quick start
+
+```js
+(function () {
+  "use strict";
+  if (typeof fushicho === "undefined" || !fushicho.plugins) return; // core missing
+
+  fushicho.plugins.register({
+    id: "silent-typing",
+    name: "Silent typing",
+    description: "Stops sending the typing indicator to others.",
+    version: "0.1.0",
+    authors: ["you"],
+
+    start: function (api) {
+      api.metro.waitFor(api.metro.filters.byProps("startTyping", "stopTyping"), function (typing) {
+        if (typeof typing.startTyping !== "function") return api.log.warn("startTyping not found");
+        api.patcher.instead(typing, "startTyping", function () {}); // never call the original
+      });
+    },
+
+    stop: function () {}, // patches and waits made through `api` are undone for you
+  });
+})();
+```
+
+Copy the file into `files/fushicho/plugins/` in Discord's data folder and
+restart Discord; see [`plugins/README.md`](../plugins/README.md#installing-a-plugin).
+[`plugins/template.js`](../plugins/template.js) is a commented starter.
+
+**Language:** plain JavaScript, ES2016 syntax, no `import`/`require`, no build
+step. Wrap the file in a function so its variables stay private, as above.
+
+## Lifecycle
+
+```
+Discord starts
+  └─ loader runs native.js, then the core, then every plugins/*.js (by file name)
+       └─ each file calls fushicho.plugins.register(def)
+  └─ Discord's bundle runs and boots
+       └─ core: "Discord finished booting" → start(api) for every enabled plugin
+            └─ the user turns a plugin off → stop(), then the core undoes the
+               plugin's patches and pending waits
+```
+
+- `start(api)` runs once Discord has booted, never earlier. A plugin
+  registered after that point starts straight away if it is enabled.
+- `stop()` runs when the plugin is turned off. After it returns, the core
+  undoes everything the plugin did through `api`. A plugin can be started and
+  stopped many times in one session, so `start` must not assume a fresh file.
+- If `start` throws, the core logs the error, undoes what the plugin did so
+  far, and marks it as not running. Discord keeps working.
+- **Safe mode** loads the core but no plugins and no JS tweaks, so the user
+  can still reach the Fushicho settings and turn it off. It turns on by itself
+  after three boots in a row that crash before Discord finishes booting, or
+  when the user sets `safeMode` in `config.json`.
+
+## Plugin definition
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `id` | string | yes | Unique and stable: lower-case words joined by `-`. Settings and the disabled list use it. |
+| `name` | string | yes | Shown to the user. |
+| `description` | string | yes | One sentence. |
+| `version` | string | yes | `major.minor.patch`. |
+| `authors` | string[] | yes | |
+| `start(api)` | function | yes | Turn the feature on. |
+| `stop()` | function | yes | Reset your own state. Can be empty. |
+
+Registering the same `id` twice keeps the first copy.
+
+## API reference
+
+`start` receives `api`, a copy of `globalThis.fushicho` scoped to your plugin.
+Use `api`, not the global: only what goes through `api` is undone on stop.
+
+### `api.log`
+
+| Member | Description |
+|---|---|
+| `debug(...args)`, `info(...)`, `warn(...)`, `error(...)` | Write to logcat with a `[Fushicho:<plugin id>]` prefix. Objects are turned into JSON. |
+
+### `api.metro` — Discord's modules
+
+Discord's code is split into Metro modules. The core sees each module as
+Discord initialises it, which for many modules is only when a screen first
+needs it.
+
+| Member | Description |
+|---|---|
+| `filters.byProps(...names)` | Matches an export that has all the named properties. |
+| `filters.byName(name)` | Matches a function or component whose `displayName` or `name` is `name`. |
+| `filters.byStoreName(name)` | Matches a Flux store by its name, for example `"UserStore"`. |
+| `find(filter)` | First loaded export that matches, or `undefined`. |
+| `findAll(filter)` | Every loaded export that matches. |
+| `findByProps(...names)`, `findByName(name)`, `findByStoreName(name)` | Shortcuts for `find` with the filter above. |
+| `waitFor(filter, callback)` | Calls `callback(export)` once with the first match: straight away if it is already loaded, otherwise when Discord loads it. Returns `cancel()`. Cancelled automatically on stop. |
+| `moduleCount` | How many modules the core has seen so far. |
+
+A filter is a function `(export) => boolean`; you can write your own. The
+core also tries a module's `default` export, and ignores filters that throw.
+
+Prefer `waitFor` over `find`: a module that is not loaded yet when your plugin
+starts may load a few seconds later, or only when the user opens a screen.
+
+### `api.patcher` — changing functions
+
+| Member | Hook signature | Effect |
+|---|---|---|
+| `before(object, name, hook)` | `hook(args)` | Runs before the original. Return a new array to replace the arguments; return nothing to keep them. You may also change objects inside `args`. |
+| `after(object, name, hook)` | `hook(args, result)` | Runs after the original. Return a value to replace the result; return `undefined` to keep it. |
+| `instead(object, name, hook)` | `hook(args, original)` | Runs in place of the original. Call `original(args)` (one array) to run it, or don't. |
+
+Each returns `unpatch()`. Patches made through `api` are removed on stop, so
+you rarely need it. Several plugins can patch the same function; removing one
+patch leaves the others in place, and the original is put back when the last
+one goes. A hook that throws is logged and skipped; it does not break Discord.
+
+### Other members
+
+| Member | Description |
+|---|---|
+| `api.storage.get(key)`, `api.storage.set(key, value)` | Your plugin's settings, see [Storage](#storage). |
+| `api.ui.toast(text)` | Shows a short Android toast. |
+| `api.onReady(fn)` | Runs `fn` once Discord has booted (immediately if it already has). Inside `start` it already has. |
+| `api.ready` | `true` once Discord has booted. |
+| `api.version` | Core version string. |
+| `api.plugins` | `register`, `start(id)`, `stop(id)`, `setEnabled(id, on)`, `list()`. |
+| `api.tweaks` | `list()`, `setEnabled(id, on)` for the built-in tweaks. |
+| `api.bridge.call(method, ...args)` | Low-level call into the loader (files under Fushicho's folder, config). Returns a Promise. Plugins should rarely need it; prefer `storage`. |
+
+## Finding Discord's modules
+
+Discord does not publish an API for its app, and its internal names change
+between versions. Ways to find a target:
+
+1. **See what other mods patch.** Public plugins for Revenge, Bunny, Kettu and
+   Vendetta (all React Native mods for the same app) show which property names
+   identify a module, for example `byProps("sendMessage", "editMessage")` for
+   message actions or `byStoreName("UserStore")`. Treat them as hints: check
+   they still match the Discord version you have.
+2. **Search what is loaded.** A throwaway debug plugin can log what matches:
+
+   ```js
+   start: function (api) {
+     var hits = api.metro.findAll(api.metro.filters.byProps("startTyping"));
+     hits.forEach(function (m) { api.log.info(Object.keys(m).join(", ")); });
+   }
+   ```
+
+   Run it after opening the screen that uses the feature, since modules load
+   lazily.
+3. **Read the bundle.** Discord's JavaScript ships as Hermes bytecode. A Hermes
+   bytecode decompiler can show module contents and property names. This is
+   slow and the output is large; use it to confirm a guess, not to start.
+
+Pick two or more distinctive property names so the filter matches exactly one
+module, and always check that the property you patch is a function before
+patching it.
+
+## Patching
+
+**Block a call** (the typing indicator):
+
+```js
+api.metro.waitFor(api.metro.filters.byProps("startTyping", "stopTyping"), function (typing) {
+  if (typeof typing.startTyping !== "function") return;
+  api.patcher.instead(typing, "startTyping", function () { return undefined; });
+});
+```
+
+**Change arguments** (rewrite outgoing message text):
+
+```js
+api.metro.waitFor(api.metro.filters.byProps("sendMessage", "editMessage"), function (messages) {
+  api.patcher.before(messages, "sendMessage", function (args) {
+    var message = args[1];
+    if (message && typeof message.content === "string") {
+      message.content = message.content.replace(/\bteh\b/g, "the");
+    }
+  });
+});
+```
+
+**Change a result:**
+
+```js
+api.patcher.after(SomeStore, "isSomething", function (args, result) {
+  if (!result && shouldForce(args[0])) return true; // returning nothing keeps the original result
+});
+```
+
+**Run the original conditionally:**
+
+```js
+api.patcher.instead(calls, "ring", function (args, original) {
+  if (api.storage.get("ringAnyway")) return original(args);
+});
+```
+
+Argument positions such as `args[1]` come from reading other mods or the
+bundle; they are not documented by Discord and can change.
+
+## Storage
+
+`api.storage` keeps small JSON values (strings, numbers, booleans, null,
+arrays, plain objects) for your plugin. They are saved in
+`files/fushicho/config.json` under `plugins.settings["<your id>"]`, through the
+bridge, and survive restarts.
+
+```js
+var count = api.storage.get("count") || 0;
+api.storage.set("count", count + 1);
+```
+
+Store settings, not large data: the whole config file is rewritten on save.
+
+## Debugging
+
+The core writes logs through React Native's logger, which appears in logcat
+under the `ReactNativeJS` tag. With USB debugging on:
+
+```sh
+adb logcat -s ReactNativeJS:V | grep Fushicho      # core and plugin logs
+adb logcat | grep -i fushicho                      # also the loader's own logs
+```
+
+Tips:
+
+- Log what you found before patching (`api.log.info(Object.keys(mod))`).
+- A plugin that throws in `start` shows up in `fushicho.plugins.list()` with
+  `running: false` and an `error` message.
+- If Discord crashes on start three times in a row, safe mode turns plugins
+  off. Fix or remove the plugin file, then turn safe mode off.
+- Restart Discord after replacing a plugin file:
+  `adb shell am force-stop com.discord`.
+
+## Rules
+
+1. **Never crash Discord.** Check that every module and property exists before
+   you use it, keep hooks small, and let a missing module mean "do nothing".
+2. **Undo everything on stop.** Make every patch and wait through `api` so the
+   core can undo it. If you change anything else (a timer, a value you set on
+   an object), undo it yourself in `stop()`.
+3. **Use only `api`.** Not the global `fushicho`, and no other mod's globals.
+4. **Expect lazy modules.** Use `waitFor`, not a one-off `find` in `start`.
+5. **Stay small and fast.** Hooks on hot paths (message rendering, typing) run
+   very often. No network requests or heavy work in them.
+6. **Respect people.** Don't build plugins that collect other users' data,
+   automate your account (self-bots) or spam. Client mods already break
+   Discord's Terms of Service; don't make it worse for anyone else.

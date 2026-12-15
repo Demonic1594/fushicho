@@ -1,0 +1,225 @@
+package dev.fushicho.loader
+
+import dev.fushicho.loader.bridge.AppHost
+import dev.fushicho.loader.bridge.BridgeMethods
+import dev.fushicho.loader.io.BootGuard
+import dev.fushicho.loader.io.ConfigStore
+import dev.fushicho.loader.io.HomeFs
+import dev.fushicho.loader.logic.BridgeProtocol
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+
+class BridgeTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private lateinit var home: File
+    private lateinit var outside: File
+    private lateinit var boot: BootGuard
+    private lateinit var bridge: BridgeMethods
+    private var restarts = 0
+    private var restartFails = false
+
+    @Before fun setUp() {
+        home = tmp.newFolder("home")
+        outside = tmp.newFile("secret.txt").apply { writeText("secret") }
+        boot = BootGuard(File(home, "boot-count"))
+        val host = object : AppHost {
+            override fun versionName() = "300.0 - Stable"
+            override fun versionCode() = 300000L
+            override fun restart() {
+                if (restartFails) throw IllegalStateException("no application context yet")
+                restarts++
+            }
+        }
+        bridge = BridgeMethods(HomeFs(home), ConfigStore(File(home, "config.json")), boot, host)
+    }
+
+    /** Sends a request map the way React Native hands it over (numbers as Double). */
+    private fun call(method: String, vararg args: Any?): Map<String, Any?> {
+        val request = mapOf("fushicho" to mapOf("method" to method, "args" to args.toList()))
+        val parsed = BridgeProtocol.parse(request) as BridgeProtocol.Parsed.Call
+        return bridge.handle(parsed)
+    }
+
+    private fun result(method: String, vararg args: Any?): Any? {
+        val response = call(method, *args)
+        assertFalse("unexpected error: ${response["error"]}", response.containsKey("error"))
+        return response["result"]
+    }
+
+    private fun error(method: String, vararg args: Any?): String {
+        val response = call(method, *args)
+        assertFalse("expected an error, got ${response["result"]}", response.containsKey("result"))
+        return response["error"] as String
+    }
+
+    // --- protocol ---
+
+    @Test fun parse() {
+        assertTrue(BridgeProtocol.parse(null) === BridgeProtocol.Parsed.NotOurs)
+        assertTrue(BridgeProtocol.parse(mapOf("blob" to mapOf("blobId" to "x"))) === BridgeProtocol.Parsed.NotOurs)
+        assertTrue(BridgeProtocol.parse(mapOf("fushicho" to "x")) is BridgeProtocol.Parsed.Malformed)
+        assertTrue(BridgeProtocol.parse(mapOf("fushicho" to mapOf("method" to 1))) is BridgeProtocol.Parsed.Malformed)
+        assertTrue(BridgeProtocol.parse(mapOf("fushicho" to mapOf("method" to ""))) is BridgeProtocol.Parsed.Malformed)
+        assertTrue(BridgeProtocol.parse(mapOf("fushicho" to mapOf("method" to "a", "args" to "x"))) is BridgeProtocol.Parsed.Malformed)
+        assertTrue(BridgeProtocol.parse(mapOf("fushicho" to null)) is BridgeProtocol.Parsed.Malformed)
+        val call = BridgeProtocol.parse(mapOf("fushicho" to mapOf("method" to "bridge.info"))) as BridgeProtocol.Parsed.Call
+        assertEquals(emptyList<Any?>(), call.args)
+    }
+
+    @Test fun describeUnwrapsReflection() {
+        val wrapped = java.lang.reflect.InvocationTargetException(IllegalStateException("inner"))
+        assertEquals("inner", BridgeProtocol.describe(wrapped))
+        assertEquals("NullPointerException", BridgeProtocol.describe(NullPointerException()))
+    }
+
+    // --- methods ---
+
+    @Test fun bridgeInfo() {
+        assertEquals(mapOf("version" to 1, "loaderVersion" to LoaderInfo.VERSION), result("bridge.info"))
+    }
+
+    @Test fun unknownMethodAndWrongArguments() {
+        assertEquals("unknown method: fs.nope", error("fs.nope"))
+        assertTrue(error("fs.read").startsWith("fs.read expects"))
+        assertTrue(error("fs.write", "a.txt").startsWith("fs.write expects"))
+        assertTrue(error("bridge.info", 1).startsWith("bridge.info expects"))
+        assertEquals("path must be a string", error("fs.read", 5.0))
+        assertEquals("text must be a string", error("fs.write", "a.txt", 5.0))
+    }
+
+    @Test fun fileRoundTrip() {
+        assertNull(result("fs.read", "notes/a.txt"))
+        assertEquals(false, result("fs.exists", "notes/a.txt"))
+        assertEquals(true, result("fs.write", "notes/a.txt", "hello 🔥"))
+        assertEquals("hello 🔥", result("fs.read", "notes/a.txt"))
+        assertEquals(true, result("fs.exists", "notes/a.txt"))
+        assertEquals(true, result("fs.exists", ""))
+        assertEquals(listOf("a.txt"), result("fs.list", "notes"))
+        assertEquals(true, result("fs.write", "notes/a.txt", ""))
+        assertEquals("", result("fs.read", "notes/a.txt"))
+        assertEquals(true, result("fs.delete", "notes/a.txt"))
+        assertEquals(false, result("fs.delete", "notes/a.txt"))
+        assertEquals(emptyList<String>(), result("fs.list", "notes"))
+        assertEquals(emptyList<String>(), result("fs.list", "missing"))
+    }
+
+    @Test fun listIsSortedAndIncludesRoot() {
+        result("fs.write", "plugins/b.js", "")
+        result("fs.write", "plugins/a.js", "")
+        result("fs.write", "plugins/C.js", "")
+        assertEquals(listOf("C.js", "a.js", "b.js"), result("fs.list", "plugins"))
+        assertTrue((result("fs.list", ".") as List<*>).contains("plugins"))
+    }
+
+    @Test fun deleteRemovesFoldersRecursively() {
+        result("fs.write", "d/x/y.txt", "1")
+        result("fs.write", "d/z.txt", "2")
+        assertEquals(true, result("fs.delete", "d"))
+        assertFalse(File(home, "d").exists())
+        assertTrue(error("fs.delete", "").contains("empty"))
+        assertTrue(home.isDirectory)
+    }
+
+    @Test fun traversalIsRejectedEverywhere() {
+        for (path in listOf("../secret.txt", "/etc/passwd", "a/../../secret.txt", "..", "a\\..\\b")) {
+            for (method in listOf("fs.read", "fs.exists", "fs.delete", "fs.list")) error(method, path)
+            error("fs.write", path, "x")
+        }
+        assertEquals("secret", outside.readText())
+    }
+
+    @Test fun readingAFolderOrListingAFileFails() {
+        result("fs.write", "f.txt", "x")
+        File(home, "dir").mkdirs()
+        assertTrue(error("fs.read", "dir").contains("folder"))
+        assertTrue(error("fs.list", "f.txt").contains("not a folder"))
+        assertTrue(error("fs.write", "dir", "x").contains("folder"))
+        assertTrue(error("fs.write", "f.txt/child", "x").isNotEmpty())
+    }
+
+    @Test fun symlinksCannotLeaveHome() {
+        val link = File(home, "escape").toPath()
+        try {
+            Files.createSymbolicLink(link, tmp.root.toPath())
+            Files.createSymbolicLink(File(home, "secret-link").toPath(), outside.toPath())
+        } catch (e: Exception) {
+            assumeTrue("symlinks not supported here", false)
+        }
+        assertTrue(error("fs.read", "escape/secret.txt").contains("leaves"))
+        assertTrue(error("fs.write", "escape/new.txt", "x").contains("leaves"))
+        assertTrue(error("fs.list", "escape").contains("leaves"))
+        assertTrue(error("fs.read", "secret-link").contains("leaves"))
+        // Deleting the link removes the link, never the target.
+        assertEquals(true, result("fs.delete", "secret-link"))
+        assertEquals(true, result("fs.delete", "escape"))
+        assertEquals("secret", outside.readText())
+        assertTrue(tmp.root.isDirectory)
+    }
+
+    @Test fun config() {
+        @Suppress("UNCHECKED_CAST")
+        val config = result("config.get") as Map<String, Any?>
+        assertEquals(false, config["safeMode"])
+        val updated = config.toMutableMap()
+        updated["safeMode"] = true
+        updated["tweaks"] = mapOf("noTrack" to false)
+        updated["mine"] = listOf(1.0, "x")
+        assertEquals(true, result("config.set", updated))
+        @Suppress("UNCHECKED_CAST")
+        val again = result("config.get") as Map<String, Any?>
+        assertEquals(true, again["safeMode"])
+        assertEquals(mapOf("noTrack" to false), again["tweaks"])
+        assertEquals(listOf(1, "x"), again["mine"])
+        assertEquals("config.set expects an object", error("config.set", "nope"))
+        assertEquals("config.set expects an object", error("config.set", null))
+    }
+
+    @Test fun bootOkAndAppInfo() {
+        boot.onInject(false)
+        boot.onInject(false)
+        assertEquals(true, result("boot.ok"))
+        assertEquals(0, boot.readCount())
+        assertEquals(
+            mapOf("versionName" to "300.0 - Stable", "versionCode" to 300000, "safeMode" to false, "safeModeReason" to null),
+            result("app.info"),
+        )
+        boot.onInject(true)
+        @Suppress("UNCHECKED_CAST")
+        val info = result("app.info") as Map<String, Any?>
+        assertEquals(true, info["safeMode"])
+        assertEquals("user", info["safeModeReason"])
+    }
+
+    @Test fun restart() {
+        assertEquals(true, result("app.restart"))
+        assertEquals(1, restarts)
+        restartFails = true
+        assertEquals("no application context yet", error("app.restart"))
+    }
+
+    @Test fun homeThatDoesNotExistYet() {
+        val fs = HomeFs(File(tmp.root, "not-yet/home"))
+        assertFalse(fs.exists(""))
+        assertEquals(emptyList<String>(), fs.list(""))
+        assertNull(fs.readText("a.txt"))
+        assertFalse(fs.delete("a.txt"))
+        fs.writeText("a.txt", "x")
+        assertEquals("x", fs.readText("a.txt"))
+    }
+
+    @Test fun oversizedWritesAreRefused() {
+        val big = "x".repeat(HomeFs.MAX_FILE_BYTES + 1)
+        assertTrue(error("fs.write", "big.txt", big).contains("larger"))
+        assertFalse(File(home, "big.txt").exists())
+    }
+}

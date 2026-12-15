@@ -1,0 +1,169 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+  <img alt="Fushicho (不死鳥), a lightweight client mod for Discord on Android" src="docs/assets/banner-light.svg" width="720">
+</picture>
+
+<p>
+  <img alt="Platform: Android" src="https://img.shields.io/badge/platform-Android%209%2B-3DDC84?logo=android&logoColor=white">
+  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange">
+  <img alt="License: to be decided" src="https://img.shields.io/badge/license-TBD-lightgrey">
+</p>
+
+**A lightweight client mod for the official Discord Android app: small speed tweaks, a plugin API, and a safe mode that keeps Discord usable.**
+
+[Install](docs/install.md) · [Write a plugin](docs/plugins.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
+
+</div>
+
+> [!WARNING]
+> Fushicho is **alpha** and has **not yet been tested on a real device**.
+> Expect things to break, keep a way to reinstall the stock Discord app, and
+> read the [disclaimer](#disclaimer) before you use it.
+
+## Why
+
+The official Discord app is a React Native app that does a fair amount of
+background work, such as analytics and crash reporting, and offers no way to
+add your own features. Fushicho (不死鳥, "phoenix") hooks into the app you
+already have instead of shipping a rebuilt client: it turns that background
+work off, lets you load small JavaScript plugins, and falls back to a safe mode
+when something goes wrong.
+
+Speed gains are modest. A mod cannot rewrite Discord; it can only remove work
+Discord would otherwise do.
+
+## Features
+
+- **Speed tweaks.** Blocks Discord's crash reporting (Sentry) in the Android
+  layer and drops analytics requests (`/api/v*/science`, `/metrics`, `/track`)
+  before they leave the phone. Each tweak can be switched off.
+- **Plugin loader and API.** Plain JavaScript files with a small, documented
+  API: find Discord's modules (including ones that load late), patch functions
+  with `before`/`after`/`instead`, store settings. Everything a plugin patches
+  is undone when it stops.
+- **Safe mode and crash-loop protection.** If Discord fails to start three
+  times in a row, Fushicho starts the next time in safe mode: plugins and JS
+  tweaks stay off, and the settings page stays reachable so you can switch it
+  back. You can also turn safe mode on yourself.
+- **Root and non-root install.** With root, enable the loader as an LSPosed
+  module. Without root, the manager app patches Discord with LSPatch.
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
+  <img alt="Diagram: the loader runs inside Discord's process, injects the native payload, the core and the plugins into the Hermes engine before Discord's bundle, and the core talks back to the loader through a bridge" src="docs/assets/how-it-works-light.svg" width="100%">
+</picture>
+
+1. The **loader** (Kotlin, Xposed API) runs inside Discord's process and hooks
+   React Native's script loading. It also applies native tweaks.
+2. Before Discord's JavaScript bundle runs, the loader injects a small
+   **native payload** (config, paths, versions), the **core**, and every
+   **plugin** file, in that order.
+3. The **core** watches Discord's modules as they load, provides the patcher
+   and plugin API, applies the JavaScript tweaks, and starts plugins once
+   Discord has booted.
+4. A **bridge** lets the core read and write files in Fushicho's folder and
+   report a good boot, by reusing an existing React Native native module that
+   the loader hooks.
+
+Details and the contracts between the parts: [`docs/architecture.md`](docs/architecture.md).
+
+## Install
+
+Full guide: **[`docs/install.md`](docs/install.md)**. Requires Android 9 or newer.
+
+| | Root | No root |
+|---|---|---|
+| You need | Magisk or KernelSU with LSPosed | The Fushicho manager app |
+| What happens | Install the loader APK and enable it for Discord in LSPosed | The manager rebuilds the Discord APK with LSPatch and the loader inside it |
+| Discord app | Stays the one you have | Replaced by the patched copy, which is signed with a different key |
+
+Read the install guide first: replacing a signed app means uninstalling the
+original, which signs you out.
+
+## Writing plugins
+
+```js
+(function () {
+  if (typeof fushicho === "undefined") return;
+  fushicho.plugins.register({
+    id: "silent-typing", name: "Silent typing", version: "0.1.0", authors: ["you"],
+    description: "Stops sending the typing indicator.",
+    start: function (api) {
+      api.metro.waitFor(api.metro.filters.byProps("startTyping", "stopTyping"), function (typing) {
+        if (typeof typing.startTyping !== "function") return; // renamed in this Discord version
+        api.patcher.instead(typing, "startTyping", function () {}); // never send "typing"
+      });
+    },
+    stop: function () {}, // patches made through `api` are undone automatically
+  });
+})();
+```
+
+Drop the file into `files/fushicho/plugins/` in Discord's data folder and
+restart Discord. Guide and API reference: [`docs/plugins.md`](docs/plugins.md).
+Samples (silent typing, silent calls, link cleaning) and how to install them:
+[`plugins/`](plugins/).
+
+## Screenshots
+
+No screenshots yet: Fushicho has not been run on a device. They will be added
+once it has been tested on a real phone.
+
+## Building from source
+
+Needs Node.js 22 and JDK 17 with the Android SDK. Build the core first: the
+loader packages `core/dist/fushicho.js` into its APK and the build stops with a
+message if it is missing.
+
+```sh
+# 1. Core (JavaScript that runs inside Discord)
+cd core && npm ci && npm run build && npm test
+
+# 2. Android apps (loader module and manager)
+cd ../android && ./gradlew :loader:assembleDebug :manager:assembleDebug
+
+# Sample plugin tests (optional, no dependencies)
+cd ../plugins && npm test
+```
+
+The APKs end up in `android/loader/build/outputs/apk/debug/` and
+`android/manager/build/outputs/apk/debug/`.
+
+## Project layout
+
+```
+core/       JavaScript/TypeScript that runs in Discord's engine before Discord's bundle
+plugins/    sample plugins (plain JS) and their tests
+android/
+  loader/   Xposed module (Kotlin): injects core and plugins, native tweaks, bridge
+  manager/  installer app for phones without root (uses LSPatch)
+scripts/    helper scripts
+docs/       install guide, plugin guide, architecture, images
+.github/    CI: builds the core, then the APKs
+```
+
+## Credits
+
+Fushicho borrows ideas, not code, from Revenge, Bunny, Kettu and Vendetta, and
+uses LSPatch as a library in the manager. See [`docs/CREDITS.md`](docs/CREDITS.md).
+
+## Disclaimer
+
+Fushicho is an independent project. It is **not affiliated with, endorsed by
+or supported by Discord Inc.** "Discord" is a trademark of Discord Inc. and is
+used here only to say which app Fushicho modifies.
+
+Client modifications are against [Discord's Terms of Service](https://discord.com/terms).
+Using Fushicho can get your account **suspended or banned**. You use it at your
+own risk, and the authors accept no liability for what happens to your account,
+device or data.
+
+## License
+
+Not decided yet. Until a license is added, all rights are reserved by the
+authors. The manager app is licensed under GPL-3.0 because it includes LSPatch
+(see [`android/manager/LICENSE`](android/manager/LICENSE)).

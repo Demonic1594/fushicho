@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { IDS } from "./helpers/bundle.mjs";
+import { collectElements, createWorld, render, textsOf } from "./helpers/harness.mjs";
+
+const ROUTE = "FUSHICHO_SETTINGS";
+
+function overviewSections(w) {
+  const el = w.run(`__r(${IDS.overview}).default()`);
+  const list = collectElements(el).find((e) => e.type === "SettingsList");
+  return list.props.node.sections;
+}
+
+test("adds a Fushicho row to SETTING_RENDERER_CONFIG and a section after the account section", () => {
+  const w = createWorld().loadCore().boot();
+  const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
+  assert.ok(config.ACCOUNT, "Discord's rows kept");
+  assert.equal(config[ROUTE].type, "route");
+  assert.equal(config[ROUTE].title(), "Fushicho");
+  assert.equal(config[ROUTE].screen.route, ROUTE);
+  // stable identity while Discord's map doesn't change
+  assert.equal(w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`), config);
+  // Discord replacing its map keeps our row
+  w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG = { OTHER: {} }`);
+  const replaced = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
+  assert.ok(replaced.OTHER && replaced[ROUTE]);
+
+  const sections = overviewSections(w);
+  assert.deepEqual([...sections].map((s) => s.label), ["User Settings", "Fushicho", "App"]);
+  // rendering again doesn't add it twice
+  assert.equal(overviewSections(w).filter((s) => s.label === "Fushicho").length, 1);
+});
+
+test("the screen renders plugins, tweaks, safe mode and restart; switches work", async () => {
+  const w = createWorld().loadCore();
+  w.fushicho.plugins.register({ id: "demo", name: "Demo", description: "A demo", version: "1.2.3", start() {} });
+  w.boot();
+  const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
+  const Screen = config[ROUTE].screen.getComponent();
+  assert.equal(typeof Screen, "function");
+  const tree = render(w.T.React.createElement(Screen, null));
+  const texts = textsOf(tree);
+  for (const t of ["Fushicho", "Safe mode", "Block tracking", "Demo", "Restart Discord"]) {
+    assert.ok(texts.includes(t), "missing text " + t + " in " + texts.join(" | "));
+  }
+  const switches = collectElements(tree).filter((e) => e.type === "Switch");
+  assert.equal(switches.length, 3); // safe mode, noTrack, demo
+  // turn the plugin off from its switch
+  switches[2].props.onValueChange(false);
+  assert.equal(w.fushicho.plugins.list()[0].enabled, false);
+  // turn noTrack off
+  switches[1].props.onValueChange(false);
+  assert.equal(w.fushicho.tweaks.list()[0].enabled, false);
+  // restart button
+  const button = collectElements(tree).find((e) => e.type === "Pressable");
+  button.props.onPress();
+  await w.settle();
+  assert.equal(w.T.restarts, 1);
+});
+
+test("screen with no plugins explains where to put them", () => {
+  const w = createWorld().loadCore().boot();
+  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`)[ROUTE].screen.getComponent();
+  const texts = textsOf(render(w.T.React.createElement(Screen, null)));
+  assert.ok(texts.some((t) => /No plugins yet\. Put \.js files in \/data\/user\/0\/com\.discord\/files\/fushicho\/plugins/.test(t)), texts.join("|"));
+});
+
+test("error boundary shows an error instead of crashing Discord's navigator", () => {
+  const w = createWorld().loadCore().boot();
+  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`)[ROUTE].screen.getComponent();
+  const boundaryEl = Screen();
+  assert.equal(typeof boundaryEl.type.getDerivedStateFromError, "function");
+  const forced = render(w.T.React.createElement(boundaryEl.type, { __forceError: true }));
+  assert.match(textsOf(forced)[0], /failed to render/);
+});
+
+test("openSettings navigates to the route when the row is installed", () => {
+  const w = createWorld().loadCore().boot();
+  assert.equal(w.fushicho.ui.openSettings(), true);
+  assert.deepEqual([...w.T.navigations], [ROUTE]);
+});
+
+test("unknown Discord version: no renderer config module -> no section, Alert fallback", () => {
+  const w = createWorld().loadCore();
+  w.boot({ extraModules: [{ id: IDS.rendererConfig, code: "exports.SOMETHING_ELSE = {};" }] });
+  const sections = overviewSections(w);
+  assert.equal(sections.length, 2, "Discord's sections untouched (no unknown key)");
+  assert.equal(w.fushicho.ui.openSettings(), true);
+  assert.equal(w.T.navigations.length, 0);
+  assert.equal(w.T.alerts.length, 1);
+  const alert = w.T.alerts[0];
+  assert.match(alert.title, /Fushicho/);
+  assert.match(alert.message, /Safe mode: off/);
+  // the Alert's buttons work
+  alert.buttons[0].onPress();
+  assert.equal(w.fushicho.app.safeMode, true);
+  w.tick(30000);
+  assert.ok(w.hasLog(/settings modules not seen yet/));
+});
+
+test("renderer config that can't be changed: logged, Discord's UI untouched", () => {
+  const w = createWorld().loadCore();
+  w.boot({
+    extraModules: [{
+      id: IDS.rendererConfig,
+      code: `Object.defineProperty(exports, "SETTING_RENDERER_CONFIG", { enumerable: true, configurable: false, get: function () { return { ACCOUNT: {} }; } });`,
+    }],
+  });
+  assert.ok(w.hasLog(/can't be changed; entry not added/));
+  assert.equal(overviewSections(w).length, 2);
+});
+
+test("overview layout not recognised: warns once, renders Discord's tree unchanged", () => {
+  const w = createWorld().loadCore();
+  w.boot({
+    extraModules: [{
+      id: IDS.overview,
+      code: `Object.defineProperty(exports, "__esModule", { value: true });
+        exports.default = function SettingsOverviewScreen() { return { $$typeof: "react.element", type: "Other", props: { items: [1, 2] } }; };`,
+    }],
+  });
+  const a = w.run(`__r(${IDS.overview}).default()`);
+  w.run(`__r(${IDS.overview}).default()`);
+  assert.equal(a.type, "Other");
+  assert.equal(w.logs().filter((t) => /layout not recognised/.test(t)).length, 1);
+});
+
+test("settings stay available in safe mode", () => {
+  const w = createWorld({ native: { ...JSON.parse(JSON.stringify(createWorldNative())), safeModeReason: "crash-loop" } }).loadCore().boot();
+  const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
+  assert.ok(config[ROUTE]);
+  const texts = textsOf(render(w.T.React.createElement(config[ROUTE].screen.getComponent(), null)));
+  assert.ok(texts.some((t) => /On because Discord kept crashing/.test(t)), texts.join("|"));
+});
+
+function createWorldNative() {
+  return {
+    loaderVersion: "0.1.0",
+    config: { safeMode: false, devCore: false, tweaks: {}, plugins: { disabled: [], settings: {} } },
+    discord: { versionName: "300.0", versionCode: 300000 },
+    paths: { home: "/h", plugins: "/h/plugins" },
+    safeModeReason: null,
+    bridge: { version: 1 },
+  };
+}

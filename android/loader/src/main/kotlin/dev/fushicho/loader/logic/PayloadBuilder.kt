@@ -1,0 +1,31 @@
+package dev.fushicho.loader.logic
+
+/** Builds `home/native.js` (docs/architecture.md section 2). */
+object PayloadBuilder {
+    const val GLOBAL = "__fushicho_native"
+
+    fun build(
+        loaderVersion: String,
+        bridgeVersion: Int,
+        config: Map<String, Any?>,
+        versionName: String?,
+        versionCode: Long?,
+        homePath: String,
+        pluginsPath: String,
+        safeModeReason: String?,
+    ): String {
+        val payload = linkedMapOf<String, Any?>(
+            "loaderVersion" to loaderVersion,
+            "config" to config,
+            "discord" to linkedMapOf("versionName" to versionName, "versionCode" to versionCode),
+            "paths" to linkedMapOf("home" to homePath, "plugins" to pluginsPath),
+            "safeModeReason" to safeModeReason,
+            "bridge" to linkedMapOf("version" to bridgeVersion),
+        )
+        // JSON is valid JS; U+2028/U+2029 are escaped anyway for engines older than ES2019.
+        val json = JsonValues.stringify(payload)
+            .replace(" ", "\\u2028")
+            .replace(" ", "\\u2029")
+        return "globalThis.$GLOBAL = $json;\n"
+    }
+}

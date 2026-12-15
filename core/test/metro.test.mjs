@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { IDS } from "./helpers/bundle.mjs";
+import { createWorld } from "./helpers/harness.mjs";
+
+function booted(bundleOptions) {
+  return createWorld().loadCore().boot(bundleOptions);
+}
+
+test("tracks modules Discord initialises and boots normally", () => {
+  const w = booted();
+  assert.equal(w.T.mainRan, true);
+  assert.equal(w.fushicho.ready, true);
+  // every module main required, minus the one that throws and the excluded lazy/segment ones
+  assert.ok(w.fushicho.metro.moduleCount >= 17, "moduleCount " + w.fushicho.metro.moduleCount);
+  assert.equal(typeof w.fushicho.metro.moduleCount, "number");
+});
+
+test("Metro's own behaviour is unchanged: throwing module still throws, require helpers still there", () => {
+  const w = booted();
+  assert.equal(w.T.throwingModuleError, "module 11 is broken");
+  // requiring it again rethrows the stored error, like Metro
+  assert.throws(() => w.run(`__r(${IDS.throwing})`), /module 11 is broken/);
+  // properties Metro set on metroRequire after publishing it are reachable through our wrapper
+  assert.equal(typeof w.context.__r.importDefault, "function");
+  assert.equal(w.run(`__r.importDefault(${IDS.esmComponent}).name`), "UserProfile");
+  // the throwing module is not tracked
+  assert.equal(w.fushicho.metro.find((e) => e && e.message === "module 11 is broken"), undefined);
+});
+
+test("filters: byProps, byName (incl. ES default), byStoreName", () => {
+  const w = booted();
+  const m = w.fushicho.metro;
+  const rn = m.findByProps("ToastAndroid", "NativeModules");
+  assert.ok(rn && "ToastAndroid" in rn);
+  assert.equal(m.findByProps("ToastAndroid", "doesNotExist"), undefined);
+  assert.equal(m.findByProps(), undefined, "no props never matches");
+  assert.equal(m.findByName("UserProfile").name, "UserProfile");
+  assert.equal(m.findModule(m.filters.byName("UserProfile")).helper, 1, "findModule returns the module's exports");
+  assert.equal(m.findByStoreName("UserStore").getCurrentUser().id, "1");
+  assert.equal(m.findByStoreName("NoSuchStore"), undefined);
+  // the filter is cached and still verified
+  assert.equal(m.findByStoreName("UserStore"), m.findByStoreName("UserStore"));
+});
+
+test("unusual exports: primitives, null, throwing Proxy, the global object", () => {
+  const w = booted();
+  const m = w.fushicho.metro;
+  // custom filters see primitives
+  assert.equal(m.find((e) => e === 42), 42);
+  // the hostile proxy and the global-object export never crash a search
+  assert.doesNotThrow(() => m.findAll(m.filters.byProps("anything")));
+  assert.equal(m.findByProps("setTimeout"), undefined, "a module exporting globalThis must not match");
+  const all = m.findAll(() => true);
+  assert.ok(!all.includes(w.context), "global object is never returned");
+  // a filter that throws counts as no match
+  assert.equal(m.find(() => { throw new Error("bad filter"); }), undefined);
+  assert.throws(() => m.find("not a function"), { name: "TypeError" });
+});
+
+test("waitFor: immediate when loaded, lazy otherwise, once, cancellable", () => {
+  const w = booted();
+  const m = w.fushicho.metro;
+  const seen = [];
+  m.waitFor(m.filters.byProps("ToastAndroid"), (rn) => seen.push("now:" + typeof rn));
+  assert.deepEqual(seen, ["now:object"]);
+
+  const lazy = [];
+  const cancelLazy = m.waitFor(m.filters.byProps("lazyThing"), (e) => lazy.push(e.lazyThing));
+  const cancelled = [];
+  const cancel = m.waitFor(m.filters.byProps("lazyThing"), () => cancelled.push(1));
+  cancel();
+  cancel(); // twice is fine
+  assert.deepEqual(lazy, []);
+  w.run(`__r(${IDS.lazy})`);
+  assert.deepEqual(lazy, [true]);
+  assert.deepEqual(cancelled, []);
+  cancelLazy(); // after firing: no-op
+  // a callback that throws is isolated
+  assert.doesNotThrow(() => m.waitFor(m.filters.byProps("lazyThing"), () => { throw new Error("cb"); }));
+  assert.ok(w.hasLog(/module callback failed/));
+});
+
+test("waitFor callback that throws while a module initialises doesn't break Discord's require", () => {
+  const w = createWorld().loadCore();
+  w.fushicho.metro.waitFor(w.fushicho.metro.filters.byProps("lazyThing"), () => { throw new Error("boom"); });
+  w.boot();
+  assert.equal(w.run(`__r(${IDS.lazy}).lazyThing`), true);
+  assert.ok(w.hasLog(/module callback failed/, 3));
+});
+
+test("onEach sees existing and future matches until cancelled", () => {
+  const w = booted();
+  const m = w.fushicho.metro;
+  const hits = [];
+  const cancel = m.onEach((e) => e && (e.lazyThing || e.fromSegment), (e) => hits.push(Object.keys(e)[0]));
+  w.run(`__r(${IDS.lazy})`);
+  cancel();
+  w.run(`__r(${IDS.segmentModule})`);
+  assert.deepEqual(hits, ["lazyThing"]);
+});
+
+test("modules from a lazily loaded segment are tracked", () => {
+  const w = booted();
+  const got = [];
+  w.fushicho.metro.waitFor(w.fushicho.metro.filters.byProps("fromSegment"), (e) => got.push(e.fromSegment));
+  assert.equal(w.run(`__r(${IDS.segmentModule}).fromSegment`), true);
+  assert.deepEqual(got, [true]);
+});
+
+for (const variant of [
+  { name: "non-empty prefix, metro <= 0.87 (__r unprefixed)", opts: { prefix: "dc_", modern: false } },
+  { name: "non-empty prefix, metro >= 0.88 (__r prefixed)", opts: { prefix: "dc_", modern: true } },
+  { name: "empty prefix, metro >= 0.88", opts: { prefix: "", modern: true } },
+]) {
+  test("Metro global prefix: " + variant.name, () => {
+    const w = booted(variant.opts);
+    assert.equal(w.T.mainRan, true);
+    assert.equal(w.fushicho.ready, true, "ready detected through the right __r");
+    assert.ok(w.fushicho.metro.findByProps("ToastAndroid"));
+    assert.ok(w.fushicho.metro.moduleCount >= 17);
+  });
+}
+
+test("core loaded twice keeps the first copy and doesn't double-wrap", () => {
+  const w = createWorld().loadCore();
+  const first = w.fushicho;
+  w.loadCore();
+  assert.equal(w.fushicho, first);
+  assert.ok(w.hasLog(/core loaded twice/));
+  w.boot();
+  const count = w.fushicho.metro.moduleCount;
+  // each module seen exactly once
+  assert.equal(w.fushicho.metro.findAll(w.fushicho.metro.filters.byProps("ToastAndroid")).length, 1);
+  assert.ok(count >= 17);
+});
+
+test("bundle that ran before the core: warns, still becomes ready, later modules tracked", () => {
+  const w = createWorld();
+  w.loadBundle();
+  w.loadCore();
+  assert.ok(w.hasLog(/bundle ran before the core/));
+  assert.equal(w.fushicho.ready, false);
+  w.tick(0);
+  assert.equal(w.fushicho.ready, true);
+  assert.equal(w.fushicho.metro.moduleCount, 0);
+  // segment modules defined later through the global define are seen
+  w.run(`__r(${IDS.segmentModule})`);
+  assert.equal(w.fushicho.metro.moduleCount, 1);
+});
+
+test("core runs without a native payload (no loader)", () => {
+  const w = createWorld({ native: null }).loadCore().boot();
+  assert.equal(w.fushicho.ready, true);
+  assert.ok(w.hasLog(/no native payload/));
+});
+
+test("logging falls back to console, then print, when nativeLoggingHook is missing", () => {
+  const w = createWorld();
+  const lines = [];
+  w.run("delete globalThis.nativeLoggingHook; delete globalThis.console;");
+  w.context.print = (t) => lines.push("print:" + t);
+  w.loadCore();
+  assert.ok(lines.some((l) => /core 0\.1\.0 loaded/.test(l)), lines.join("\n"));
+  w.context.console = { info: (t) => lines.push("console:" + t), warn: (t) => lines.push("console:" + t) };
+  w.fushicho.log.info("hello", { a: 1 }, undefined, null);
+  assert.ok(lines.includes('console:[Fushicho] hello {"a":1} undefined null'));
+  // circular objects and throwing getters don't break logging
+  const circ = {};
+  circ.self = circ;
+  assert.doesNotThrow(() => w.fushicho.log.warn(circ, new Proxy({}, { get() { throw new Error("x"); } })));
+});
+
+test("Hermes var semantics: empty prefix works; a non-empty prefix is reported, later segments still tracked", () => {
+  const ok = booted({ hermesVars: true });
+  assert.equal(ok.fushicho.ready, true);
+  assert.ok(ok.fushicho.metro.moduleCount >= 17);
+
+  // non-empty prefix + metro <= 0.87: we only learn the prefix at the first __r call
+  const w = booted({ hermesVars: true, prefix: "dc_" });
+  assert.equal(w.T.mainRan, true, "Discord still boots");
+  assert.equal(w.fushicho.ready, true);
+  assert.ok(w.hasLog(/Metro global prefix 'dc_'/, 3));
+  assert.ok(w.hasLog(/no Discord modules were seen/, 3));
+  w.run(`__r(${IDS.segmentModule})`);
+  assert.equal(w.fushicho.metro.moduleCount, 1, "segment module defined after detection is tracked");
+});

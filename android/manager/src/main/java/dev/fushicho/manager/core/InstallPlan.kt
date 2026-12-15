@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.fushicho.manager.core
+
+/** What the manager knows about the Discord app on the phone. */
+data class InstalledDiscord(
+    val packageName: String,
+    val versionName: String?,
+    val versionCode: Long,
+    /** LSPatch output (has the original APK inside / `lspatch` manifest meta-data). */
+    val isLSPatched: Boolean,
+    /** Version of the embedded Fushicho loader, null if it isn't embedded. */
+    val embeddedLoaderVersion: String?,
+    /** Lower-case hex SHA-256 of every signing certificate Android reports (current and past). */
+    val signerSha256: Set<String>,
+)
+
+enum class DiscordState {
+    /** No Discord package is installed. */
+    NOT_INSTALLED,
+
+    /** The official app (or any app not patched by LSPatch). */
+    OFFICIAL,
+
+    /** Patched with Fushicho and signed with this manager's key: can be updated in place. */
+    FUSHICHO_OURS,
+
+    /** Patched with Fushicho but signed with another key (e.g. the manager was reinstalled). */
+    FUSHICHO_OTHER_KEY,
+
+    /** Patched by LSPatch without Fushicho (another mod). */
+    OTHER_PATCH,
+}
+
+data class InstallPlan(
+    val state: DiscordState,
+    /** Android only replaces an app with one signed by the same key, so a different signer must go first. */
+    val needsUninstall: Boolean,
+    /** Input for a re-patch: the originals stored inside the installed APKs. */
+    val repatchFromInstalled: Boolean,
+)
+
+object InstallPlans {
+
+    fun state(installed: InstalledDiscord?, ourSignerSha256: String?): DiscordState {
+        if (installed == null) return DiscordState.NOT_INSTALLED
+        if (!installed.isLSPatched) return DiscordState.OFFICIAL
+        if (installed.embeddedLoaderVersion == null) return DiscordState.OTHER_PATCH
+        val ours = ourSignerSha256 != null && installed.signerSha256.any { it.equals(ourSignerSha256, true) }
+        return if (ours) DiscordState.FUSHICHO_OURS else DiscordState.FUSHICHO_OTHER_KEY
+    }
+
+    /**
+     * Plans "install from the Discord on this phone". [ourSignerSha256] is null if the manager has
+     * no key yet (it is created on first patch, so nothing installed can be signed with it).
+     */
+    fun forInstalledSource(installed: InstalledDiscord?, ourSignerSha256: String?): Planned<InstallPlan> {
+        val state = state(installed, ourSignerSha256)
+        return when (state) {
+            DiscordState.NOT_INSTALLED -> Planned.Error(
+                "Discord isn't installed. Install it from the Play Store first, or choose \"Use APK files\"."
+            )
+            DiscordState.OFFICIAL -> Planned.Ok(InstallPlan(state, needsUninstall = true, repatchFromInstalled = false))
+            DiscordState.FUSHICHO_OURS -> Planned.Ok(InstallPlan(state, needsUninstall = false, repatchFromInstalled = true))
+            DiscordState.FUSHICHO_OTHER_KEY,
+            DiscordState.OTHER_PATCH -> Planned.Ok(InstallPlan(state, needsUninstall = true, repatchFromInstalled = true))
+        }
+    }
+
+    /** Plans "install from APK files": only the installed app's signer matters. */
+    fun forFileSource(installed: InstalledDiscord?, ourSignerSha256: String?): InstallPlan {
+        val state = state(installed, ourSignerSha256)
+        val needsUninstall = state != DiscordState.NOT_INSTALLED && state != DiscordState.FUSHICHO_OURS
+        return InstallPlan(state, needsUninstall, repatchFromInstalled = false)
+    }
+
+    /**
+     * Android refuses to install an older versionCode over a newer one. Returns a message when the
+     * files the user picked are older than the installed (patched) Discord that would be kept.
+     */
+    fun downgradeProblem(installed: InstalledDiscord?, plan: InstallPlan, newVersionCode: Long): String? {
+        if (installed == null || plan.needsUninstall) return null
+        if (newVersionCode >= installed.versionCode) return null
+        return "The selected Discord ($newVersionCode) is older than the installed one (${installed.versionCode}). " +
+            "Android can't install an older version over a newer one without uninstalling first."
+    }
+}
+
+/** Mirrors android.content.pm.PackageInstaller status codes (checked by a unit test). */
+object InstallStatus {
+    const val PENDING_USER_ACTION = -1
+    const val SUCCESS = 0
+    const val FAILURE = 1
+    const val FAILURE_BLOCKED = 2
+    const val FAILURE_ABORTED = 3
+    const val FAILURE_INVALID = 4
+    const val FAILURE_CONFLICT = 5
+    const val FAILURE_STORAGE = 6
+    const val FAILURE_INCOMPATIBLE = 7
+    const val FAILURE_TIMEOUT = 8
+
+    /** A message the user can act on, from the installer's status code and raw message. */
+    fun describe(status: Int, rawMessage: String?): String {
+        val raw = rawMessage.orEmpty()
+        val known = when {
+            "INSTALL_FAILED_MISSING_SPLIT" in raw ->
+                "A required split APK is missing. Select all of Discord's APK files (base and every split), " +
+                    "or use the Discord installed from the Play Store."
+            "INSTALL_FAILED_NO_MATCHING_ABIS" in raw ->
+                "These APK files are for a different processor type than this phone."
+            "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in raw ->
+                "A Discord signed with a different key is still installed. Uninstall it first."
+            "INSTALL_FAILED_VERSION_DOWNGRADE" in raw ->
+                "The installed Discord is newer than these files. Uninstall it first or pick newer files."
+            "INSTALL_FAILED_INSUFFICIENT_STORAGE" in raw ->
+                "Not enough storage to install. Free up space and try again."
+            "INSTALL_FAILED_OLDER_SDK" in raw ->
+                "This Discord version needs a newer Android version than this phone has."
+            "INSTALL_PARSE_FAILED" in raw || "INSTALL_FAILED_INVALID_APK" in raw ->
+                "Android could not read the patched APK files. Try again; if it keeps failing, report it with the log."
+            else -> null
+        }
+        if (known != null) return known
+        return when (status) {
+            SUCCESS -> "Installed."
+            FAILURE_ABORTED -> "Cancelled."
+            FAILURE_BLOCKED -> "Installation was blocked (for example by Play Protect or a device policy)."
+            FAILURE_CONFLICT -> "Another app with the same name and a different signature is installed. Uninstall it first."
+            FAILURE_STORAGE -> "Not enough storage to install. Free up space and try again."
+            FAILURE_INCOMPATIBLE -> "Discord is not compatible with this phone."
+            FAILURE_INVALID -> "Android could not read the patched APK files."
+            FAILURE_TIMEOUT -> "The installer timed out. Try again."
+            else -> "Installation failed" + if (raw.isNotBlank()) ": $raw" else "."
+        }
+    }
+}
