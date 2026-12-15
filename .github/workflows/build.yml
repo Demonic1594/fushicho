@@ -77,7 +77,7 @@ jobs:
     # is full), so this job checks out the same commit and builds the release APKs again with the
     # same setup. That keeps the build-and-test job read-only (it also runs for pull requests) and
     # needs nothing passed between jobs. The token is only handed to the final upload step.
-    # Each run signs with a fresh debug key (see android/*/build.gradle.kts, release build type).
+    # Signed with the fixed key when the FUSHICHO_SIGNING_PASSWORD secret is set (step "Get the fixed signing key").
     name: Publish the dev build
     needs: [apks, loader-jvm-check]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -94,9 +94,64 @@ jobs:
       - name: Set up the build (core, JDK, Android SDK, Gradle)
         uses: ./.github/actions/android-build-setup
 
+      # The fixed release key lives in a DRAFT release named "signing-key" (drafts are only
+      # visible to people with write access, even in a public repo), as a PKCS12 keystore
+      # protected by the FUSHICHO_SIGNING_PASSWORD secret, which only the owner sets. If the secret
+      # is set and no key exists yet, this step makes one. Without the secret, the build is signed
+      # with a throwaway debug key as before.
+      - name: Get the fixed signing key
+        id: key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FUSHICHO_KEYSTORE_PASSWORD: ${{ secrets.FUSHICHO_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$FUSHICHO_KEYSTORE_PASSWORD" ]; then
+            echo "::warning::FUSHICHO_SIGNING_PASSWORD is not set: signing with a throwaway debug key"
+            echo "fixed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          key="$RUNNER_TEMP/fushicho.p12"
+          # Drafts have no tag yet, so look the release up in the list rather than by tag.
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          drafts=$(jq '[.[] | select(.tag_name == "signing-key")] | length' <<<"$releases")
+          asset=$(jq -r '[.[] | select(.tag_name == "signing-key") | .assets[] | select(.name == "fushicho.p12") | .id] | first // empty' <<<"$releases")
+          if [ -n "$asset" ]; then
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$key"
+            echo "Using the existing fixed key"
+          else
+            if [ "$drafts" != 0 ]; then
+              echo "::error::The signing-key draft exists but has no fushicho.p12; not making a new key"
+              exit 1
+            fi
+            echo "No fixed key yet: making one"
+            keytool -genkeypair -keystore "$key" -storetype PKCS12 -alias fushicho \
+              -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Fushicho" \
+              -storepass:env FUSHICHO_KEYSTORE_PASSWORD -keypass:env FUSHICHO_KEYSTORE_PASSWORD
+            gh release create signing-key "$key" --draft --title "Signing key (keep this draft)" \
+              --notes "Fushicho's fixed signing key, used by CI to sign every published build. Keep this release as a draft and don't delete it: a new key means uninstalling the manager and Discord once more. The keystore is protected by the FUSHICHO_SIGNING_PASSWORD secret."
+          fi
+          # Fail here, not at signing, if the password doesn't open the keystore.
+          keytool -list -keystore "$key" -storetype PKCS12 -storepass:env FUSHICHO_KEYSTORE_PASSWORD -alias fushicho >/dev/null
+          echo "FUSHICHO_KEYSTORE=$key" >> "$GITHUB_ENV"
+          echo "fixed=true" >> "$GITHUB_OUTPUT"
+
       - name: Build the release APKs
         working-directory: android
+        env:
+          FUSHICHO_KEYSTORE_PASSWORD: ${{ secrets.FUSHICHO_SIGNING_PASSWORD }}
         run: ./gradlew --stacktrace :loader:assembleRelease :manager:assembleRelease
+
+      - name: Check the signatures
+        id: certs
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for apk in android/loader/build/outputs/apk/release/loader-release.apk android/manager/build/outputs/apk/release/manager-release.apk; do
+            "$apksigner" verify --print-certs "$apk" | grep -m1 "SHA-256" | tee -a "$RUNNER_TEMP/certs.txt"
+          done
+          sha=$(head -1 "$RUNNER_TEMP/certs.txt" | awk '{print $NF}')
+          [ "$(awk '{print $NF}' "$RUNNER_TEMP/certs.txt" | sort -u | wc -l)" = 1 ] || { echo "::error::loader and manager are signed with different keys"; exit 1; }
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/fushicho.p12"
 
       - name: Collect the APKs and checksums
         run: |
@@ -111,8 +166,14 @@ jobs:
       - name: Publish (prerelease "dev")
         env:
           GH_TOKEN: ${{ github.token }}
+          FIXED: ${{ steps.key.outputs.fixed }}
+          CERT: ${{ steps.certs.outputs.sha256 }}
         run: |
-          notes="Build of ${GITHUB_SHA::7} from main: release build type (not debuggable), signed with a key that changes on every build. It can't be installed over a previous manager: uninstall that first (this deletes its patch key, so the next patch replaces Discord again and logs you out). Not a stable release. See docs/install.md."
+          if [ "$FIXED" = true ]; then
+            notes="Build of ${GITHUB_SHA::7} from main: release build type (not debuggable), signed with Fushicho's fixed key (certificate SHA-256 $CERT). It installs over an earlier manager signed with the same key. Not a stable release. See docs/install.md."
+          else
+            notes="Build of ${GITHUB_SHA::7} from main: release build type (not debuggable), signed with a key that changes on every build. It can't be installed over a previous manager: uninstall that first (this deletes its patch key, so the next patch replaces Discord again and logs you out). Not a stable release. See docs/install.md."
+          fi
           if gh release view dev >/dev/null 2>&1; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release edit dev --prerelease --title "Development build" --notes "$notes"

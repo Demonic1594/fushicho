@@ -39,6 +39,11 @@ not yet confirmed working inside Discord.
   `clean-links`, with Node tests against a fake of the plugin API.
 - Documentation: README, install guide, plugin guide, architecture contract,
   credits.
+- Fixed release key: when the repository's `FUSHICHO_SIGNING_PASSWORD` secret
+  is set, CI signs the published loader and manager with one key that stays the
+  same across builds (kept in a draft release, protected by that password), so
+  a new manager installs over the old one and keeps its patch key. The release
+  notes show the certificate's SHA-256.
 - Log files you can read without a computer, in Fushicho's folder inside
   Discord's files: `logs/loader.log` (this start, with the phone, Android and
   Discord versions), `logs/loader.previous.log` (the start before),

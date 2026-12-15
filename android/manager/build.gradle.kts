@@ -13,6 +13,9 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+// Fushicho's fixed release key, only when CI passes it in (never stored in the repository).
+val fixedKey: File? = System.getenv("FUSHICHO_KEYSTORE")?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
+
 android {
     namespace = "dev.fushicho.manager"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -25,22 +28,32 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        if (fixedKey != null) {
+            create("fixed") {
+                storeFile = fixedKey
+                storeType = "PKCS12"
+                storePassword = System.getenv("FUSHICHO_KEYSTORE_PASSWORD")
+                keyAlias = "fushicho"
+                keyPassword = System.getenv("FUSHICHO_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         // The build that is published (CI: fushicho-loader.apk / fushicho-manager.apk). Not
         // debuggable: no debugger and no `adb shell run-as` into its private data (the manager
         // keeps the per-install signing key there).
         //
-        // Signed with the DEBUG signing config until a real release key exists. CI's debug key is
-        // generated fresh on every run, so each published build has a different signature and can't
-        // be installed over the previous one: in-place updates of the manager (and of the loader as
-        // an LSPosed module) aren't possible yet. Uninstalling the manager also deletes its signing
-        // key, so the next patch has to replace Discord again. The first build signed with a real
-        // release key will need one more uninstall.
+        // Signed with Fushicho's fixed release key when CI provides it (FUSHICHO_KEYSTORE and
+        // FUSHICHO_KEYSTORE_PASSWORD, see .github/workflows/build.yml), so a new manager installs
+        // over the old one and keeps its patch key. Local builds and pull requests use the debug
+        // key, which can't be installed over a published build.
         release {
             isDebuggable = false
             // LSPatch, Gson and JCommander use reflection; shrinking them is not worth the risk.
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (fixedKey != null) "fixed" else "debug")
         }
     }
 

@@ -31,8 +31,10 @@ APKs end up in `loader/build/outputs/apk/debug/` and `manager/build/outputs/apk/
 GitHub Actions (`.github/workflows/build.yml`) runs the same build and tests on every push. On pushes
 to `main` it also publishes non-debuggable builds, `fushicho-loader.apk` and `fushicho-manager.apk`
 with `SHA256SUMS`, to the "Development build" prerelease (tag `dev`) on the Releases page. They are
-signed with a throwaway CI key, so they can't be installed over each other (see
-[`docs/install.md`](../docs/install.md#updating)).
+signed with Fushicho's fixed key when the `FUSHICHO_SIGNING_PASSWORD` repository secret is set
+(the keystore itself is kept in a draft release named `signing-key`), and otherwise with a
+throwaway debug key (see [`docs/install.md`](../docs/install.md#updating)). Local and pull-request
+builds always use the debug key.
 
 ## Compile check without the Android SDK
 

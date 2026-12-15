@@ -41,9 +41,9 @@ It has:
 | `fushicho-manager.apk` | The manager, for phones without root |
 | `SHA256SUMS` | SHA-256 checksums of both APKs (`sha256sum -c SHA256SUMS`) |
 
-These builds are signed with a throwaway key that CI uses, not a release key. Because of that, a
-newer dev build can't be installed over an older one: see [Updating](#updating). A future release
-signed with a real key will also need the dev manager uninstalled first.
+These builds are signed with Fushicho's fixed key, so a newer build installs over an older one.
+The release notes show the key's certificate SHA-256. Builds from before the fixed key can't be
+updated in place: see [Updating](#updating).
 
 ## Root (LSPosed / Vector)
 
@@ -151,21 +151,20 @@ Other options: `--no-sigbypass` (`-NoSigBypass`) turns signature spoofing off.
 ## Updating
 
 **Root.** Install the new `fushicho-loader.apk` over the old one and force-stop Discord.
-Discord updates through the Play Store as usual. Dev builds are signed with a throwaway CI key,
-so if Android refuses to install over the old loader, uninstall it first, install the new one and
-enable it again in LSPosed (or Vector).
+Discord updates through the Play Store as usual. Builds signed with Fushicho's fixed key install
+over each other. If Android refuses (the old loader came from an earlier build with a throwaway
+key), uninstall it first, install the new one and enable it again in LSPosed (or Vector).
 
 **Manager, new Fushicho version.** Install the new manager over the old one. It shows
 *(update available)* next to the loader. Tap **Update loader**. Discord is patched again with the
 same key and updated in place, so you stay signed in.
 
 > [!NOTE]
-> Dev builds of the manager are signed with a throwaway CI key, so a new dev build can't be
-> installed over an older one: you have to uninstall the old manager first. The patched Discord
-> that is already installed keeps working, because it is signed with the manager's own
-> per-install key, not CI's. But uninstalling the manager also deletes that key (see below), so
-> the next **Install Fushicho** needs the patched Discord uninstalled first, and you sign in
-> again. The same applies once when moving from dev builds to a release signed with a real key.
+> Published builds are signed with Fushicho's fixed key; the release notes show its certificate
+> SHA-256. Earlier dev builds used a throwaway key that changed on every build, so moving from one
+> of those to a fixed-key build needs one last uninstall of the old manager. That also deletes the
+> manager's patch key (see below), so the next **Install Fushicho** needs the patched Discord
+> uninstalled first, and you sign in again. After that, updates install in place.
 
 **Manager, new Discord version.** The Play Store can't update the patched app. Either:
 
@@ -179,8 +178,7 @@ same key and updated in place, so you stay signed in.
 
 The manager's signing key lives only inside the manager. If you uninstall the manager or clear
 its data, it creates a new key, and the next install needs the patched Discord uninstalled
-first (losing its data again). Where you can, update the manager by installing over it instead
-(not possible between dev builds, see the note above).
+first (losing its data again). Update the manager by installing over it instead.
 
 ## Uninstall and restore
 
