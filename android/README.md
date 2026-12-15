@@ -66,7 +66,8 @@ Everything lives in Discord's data folder, `files/fushicho/` (`home`):
 
 Order of work in Discord's main process (other processes are ignored):
 
-1. Read `config.json`, apply native tweaks (`blockCrashReporting`).
+1. Read `config.json`, apply native tweaks (`blockCrashReporting`, `blockAttribution`) and log
+   `native tweaks: <id>=<state> ...`; the states go into `native.js` as `nativeTweaks`.
 2. Hook `FileReaderModule.readAsDataURL` for the bridge (contract §4).
 3. Hook React Native's script loading. Before Discord's bundle loads into a React instance (once
    per instance), run `native.js`, the core and the plugins with the same `loadSynchronously` flag.
@@ -78,7 +79,8 @@ If no core is available, plugins are skipped too (they need `globalThis.fushicho
 
 In safe mode the loader runs `native.js` and the **packaged** core (never `dev/fushicho.js`) and
 no plugins; the core keeps JS tweaks off, so the user can turn safe mode off in Discord's
-**Settings > Fushicho**. Native tweaks still apply.
+**Settings > Fushicho**. Native tweaks still apply, except on a crash-loop start (they are
+skipped for that start, and after 2 starts in a row that stopped before Discord's bundle loaded).
 
 - `config.safeMode: true` (reason `"user"`): every start until the user turns it off.
 - Crash loop (reason `"crash-loop"`): the counter goes up on every injection and back to 0 on

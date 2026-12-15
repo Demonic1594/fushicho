@@ -51,7 +51,8 @@ In a *before* hook, once per React instance, it runs these scripts, then lets Di
 
 In safe mode (`config.safeMode` true, reason `"user"`; crash-loop safe mode, or an unreadable `config.json`, from section 5) the
 loader runs `native.js` and the **packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
-off, so the user can still open the Fushicho settings and switch safe mode off. Native tweaks still apply.
+off, so the user can still open the Fushicho settings and switch safe mode off. Native tweaks still apply in user safe mode;
+a crash-loop start skips them (section 7, start guard).
 
 ## 2. Native payload (`home/native.js`)
 
@@ -62,9 +63,27 @@ globalThis.__fushicho_native = {
   discord: { versionName: "x", versionCode: 123 },
   paths: { home: "/data/user/0/com.discord/files/fushicho", plugins: ".../plugins" },
   safeModeReason: null | "user" | "crash-loop" | "config-unreadable",
-  bridge: { version: 1 }
+  bridge: { version: 1 },
+  nativeTweaks: {                       // one entry per native tweak (section 7)
+    blockCrashReporting: { state: "partial", found: ["SentryInitProvider.onCreate"],
+                           missing: ["CrashReporting.isDisabled"], note: "..." | null },
+    blockAttribution:    { state: "active", found: ["AppsFlyerLib.getInstance"], missing: [], note: null }
+  }
 };
 ```
+
+`nativeTweaks` is keyed by tweak id (don't rely on key order). Every entry has exactly
+`state`, `found`, `missing` and `note`:
+- `state`: `"active"` (everything expected was hooked), `"partial"` (something was hooked,
+  something expected is missing), `"not found"` (nothing to hook in this Discord), `"off"`
+  (switched off in `config.tweaks`; empty lists, `note` null) or `"error"` (the tweak failed or
+  was skipped for this start; `note` says why).
+- `found` / `missing`: target labels such as `"AppsFlyerLib.start ×3"` (×n = n overloads).
+- `note`: one line for the user, or null.
+
+The states describe the process that wrote `native.js`: a switch changed since then applies after
+a restart. A tweak that hooks more later (AppsFlyer, when Discord first uses it) shows it the next
+time `native.js` is written.
 
 ## 3. Config (`home/config.json`)
 
@@ -233,9 +252,43 @@ modules appear.
 
 ## 7. Tweaks
 
-Native (loader, Kotlin) – applied at process start, also in safe mode (a change needs a restart):
-- `blockCrashReporting` (default on): Discord's Sentry crash reporting off. The core shows it
-  as a row in Settings with no JS effect; the switch is stored in `config.json` like any tweak.
+Native (loader, Kotlin) – applied at process start, also in safe mode (a change needs a restart).
+Discord's own Java methods have been renamed (R8) since about 352, so native tweaks hook library
+classes that keep their public names (Sentry, AppsFlyer, Adjust) and report what they found in
+`nativeTweaks` (section 2). Each hook is wrapped: a failing callback is logged and the original
+method runs. A blocked call returns a safe value for its return type (nothing for `void`,
+`false`/0 for primitives, the object itself for builder-style calls); a method with no safe value
+is not blocked.
+- `blockCrashReporting` (default on): Sentry crash reporting off.
+  - `com.discord.crash_reporting.CrashReporting.isDisabled()` returns true (older Discord). Its
+    `init` is never blocked (Discord asserts that it ran). On renamed builds this target is
+    missing and the state is `partial`; the class's method signatures are logged once
+    (`CrashReporting methods (n): ...`) so a later version can pick a target by type.
+  - `io.sentry.android.core.SentryInitProvider.onCreate()` returns true without starting Sentry.
+  - Every static `io.sentry.android.core.SentryAndroid.init(...)` and `io.sentry.Sentry.init(...)`
+    overload returns without starting Sentry, so Sentry's static API stays a no-op.
+  - Probe only: logs whether React Native's Sentry module (`io.sentry.react.RNSentryModule`) exists.
+- `blockAttribution` (default on): install-attribution SDKs never start or send.
+  - AppsFlyer: `AppsFlyerLib.getInstance()` is hooked; the first object it returns has the
+    `start`, `init`, `logEvent`, `logSession`, `logLocation`, `logAdRevenue`,
+    `sendPushNotificationData`, `updateServerUninstallToken` and `sendAdRevenue` methods of its
+    (obfuscated) class blocked. Deep-link calls are left alone.
+  - Adjust: the static `com.adjust.sdk.Adjust.onCreate`, `initSdk`, `trackEvent`, `onResume`,
+    `onPause` and similar calls are blocked.
+  - `not found` when Discord ships neither.
+
+The core shows each native tweak as a row in Settings with no JS effect, reading its state from
+`nativeTweaks`; the switch is stored in `config.json` like any tweak.
+
+Start guard: `home/native-pending` counts starts that applied native tweaks but never reached
+Discord's bundle; it goes back to 0 when `native.js` is written. After 2 such starts in a row, or
+when this start will be a crash-loop safe-mode start (section 5), native tweaks are skipped for
+that start and each enabled one reports `error` ("skipped for this start: ..."), so a tweak that
+breaks Discord's start can still be switched off from Discord.
+
+Log lines (`loader.log`): one `Tweak <id>: <state> (<found>; missing: <missing>) - <note>` per
+tweak (again if it hooks more later) and one summary per start,
+`native tweaks: blockCrashReporting=partial blockAttribution=active`.
 
 JS (core) – applied when the core loads/boots, each can be switched off:
 - `noTrack` (default on): drop analytics requests (`/api/v*/science`, `/api/v*/metrics`, `/api/v*/track`) locally.

@@ -5,6 +5,7 @@ import dev.fushicho.loader.bridge.BridgeMethods
 import dev.fushicho.loader.bridge.NativeBridge
 import dev.fushicho.loader.io.AtomicFiles
 import dev.fushicho.loader.io.BootGuard
+import dev.fushicho.loader.io.CounterFile
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
 import dev.fushicho.loader.io.HomeFs
@@ -14,12 +15,14 @@ import dev.fushicho.loader.diagnostics.NetworkProbe
 import dev.fushicho.loader.logic.ConfigModel
 import dev.fushicho.loader.logic.CrashFiles
 import dev.fushicho.loader.logic.LogFile
+import dev.fushicho.loader.logic.NativeTweakGuard
 import dev.fushicho.loader.logic.TeeSink
 import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.PayloadBuilder
 import dev.fushicho.loader.logic.Repackaged
 import dev.fushicho.loader.logic.SafeModePolicy
 import dev.fushicho.loader.logic.ScriptPlan
+import dev.fushicho.loader.logic.TweakReport
 import dev.fushicho.loader.logic.TweakRunner
 import dev.fushicho.loader.tweaks.NativeTweaks
 import java.io.File
@@ -44,6 +47,20 @@ class Fushicho(
     private val configStore = ConfigStore(File(home, "config.json"))
     private val bootGuard = BootGuard(File(home, "boot-count"))
 
+    /** Starts that applied native tweaks but never reached Discord's bundle (see [NativeTweakGuard]). */
+    private val nativePending = CounterFile(File(home, "native-pending"))
+
+    /** What the native tweaks did at start; refreshed (not replaced) each time native.js is built. */
+    @Volatile
+    private var nativeOutcomes: List<TweakRunner.Outcome> = emptyList()
+
+    @Volatile
+    private var loggedSummary: String? = null
+    private val loggedDetails = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var pendingCleared = false
+
     private val host = object : AppHost {
         override fun versionName(): String? = DiscordInfo.versions(packageName)?.first
         override fun versionCode(): Long? = DiscordInfo.versions(packageName)?.second
@@ -66,12 +83,56 @@ class Fushicho(
             step("separate copy") { RepackagedHooks.install(packageName, appIcon, classLoader) }
         }
         step("hook check") { HookCheck.run() }
-        step("native tweaks") { TweakRunner.applyAll(NativeTweaks.all, config, classLoader) }
+        step("native tweaks") { applyNativeTweaks(config, classLoader) }
         step("bridge") {
             bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host))
         }
         step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
         step("network probe") { NetworkProbe.install(classLoader) }
+    }
+
+    /**
+     * Applies the native tweaks, unless the starts before this one failed (then each enabled tweak
+     * reports "error" with the reason, and the user can switch the culprit off from Discord).
+     */
+    private fun applyNativeTweaks(config: Map<String, Any?>, classLoader: ClassLoader) {
+        val pending = nativePending.read()
+        val skip = NativeTweakGuard.skipReason(pending, bootGuard.readCount())
+        if (skip != null) Logger.w("Native tweaks $skip") else nativePending.write(pending + 1)
+        nativeOutcomes = TweakRunner.applyAll(NativeTweaks.all, config, classLoader, skip)
+        nativeOutcomes.forEach { loggedDetails[it.id] = TweakReport.detail(it) }
+        logNativeSummary(nativeOutcomes)
+    }
+
+    /**
+     * Logs `native tweaks: id=state ...` when it differs from the last one logged (normally once
+     * per start), and a tweak's detail line again when it hooked more since.
+     */
+    private fun logNativeSummary(outcomes: List<TweakRunner.Outcome>) {
+        for (o in outcomes) {
+            val detail = TweakReport.detail(o)
+            if (loggedDetails.put(o.id, detail) != detail) Logger.i(detail)
+        }
+        val line = TweakReport.summary(outcomes)
+        if (line != loggedSummary) {
+            loggedSummary = line
+            Logger.i(line)
+        }
+    }
+
+    /** The payload's `nativeTweaks`, with tweaks that hooked more since start brought up to date. */
+    private fun nativeTweaksPayload(): Map<String, Any?> = try {
+        if (!pendingCleared) {
+            // Discord got as far as loading its bundle: the native tweaks didn't stop its start.
+            pendingCleared = true
+            nativePending.write(0)
+        }
+        val outcomes = TweakRunner.refresh(NativeTweaks.all, nativeOutcomes)
+        logNativeSummary(outcomes)
+        TweakReport.payload(outcomes)
+    } catch (t: Throwable) {
+        Logger.e("Could not report the native tweaks", t)
+        emptyMap()
     }
 
     private val logsDir = File(home, "logs")
@@ -148,6 +209,7 @@ class Fushicho(
             homePath = home.absolutePath,
             pluginsPath = pluginsDir.absolutePath,
             safeModeReason = decision.reason,
+            nativeTweaks = nativeTweaksPayload(),
         )
         AtomicFiles.writeText(nativeFile, payload)
 
