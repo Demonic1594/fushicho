@@ -332,13 +332,22 @@ method runs. A blocked call returns a safe value for its return type (nothing fo
 is not blocked.
 - `blockCrashReporting` (default on): Sentry crash reporting off.
   - `com.discord.crash_reporting.CrashReporting.isDisabled()` returns true (older Discord). Its
-    `init` is never blocked (Discord asserts that it ran). On renamed builds this target is
-    missing and the state is `partial`; the class's method signatures are logged once
-    (`CrashReporting methods (n): ...`) so a later version can pick a target by type.
+    `init` is never blocked (Discord asserts that it ran).
+  - On renamed builds the class's method signatures are logged once
+    (`CrashReporting methods (n): ...`) and its senders are picked by signature
+    (`logic/CrashReportingTargets.kt`) and return without running: every `void` method with a
+    `Throwable` parameter, the instance `void (String, Map, String, <crash_reporting type>, boolean)`,
+    the static `void (CrashReporting, String, Map, String, int)`, and `addBreadcrumbBatchBinary`
+    and `libdiscoreAddBreadcrumb` by name. Never blocked: methods taking a `Context` or an
+    `io.sentry.*` type (Sentry's start), `libdiscoreEmitRustPanic` and anything returning a value
+    (each skip is logged). Found lists them by signature (`CrashReporting.c(Throwable, boolean)`);
+    the state is `partial` only when neither `isDisabled` nor a `Throwable` sender was hooked
+    (missing: `CrashReporting report senders`).
   - `io.sentry.android.core.SentryInitProvider.onCreate()` returns true without starting Sentry.
   - Every static `io.sentry.android.core.SentryAndroid.init(...)` and `io.sentry.Sentry.init(...)`
     overload returns without starting Sentry, so Sentry's static API stays a no-op.
-  - Probe only: logs whether React Native's Sentry module (`io.sentry.react.RNSentryModule`) exists.
+  - Probe only: logs whether React Native's Sentry module (`io.sentry.react.RNSentryModule`) exists;
+    it is left alone, since `sentryOff` skips Discord's `initSentry`, which would start it.
 - `blockAttribution` (default on): install-attribution SDKs never start or send.
   - AppsFlyer: `AppsFlyerLib.getInstance()` is hooked; the first object it returns has the
     `start`, `init`, `logEvent`, `logSession`, `logLocation`, `logAdRevenue`,
@@ -369,7 +378,7 @@ JS (core) – applied when the core loads, each can be switched off live:
 | id | Default | What it does | Targets (how they are found) |
 |---|---|---|---|
 | `noTrack` | on | Answers analytics requests (`/api/v*/science`, `/metrics`, `/metrics/v2`, `/track`, `/beaker`) locally with 204; drops TRACK actions in Discord's analytics handler and calls their `resolve`, so code that awaits one doesn't hang; no-ops the metrics collector's `increment`/`distribution` and stops its flush timer (it stays stopped until a restart); no-ops `trackNetworkAction`. | `xhr` (required: React Native's `XMLHttpRequest` class by shape, then the global), `analyticsHandler` (`AnalyticsActionHandlers.handleTrack`), `metrics` (an object with `increment`, `distribution` and `_metrics` or `_intervalId`), `networkActions` (optional, `trackNetworkAction`) |
-| `sentryOff` | on | Sentry off in Discord's JavaScript: `initSentry` does nothing (so the JS and native SDKs don't start), the root component isn't wrapped in Sentry's React Profiler, breadcrumbs, tags and user do nothing, navigation spans aren't recorded, `submitLiveCrashReport` does nothing. Switched on after start it is `partial` (Sentry already started); switched off after a start where it was on, it is `restartNeeded` (Sentry stays off until a restart). | `initSentry` (prop, then path `modules/errors/native/SentryInitUtils.tsx`), `sentryUtils` (props `profiledRootComponent` + `addBreadcrumb`, then path `utils/SentryUtils.native.tsx`), `navigation` (`getReactNavigationIntegration`), `liveCrashReport` (optional) |
+| `sentryOff` | on | Sentry off in Discord's JavaScript: `initSentry` does nothing (so the JS and native SDKs don't start), the root component isn't wrapped in Sentry's React Profiler, breadcrumbs, tags and user do nothing, navigation spans aren't recorded, `submitLiveCrashReport` does nothing. Switched on after start it is `partial` (Sentry already started); switched off after a start where it was on, it is `restartNeeded` (Sentry stays off until a restart). | `initSentry` (prop, then path `modules/errors/native/SentryInitUtils.tsx`), `sentryUtils` (props `profiledRootComponent` + `addBreadcrumb`, then path `utils/SentryUtils.native.tsx`; a module at that path with another shape counts as missing and its keys (up to 20, with their `typeof`) are logged once, unless it or its default export has Sentry helpers by their usual names (`addBreadcrumb`, `captureException`, `captureMessage`, `captureEvent`, `setTag(s)`, `setUser`, `setExtra(s)`, `setContext`), which then do nothing), `navigation` (`getReactNavigationIntegration`), `liveCrashReport` (optional) |
 | `tweakGuard` | on | A tweak whose hooks, module callbacks or guarded callbacks throw 3 times within 60 s is turned off for this start (its scope undoes every patch), reported as `disabledByGuard`, logged (`tweak <id> turned off after 3 errors: …`) and toasted once. `config.tweaks` is not changed: the next start tries again, and switching it on by hand retries at once. A plugin's hook errors are only counted (`plugins.list()[i].hookErrors`, shown in its row). | none |
 | `crashLog` | on | Log only: when Discord's crash screen holds an error, logs its message, stack (15 lines), component stack (30 lines) and Discord's version once per error; logs Discord modules whose factory throws during init (at most 10 per start). Never swallows anything. | `ErrorBoundary` (a class named `ErrorBoundary` with `prototype.render`, every match), `moduleErrors` (Fushicho's module wrapper) |
 | `crashRecover` | **off** | Fushicho's small screen in place of Discord's crash screen: Try again (closes action sheets and modals when `hideActionSheet`/`popAll` are found, then clears the error so the app remounts), Restart Discord, Show Discord's screen. A second crash within 1 s shows Discord's own screen. If Fushicho's screen can't be built, Discord's is shown. | `ErrorBoundary` (required, as above), `components` (React and React Native's `View`, `Text`, `Pressable`) |

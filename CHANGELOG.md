@@ -139,6 +139,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
   hanging, and also blocks `/beaker` and stops the metrics timer.
 - Block crash reporting also stops Sentry's own start, and says "partly active"
   on Discord 357, where Discord's own method was renamed.
+- Block crash reporting on Discord 357: Discord's renamed crash and breadcrumb
+  senders are now found by their signature and stopped, so it is active there.
+- Sentry off (JS): a module found by its path but with another shape now counts
+  as missing instead of found, its export names are logged once, and Sentry
+  helpers it has under their usual names are turned off.
 - Settings entry on Discord 357.17: React Native's bridgeless NativeModules
   proxy claims to have every property, so it was taken for Discord's settings
   config and refused the change. Module finders now skip such catch-all
