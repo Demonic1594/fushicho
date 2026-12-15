@@ -39,6 +39,9 @@ class PatchOptionsActivity : ScreenActivity() {
     private lateinit var keep: Switch
     private var beside = false
 
+    /** The files access warning is open: the switch is on but the user hasn't confirmed it yet. */
+    private var filesWarningOpen = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         beside = savedInstanceState?.getBoolean(KEY_BESIDE)
@@ -82,6 +85,8 @@ class PatchOptionsActivity : ScreenActivity() {
             "Keep ${PatchChoices.DEFAULT_SEPARATE_PACKAGE} unless you know why: the manager can only see the separate app under that name.",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
         savedInstanceState?.getString(KEY_PACKAGE)?.let { packageField.edit.setText(it) }
+        // Not saved yet: on recreation (rotation) the screen shows what the user had changed, not the saved choices.
+        val restored = savedInstanceState?.takeIf { it.containsKey(KEY_SIG) }
 
         // -------- app
         ui.section(column, "On your home screen")
@@ -90,25 +95,26 @@ class PatchOptionsActivity : ScreenActivity() {
             "Leave empty to keep Discord's own name. Up to ${PatchChoices.MAX_APP_NAME} characters.",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
         appName.edit.filters = arrayOf(InputFilter.LengthFilter(PatchChoices.MAX_APP_NAME))
+        restored?.getString(KEY_APP_NAME)?.let { appName.edit.setText(it) }
 
         // -------- patching
         ui.section(column, "Patching")
         val patchCard = ui.card(column, paddingDp = Space.XS)
         sig = ui.switchRow(patchCard, Icon.SHIELD, "Signature spoofing (recommended)",
             "Discord sees its original signature, which keeps sign-in and Google services working.",
-            prefs.getBoolean(PatchChoiceKeys.SIG_BYPASS, true)) { _, _ -> }
+            restored?.getBoolean(KEY_SIG) ?: prefs.getBoolean(PatchChoiceKeys.SIG_BYPASS, true)) { _, _ -> }
 
         ui.section(column, "Plugins and files")
         val filesCard = ui.card(column, paddingDp = Space.XS)
         files = ui.switchRow(filesCard, Icon.FOLDER, "Show Discord's files in the Files app",
             "Lets the Plugins screen add plugins without root. Anyone who can unlock this phone can then read Discord's files.",
-            prefs.getBoolean(PatchChoiceKeys.FILES_ACCESS, false)) { box, on -> if (on) filesAccessWarning(box) }
+            restored?.getBoolean(KEY_FILES) ?: prefs.getBoolean(PatchChoiceKeys.FILES_ACCESS, false)) { box, on -> if (on) filesAccessWarning(box) }
 
         ui.section(column, "After installing")
         val keepCard = ui.card(column, paddingDp = Space.XS)
         keep = ui.switchRow(keepCard, Icon.DOWNLOAD, "Keep patched APKs",
             "Keeps the patched APK files after installing, to export them from Settings.",
-            prefs.getBoolean(PatchChoiceKeys.KEEP_PATCHED_APKS, false)) { _, _ -> }
+            restored?.getBoolean(KEY_KEEP) ?: prefs.getBoolean(PatchChoiceKeys.KEEP_PATCHED_APKS, false)) { _, _ -> }
 
         ui.body(column, "Client mods break Discord's Terms of Service; accounts can be banned.", secondary = true,
             type = Type.CAPTION, top = Space.L).setPadding(dp(Space.XS), 0, dp(Space.XS), 0)
@@ -119,6 +125,11 @@ class PatchOptionsActivity : ScreenActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_BESIDE, beside)
         outState.putString(KEY_PACKAGE, packageField.value)
+        outState.putString(KEY_APP_NAME, appName.value)
+        outState.putBoolean(KEY_SIG, sig.isChecked)
+        // Unconfirmed (the warning was still open) counts as off.
+        outState.putBoolean(KEY_FILES, files.isChecked && !filesWarningOpen)
+        outState.putBoolean(KEY_KEEP, keep.isChecked)
     }
 
     /** A selectable card with a title, a chip and pros (✓) and cons (!) lines. */
@@ -173,7 +184,9 @@ class PatchOptionsActivity : ScreenActivity() {
             .button("Cancel") { box.isChecked = false }
             .button("Turn on", ButtonStyle.PRIMARY)
             .onCancel { box.isChecked = false }
+            .onDismiss { filesWarningOpen = false }
             .show()
+        filesWarningOpen = true
     }
 
     private fun save() {
@@ -208,5 +221,9 @@ class PatchOptionsActivity : ScreenActivity() {
 
         private const val KEY_BESIDE = "beside"
         private const val KEY_PACKAGE = "package"
+        private const val KEY_APP_NAME = "appName"
+        private const val KEY_SIG = "sigBypass"
+        private const val KEY_FILES = "filesAccess"
+        private const val KEY_KEEP = "keepApks"
     }
 }
