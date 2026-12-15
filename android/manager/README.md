@@ -15,8 +15,26 @@ LSPatch, which is GPL-3.0. The rest of Fushicho keeps its own license.
 |---|---|
 | LSPatch | The pinned release jar from [`lspatch.properties`](lspatch.properties) (version, URL, SHA-256). The build downloads it from GitHub, checks the hash and links its classes. Its `assets/lspatch/**` (loader dex, native libs, keystores) are copied into the APK's assets, where LSPatch looks them up with `getResourceAsStream`. |
 | Loader | `:loader:assemble<Variant>` runs first, and its APK is packed as the asset `fushicho-loader.apk`. |
-| Pure logic | `src/main/java/dev/fushicho/manager/core/`: APK set planning, zip inspection, versions, storage estimate, checksums, install planning and the signing key. No Android UI; unit-tested. |
-| Android glue | `DiscordInfo`, `Patcher` (LSPatch call), `PatchJob`, `PackageOps` (install/uninstall sessions), `MainActivity` (framework views, no AndroidX). |
+| Pure logic | `src/main/java/dev/fushicho/manager/core/`: APK set planning, zip inspection, versions, storage estimate, checksums, install planning, the signing key, the run's step list (`RunSteps`), install log format and storage (`InstallLogs`), Discord's known signers (`Signers`) and background rules (`Background`). No Android UI; unit-tested. |
+| Android glue | `DiscordInfo`, `Patcher` (LSPatch call), `PatchJob` (reports each step), `PackageOps` (install/uninstall sessions), `RunState` (process-wide state, install log recorder, signer store, pending install), `WorkService` (foreground service and notifications), `MainActivity` (framework views, no AndroidX). |
+
+### Running in the background
+
+While patching and installing, `WorkService` runs as a foreground service of type `dataSync`
+(Android's type for local file processing) so the process keeps foreground priority when the
+user switches apps. The patch itself stays on `MainActivity`'s executor. The service is started
+with `startService` while the manager is on screen and promotes itself with `startForeground`;
+if Android refuses (`ForegroundServiceStartNotAllowedException`, or the Android 15 `dataSync`
+quota of 6 hours per 24), the work carries on without it. `onTimeout` stops it on Android 15+.
+On Android 13+ the notification permission is requested once before the first run; without
+it the foreground service still runs and appears in the Task Manager. If the process is killed
+anyway, the patched APKs stay in no-backup storage (`Pending`) and can still be installed.
+
+### Install logs
+
+`noBackupFilesDir/install-logs/install-<start millis>.log`, newest 20 kept. The patch half is
+rewritten on every step change; the install half is written into the same file, also after a
+process restart (the run's id is kept in SharedPreferences).
 
 The signing key is kept in `noBackupFilesDir/keys/` and `allowBackup` is off,
 so it never leaves the phone. Losing it (uninstalling the manager or clearing its

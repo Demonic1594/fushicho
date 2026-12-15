@@ -8,13 +8,19 @@ import android.provider.OpenableColumns
 import dev.fushicho.manager.core.ApkSet
 import dev.fushicho.manager.core.ApkSets
 import dev.fushicho.manager.core.ApkZip
+import dev.fushicho.manager.core.DiscordState
 import dev.fushicho.manager.core.FileNames
 import dev.fushicho.manager.core.Fushicho
 import dev.fushicho.manager.core.InstallPlan
 import dev.fushicho.manager.core.InstallPlans
+import dev.fushicho.manager.core.KnownSigners
 import dev.fushicho.manager.core.PlannedApk
 import dev.fushicho.manager.core.Planned
+import dev.fushicho.manager.core.RunSteps
+import dev.fushicho.manager.core.SignerChecks
+import dev.fushicho.manager.core.SignerVerdict
 import dev.fushicho.manager.core.SigningKey
+import dev.fushicho.manager.core.StepId
 import dev.fushicho.manager.core.Storage
 import dev.fushicho.manager.core.ZipKind
 import org.lsposed.patch.util.Logger
@@ -24,104 +30,239 @@ import java.io.IOException
 /** A failure with a message meant for the user (no stack trace needed). */
 class UserFacingException(message: String) : Exception(message)
 
-/** What a finished patch run hands to the installer. */
-data class PatchResult(val packageName: String, val outputs: List<File>, val needsUninstall: Boolean)
+/**
+ * What a finished patch run hands to the installer. [signerConfirmed]: the input was signed by a
+ * certificate Discord is known to use on this phone (or came from the Play Store app itself).
+ */
+data class PatchResult(
+    val packageName: String,
+    val outputs: List<File>,
+    val needsUninstall: Boolean,
+    val signerConfirmed: Boolean,
+)
 
 /**
- * The slow part, run off the main thread: gather Discord's APKs, check storage, patch with LSPatch.
- * All files live in no-backup app storage so a process restart (for example while the system
- * uninstall dialog is open) doesn't lose the patched APKs.
+ * The slow part, run off the main thread: gather Discord's APKs, check storage and signer, patch with
+ * LSPatch. Every phase is reported into [steps]; [onStep] is called whenever a step changes (the
+ * install log is saved then). All files live in no-backup app storage so a process restart (for
+ * example while the system uninstall dialog is open) doesn't lose the patched APKs.
  */
 class PatchJob(
     private val context: Context,
     private val log: (String) -> Unit,
     private val progress: (String, Int) -> Unit,
+    private val steps: RunSteps,
+    private val onStep: () -> Unit = {},
 ) {
     private val pm = context.packageManager
     private val work = Workspace(context)
 
+    /** Runs [block] as step [id]: running while it runs, success when it returns (unless it finished the step). */
+    private inline fun <T> step(id: StepId, block: () -> T): T {
+        steps.start(id)
+        onStep()
+        val result = block()
+        steps.succeed(id)
+        onStep()
+        return result
+    }
+
+    private fun skip(id: StepId, reason: String) {
+        steps.skip(id, reason)
+        onStep()
+    }
+
     /** "Install Fushicho" / "Update loader": the source is the Discord installed on the phone. */
     fun fromInstalled(options: PatchOptions): PatchResult {
-        val found = DiscordInfo.find(pm, work.scratch)
-        val plan = when (val p = InstallPlans.forInstalledSource(found?.summary, signingKey().certificateSha256())) {
-            is Planned.Error -> throw UserFacingException(p.message)
-            is Planned.Ok -> p.value
+        val (found, plan) = step(StepId.CHECK_DISCORD) {
+            val found = DiscordInfo.find(pm, work.scratch)
+            val plan = when (val p = InstallPlans.forInstalledSource(found?.summary, existingKeySha(work))) {
+                is Planned.Error -> throw UserFacingException(p.message)
+                is Planned.Ok -> p.value
+            }
+            checkNotNull(found) // forInstalledSource returns an error when Discord is missing
+            val d = found.summary
+            log("Found ${d.packageName} ${d.versionName} (${d.versionCode}), state: ${plan.state}")
+            learnFromInstalled(found, plan.state)
+            steps.succeed(StepId.CHECK_DISCORD, "${d.versionName} (${d.versionCode}), ${plan.state.name.lowercase().replace('_', ' ')}")
+            found to plan
         }
-        checkNotNull(found) // forInstalledSource returns an error when Discord is missing
-        log("Found ${found.summary.packageName} ${found.summary.versionName} (${found.summary.versionCode}), state: ${plan.state}")
-        val set = when (val s = ApkSets.fromInstalled(found.appInfo.sourceDir, found.appInfo.splitSourceDirs)) {
-            is Planned.Error -> throw UserFacingException(s.message)
-            is Planned.Ok -> s.value
+        val pkg = found.summary.packageName
+        val set = step(StepId.COLLECT_FILES) {
+            val set = when (val s = ApkSets.fromInstalled(found.appInfo.sourceDir, found.appInfo.splitSourceDirs)) {
+                is Planned.Error -> throw UserFacingException(s.message)
+                is Planned.Ok -> s.value
+            }
+            steps.succeed(StepId.COLLECT_FILES, "${set.apks.size} APK file(s), ${Storage.mb(set.totalBytes())}")
+            set
         }
         val inputBytes = set.totalBytes()
         // Re-patching unpacks the originals stored inside the patched APKs (about half their size).
-        checkStorage(inputBytes, if (plan.repatchFromInstalled) inputBytes / 2 else 0)
-        val inputs = if (plan.repatchFromInstalled) {
-            log("Discord is already patched: recovering the original APKs stored inside it")
-            recoverOriginals(set)
-        } else {
-            stage(set, move = false)
+        step(StepId.CHECK_SPACE) { checkStorage(inputBytes, if (plan.repatchFromInstalled) inputBytes / 2 else 0) }
+        if (plan.repatchFromInstalled) {
+            val recovered = step(StepId.RECOVER_ORIGINALS) {
+                log("Discord is already patched: recovering the original APKs stored inside it")
+                recoverOriginals(set)
+            }
+            val confirmed = step(StepId.CHECK_FILES) {
+                val mayLearn = KnownSigners.mayLearnFromRecovered(plan.state, SignerStore.lastPatchConfirmed(context, pkg))
+                checkSigner(pkg, recovered, learn = mayLearn)
+            }
+            return patch(pkg, recovered, null, plan, options, confirmed)
         }
-        return patch(found.summary.packageName, inputs, plan, options)
+        skip(StepId.RECOVER_ORIGINALS, "Discord isn't patched yet")
+        val confirmed = step(StepId.CHECK_FILES) {
+            when (val v = SignerChecks.check(SignerStore.known(context, pkg), found.summary.signerSha256)) {
+                is SignerVerdict.Match -> {
+                    steps.succeed(StepId.CHECK_FILES, "The installed app, signed by Discord (${short(v.fingerprint)})")
+                    true
+                }
+                else -> {
+                    // Not a reason to refuse patching the app the user already runs, but worth saying.
+                    log("WARNING: the installed $pkg is not signed with the certificate the Play Store's Discord uses on this phone.")
+                    steps.succeed(StepId.CHECK_FILES, "The installed app; its signer isn't confirmed")
+                    false
+                }
+            }
+        }
+        return patch(pkg, null, set, plan, options, confirmed)
     }
 
     /** "Use APK files": the user picked APKs or one .apks/.xapk/.apkm bundle. */
     fun fromUris(uris: List<Uri>, options: PatchOptions): PatchResult {
         if (uris.isEmpty()) throw UserFacingException("No files were selected.")
-        work.reset(work.picked)
-        val copied = uris.map(::copyUri)
-        val files = when {
-            copied.size == 1 && ApkZip.kind(copied[0]) == ZipKind.BUNDLE -> {
-                log("Unpacking bundle ${copied[0].name}")
-                ApkZip.extractBundle(copied[0], File(work.picked, "bundle")).also { copied[0].delete() }
+        val set = step(StepId.READ_FILES) {
+            work.reset(work.picked)
+            val copied = uris.map(::copyUri)
+            val files = when {
+                copied.size == 1 && ApkZip.kind(copied[0]) == ZipKind.BUNDLE -> {
+                    log("Unpacking bundle ${copied[0].name}")
+                    ApkZip.extractBundle(copied[0], File(work.picked, "bundle")).also { copied[0].delete() }
+                }
+                else -> copied
             }
-            else -> copied
-        }
-        for (f in files) {
-            when (ApkZip.kind(f)) {
-                ZipKind.APK -> Unit
-                ZipKind.BUNDLE -> throw UserFacingException("Select either one bundle file or APK files, not both.")
-                else -> throw UserFacingException("${f.name} is not an APK file.")
+            for (f in files) {
+                when (ApkZip.kind(f)) {
+                    ZipKind.APK -> Unit
+                    ZipKind.BUNDLE -> throw UserFacingException("Select either one bundle file or APK files, not both.")
+                    else -> throw UserFacingException("${f.name} is not an APK file.")
+                }
             }
-        }
-        val set = when (val s = ApkSets.fromPicked(files, ApkZip::hasDex)) {
-            is Planned.Error -> throw UserFacingException(s.message)
-            is Planned.Ok -> s.value
+            val set = when (val s = ApkSets.fromPicked(files, ApkZip::hasDex)) {
+                is Planned.Error -> throw UserFacingException(s.message)
+                is Planned.Ok -> s.value
+            }
+            steps.succeed(StepId.READ_FILES, "${set.apks.size} APK file(s), ${Storage.mb(set.totalBytes())}")
+            set
         }
         val alreadyPatched = ApkZip.isLSPatched(set.base.source)
-        if (!alreadyPatched) checkStorage(set.totalBytes(), 0)
+        step(StepId.CHECK_SPACE) { checkStorage(set.totalBytes(), if (alreadyPatched) set.totalBytes() / 2 else 0) }
         val inputs = if (alreadyPatched) {
-            log("The selected files are already patched: recovering the original APKs inside them")
-            checkStorage(set.totalBytes(), set.totalBytes() / 2)
-            recoverOriginals(set)
+            step(StepId.RECOVER_ORIGINALS) {
+                log("The selected files are already patched: recovering the original APKs inside them")
+                recoverOriginals(set)
+            }
         } else {
+            skip(StepId.RECOVER_ORIGINALS, "The files aren't patched")
             stage(set, move = true)
         }
-        val (pkg, versionCode) = DiscordInfo.archivePackage(pm, inputs.first())
-            ?: throw UserFacingException("Android can't read the base APK. Is it a complete, unmodified Discord APK?")
-        if (pkg !in Fushicho.DISCORD_PACKAGES) throw UserFacingException("These files are not Discord (package $pkg).")
-        val found = DiscordInfo.findPackage(pm, pkg, work.scratch)
-        val plan = InstallPlans.forFileSource(found?.summary, signingKey().certificateSha256())
-        InstallPlans.downgradeProblem(found?.summary, plan, versionCode)?.let { throw UserFacingException(it) }
+        val (pkg, versionCode, confirmed) = step(StepId.CHECK_FILES) {
+            val (pkg, versionCode) = DiscordInfo.archivePackage(pm, inputs.first())
+                ?: throw UserFacingException("Android can't read the base APK. Is it a complete, unmodified Discord APK?")
+            if (pkg !in Fushicho.DISCORD_PACKAGES) throw UserFacingException("These files are not Discord (package $pkg).")
+            Triple(pkg, versionCode, checkSigner(pkg, inputs, learn = false))
+        }
+        val plan = step(StepId.CHECK_DISCORD) {
+            val found = DiscordInfo.findPackage(pm, pkg, work.scratch)
+            val plan = InstallPlans.forFileSource(found?.summary, existingKeySha(work))
+            InstallPlans.downgradeProblem(found?.summary, plan, versionCode)?.let { throw UserFacingException(it) }
+            if (found != null) learnFromInstalled(found, plan.state)
+            steps.succeed(
+                StepId.CHECK_DISCORD,
+                if (found == null) "$pkg isn't installed" else "${found.summary.versionName}, ${plan.state.name.lowercase().replace('_', ' ')}",
+            )
+            plan
+        }
         log("Selected $pkg ($versionCode), ${inputs.size} APK file(s)")
-        return patch(pkg, inputs, plan, options)
+        return patch(pkg, inputs, null, plan, options, confirmed)
     }
 
-    private fun patch(pkg: String, inputs: List<File>, plan: InstallPlan, options: PatchOptions): PatchResult {
-        val loader = bundledLoader()
-        val key = signingKey()
-        log("Embedding Fushicho loader ${DiscordInfo.archiveVersion(pm, loader)}")
-        log("Patching ${inputs.size} APK file(s) with LSPatch (signature bypass level ${options.sigBypassLevel}, " +
-            "files access ${if (options.filesAccess) "on" else "off"})")
-        val outputs = Patcher.patch(inputs, loader, work.out, key, options, log) { stage, index, total ->
-            val (label, percent) = stageProgress(stage, index, total)
-            progress(label, percent)
+    /**
+     * Compares the signer of the base APK (first of [apks]) with Discord's signers known on this phone (see [SignerChecks]).
+     * [learn]: the file is known to be Discord's original (recovered from our own patch of a
+     * confirmed source), so its signer is remembered instead of checked. Returns whether it is confirmed.
+     */
+    private fun checkSigner(pkg: String, apks: List<File>, learn: Boolean): Boolean {
+        val actual = DiscordInfo.archiveSigners(pm, apks.first())
+        val splits = apks.drop(1).associate { it.name to DiscordInfo.archiveSigners(pm, it) }
+        SignerChecks.splitProblem(actual, splits)?.let { throw UserFacingException(it) }
+        SignerChecks.unreadable(splits).takeIf { it.isNotEmpty() }?.let {
+            log("Note: Android couldn't read the signature of ${it.joinToString()}")
         }
-        if (outputs.isEmpty()) throw UserFacingException("LSPatch produced no output.")
+        if (learn && actual.isNotEmpty()) {
+            SignerStore.learn(context, pkg, actual)
+            steps.succeed(StepId.CHECK_FILES, "Original from the installed app, certificate ${short(actual.first())}")
+            return true
+        }
+        return when (val v = SignerChecks.check(SignerStore.known(context, pkg), actual)) {
+            is SignerVerdict.Reject -> throw UserFacingException(v.message)
+            is SignerVerdict.Match -> {
+                log("Signed by Discord (certificate SHA-256 ${KnownSigners.pretty(v.fingerprint)})")
+                steps.succeed(StepId.CHECK_FILES, "Signed by Discord (${short(v.fingerprint)})")
+                true
+            }
+            is SignerVerdict.Unconfirmed -> {
+                log(SignerChecks.unconfirmedWarning(v.fingerprint))
+                steps.succeed(StepId.CHECK_FILES, "Signer not confirmed: ${v.fingerprint?.let(KnownSigners::pretty) ?: "unreadable"}")
+                false
+            }
+        }
+    }
+
+    private fun learnFromInstalled(found: FoundDiscord, state: DiscordState) {
+        SignerStore.learnFromInstalled(context, found, state)?.let(log)
+    }
+
+    private fun short(fingerprint: String) = KnownSigners.pretty(fingerprint).take(23) + "…"
+
+    /** [inputs]: files ready for LSPatch; or [toStage]: an installed set that is copied first. */
+    private fun patch(
+        pkg: String,
+        inputs: List<File>?,
+        toStage: ApkSet?,
+        plan: InstallPlan,
+        options: PatchOptions,
+        confirmed: Boolean,
+    ): PatchResult {
+        val (loader, key) = step(StepId.ADD_LOADER) {
+            val loader = bundledLoader()
+            val version = DiscordInfo.archiveVersion(pm, loader)
+            log("Embedding Fushicho loader $version")
+            val key = signingKey()
+            steps.succeed(StepId.ADD_LOADER, "Loader $version")
+            loader to key
+        }
+        val count = inputs?.size ?: toStage!!.apks.size
+        steps.rename(StepId.PATCH_APKS, "Patch $count APK file${if (count == 1) "" else "s"}")
+        val outputs = step(StepId.PATCH_APKS) {
+            val files = inputs ?: run {
+                steps.note(StepId.PATCH_APKS, "Copying Discord's APK files")
+                stage(toStage!!, move = false)
+            }
+            log("Patching ${files.size} APK file(s) with LSPatch (${options.describe()})")
+            val outputs = Patcher.patch(files, loader, work.out, key, options, log) { stage, index, total ->
+                val (label, percent) = stageProgress(stage, index, total)
+                steps.note(StepId.PATCH_APKS, label)
+                progress(label, percent)
+            }
+            if (outputs.isEmpty()) throw UserFacingException("LSPatch produced no output.")
+            steps.succeed(StepId.PATCH_APKS, "${Storage.mb(outputs.sumOf { it.length() })} written")
+            outputs
+        }
         work.reset(work.input)
         work.reset(work.picked)
         log("Patched: " + outputs.joinToString { it.name })
-        return PatchResult(pkg, outputs, plan.needsUninstall)
+        return PatchResult(pkg, outputs, plan.needsUninstall, confirmed)
     }
 
     /** The loader APK bundled in this manager, copied out of the assets. */
@@ -191,17 +332,26 @@ class PatchJob(
         }
 
     private fun checkStorage(inputBytes: Long, stagedBytes: Long) {
-        val free = freeBytes(work.root)
+        val free = freeBytes(context, work.root)
         log("Storage: APKs ${Storage.mb(inputBytes)}, free ${Storage.mb(free)}")
         Storage.check(inputBytes, stagedBytes, free)?.let { throw UserFacingException(it) }
+        steps.succeed(StepId.CHECK_SPACE, "${Storage.mb(Storage.requiredBytes(inputBytes, stagedBytes))} needed, ${Storage.mb(free)} free")
     }
 
-    /** Free space including cache Android may clear on request; falls back to the plain figure. */
-    private fun freeBytes(dir: File): Long = try {
-        val sm = context.getSystemService(StorageManager::class.java) ?: throw IOException("no StorageManager")
-        sm.getAllocatableBytes(sm.getUuidForPath(dir))
-    } catch (e: Exception) {
-        dir.usableSpace
+    companion object {
+        /** Free space including cache Android may clear on request; falls back to the plain figure. */
+        fun freeBytes(context: Context, dir: File): Long = try {
+            val sm = context.getSystemService(StorageManager::class.java) ?: throw IOException("no StorageManager")
+            sm.getAllocatableBytes(sm.getUuidForPath(dir))
+        } catch (e: Exception) {
+            dir.usableSpace
+        }
+
+        /** SHA-256 of this manager's signing certificate, or null before the first patch created the key. */
+        fun existingKeySha(work: Workspace): String? = runCatching {
+            val file = File(work.keys, "signing.keystore")
+            if (file.isFile) SigningKey.loadOrCreate(file).certificateSha256() else null
+        }.getOrNull()
     }
 
     private fun stageProgress(stage: Logger.Stage, index: Int, total: Int): Pair<String, Int> {

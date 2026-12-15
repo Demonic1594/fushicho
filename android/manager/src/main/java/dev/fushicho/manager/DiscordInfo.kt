@@ -3,6 +3,7 @@ package dev.fushicho.manager
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import dev.fushicho.manager.core.ApkZip
 import dev.fushicho.manager.core.Checksums
 import dev.fushicho.manager.core.Fushicho
@@ -58,7 +59,8 @@ object DiscordInfo {
 
     /** Version of the loader embedded in a patched base APK, "unknown" if it is there but unreadable. */
     private fun embeddedLoaderVersion(pm: PackageManager, base: File, scratchDir: File): String? {
-        val tmp = File(scratchDir, "inspect-loader.apk")
+        // Unique name: the status refresh and a running job may inspect Discord at the same time.
+        val tmp = File(scratchDir, "inspect-loader-${System.nanoTime()}.apk")
         return try {
             if (!ApkZip.extractModule(base, Fushicho.LOADER_PACKAGE, tmp)) null
             else archiveVersion(pm, tmp) ?: "unknown"
@@ -77,4 +79,25 @@ object DiscordInfo {
     @Suppress("DEPRECATION")
     fun archivePackage(pm: PackageManager, apk: File): Pair<String, Long>? =
         pm.getPackageArchiveInfo(apk.path, 0)?.let { it.packageName to it.longVersionCode }
+
+    /**
+     * Lower-case SHA-256 of the signing certificates of an APK file (current and, with key rotation,
+     * past ones), as Android's own package parser reports them. Empty if Android can't read them.
+     */
+    @Suppress("DEPRECATION")
+    fun archiveSigners(pm: PackageManager, apk: File): Set<String> {
+        val info = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES) ?: return emptySet()
+        val signing = info.signingInfo ?: return emptySet()
+        val certs = if (signing.hasMultipleSigners()) signing.apkContentsSigners else signing.signingCertificateHistory
+        return certs.orEmpty().map { Checksums.sha256(it.toByteArray()) }.toSet()
+    }
+
+    /** Package that installed [packageName] (for example the Play Store), or null if unknown. */
+    @Suppress("DEPRECATION")
+    fun installerOf(pm: PackageManager, packageName: String): String? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) pm.getInstallSourceInfo(packageName).installingPackageName
+        else pm.getInstallerPackageName(packageName)
+    } catch (e: Exception) {
+        null
+    }
 }

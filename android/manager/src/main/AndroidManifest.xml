@@ -5,6 +5,15 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
+    <!--
+      Keep working while the user switches apps: a foreground service of type dataSync ("local file
+      processing") with a progress notification, and a notification when it is done (Android 13+
+      asks the user once; the manager works without it).
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Android 11+ package visibility: only the Discord packages, no QUERY_ALL_PACKAGES. -->
     <queries>
         <package android:name="com.discord" />
@@ -58,5 +67,17 @@
             android:name=".InstallResult"
             android:exported="false"
             android:targetActivity=".MainActivity" />
+
+        <!-- Taps on the manager's own notifications (Notifications.OPEN_ALIAS); not exported either. -->
+        <activity-alias
+            android:name=".OpenFromNotification"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
+        <!-- Holds the process at foreground priority while patching and installing (WorkService). -->
+        <service
+            android:name=".WorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>
