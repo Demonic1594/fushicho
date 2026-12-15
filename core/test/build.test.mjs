@@ -11,7 +11,8 @@ import { coreRoot, coreSource, DEFAULT_NATIVE, distPath, repoRoot } from "./help
 test("dist/fushicho.js: one script, ES2016 syntax, no classes, no module syntax, no Node globals", () => {
   const code = coreSource();
   assert.deepEqual(checkHermesSyntax(code), []);
-  assert.ok(code.length < 200 * 1024, "size " + code.length);
+  // Unminified on purpose (readable stack traces); a guard against accidental bloat, not a hard limit.
+  assert.ok(code.length < 256 * 1024, "size " + code.length);
   assert.doesNotMatch(code, /\brequire\(["']/, "no CommonJS requires left");
   assert.doesNotMatch(code, /^\s*(import|export)\s/m, "no ES module syntax");
   assert.doesNotMatch(code, /\bprocess\.|\bBuffer\b|__dirname/, "no Node globals");

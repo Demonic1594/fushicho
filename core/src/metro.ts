@@ -40,6 +40,18 @@ interface Waiter {
 
 const MARK = "__fushichoWrapped";
 
+/** A millisecond clock with sub-millisecond resolution when the host has one. */
+export function clock(): number {
+  try {
+    if (typeof G.nativePerformanceNow === "function") return G.nativePerformanceNow();
+    const p = G.performance;
+    if (p && typeof p.now === "function") return p.now();
+  } catch (_) {
+    /* fall back to Date */
+  }
+  return Date.now();
+}
+
 function markOurs(fn: any): any {
   try {
     Object.defineProperty(fn, MARK, { value: true });
@@ -57,7 +69,11 @@ function isOurs(fn: any): boolean {
   }
 }
 
+// How many filter calls ran (startupTimings reports it).
+let filterCalls = 0;
+
 function safeTest(filter: Filter, value: any): boolean {
+  filterCalls++;
   try {
     return !!filter(value);
   } catch (_) {
@@ -142,8 +158,27 @@ export interface Metro {
   readonly pathCount: number;
 }
 
+/** What startupTimings reads: Fushicho's own cost and when Discord's bundle started. */
+export interface MetroStats {
+  /** Modules whose init Fushicho saw. */
+  modules: number;
+  /** Milliseconds spent in Fushicho's work after each module's init (filters and callbacks). */
+  ms: number;
+  filterCalls: number;
+  /** Date.now() of the first `__d` (the bundle began defining modules), or null. */
+  firstDefineAt: number | null;
+  /** Date.now() when the first global `__r` returned (the bundle's main module ran), or null. */
+  firstRequireDoneAt: number | null;
+}
+
 export interface MetroInternals {
   api: Metro;
+  stats(): MetroStats;
+  /**
+   * Calls fn(id, error) when a module's factory throws during init. The error
+   * keeps propagating to Metro unchanged. Returns a function that stops it.
+   */
+  onModuleError(fn: (id: unknown, error: unknown) => void): Cancel;
   /** True if Metro's globals existed before the core loaded. */
   bundleRanBefore: boolean;
   /** Called after the first call of the global `__r` returned (or threw). */
@@ -168,6 +203,12 @@ export function createMetro(log: Logger): MetroInternals {
   const pathIds = new Map<string, unknown>(); // path -> id
   let pathWaiters: { path: string; callback: (exports: any) => void; done: boolean }[] = [];
   let importTrackerHooked = false;
+  // startupTimings: Fushicho's own cost per module and the bundle's first calls.
+  let costMs = 0;
+  let initsSeen = 0;
+  let firstDefineAt: number | null = null;
+  let firstRequireDoneAt: number | null = null;
+  let moduleErrorListeners: Array<(id: unknown, error: unknown) => void> = [];
 
   function notify(mod: ModuleObject): void {
     if (!waiters.length) return;
@@ -253,24 +294,42 @@ export function createMetro(log: Logger): MetroInternals {
       let result: unknown;
       try {
         result = factory.apply(this, arguments);
+      } catch (e) {
+        // A module that throws keeps Metro's own error handling and is not
+        // tracked; listeners (crashLog) only hear about it.
+        reportModuleError(id, e);
+        throw e;
       } finally {
         initialising.pop();
       }
-      // Only reached when the factory did not throw: a module that throws keeps
-      // Metro's own error handling and is not tracked.
+      const started = clock();
       try {
         onModuleInitialised(id, arguments[4]);
       } catch (e) {
         log.error("module tracking failed for", String(id), e);
       }
+      costMs += clock() - started;
+      initsSeen++;
       return result;
     };
+  }
+
+  function reportModuleError(id: unknown, error: unknown): void {
+    const list = moduleErrorListeners;
+    for (let i = 0; i < list.length; i++) {
+      try {
+        list[i](id, error);
+      } catch (_) {
+        /* a listener never changes what Metro sees */
+      }
+    }
   }
 
   function wrapDefine(define: unknown): unknown {
     if (typeof define !== "function" || isOurs(define)) return define;
     const original = define;
     return markOurs(function fushichoDefine(this: unknown) {
+      if (firstDefineAt === null) firstDefineAt = Date.now();
       const args = Array.prototype.slice.call(arguments);
       if (typeof args[0] === "function") args[0] = wrapFactory(args[0], args[1]);
       return original.apply(this, args);
@@ -335,6 +394,7 @@ export function createMetro(log: Logger): MetroInternals {
   function reportGlobalRequire(): void {
     if (requireReported) return;
     requireReported = true;
+    firstRequireDoneAt = Date.now();
     adoptPrefix(readGlobal("__METRO_GLOBAL_PREFIX__"));
     const fn = globalRequireListener;
     if (fn) {
@@ -612,6 +672,18 @@ export function createMetro(log: Logger): MetroInternals {
 
   return {
     api: api,
+    stats: function () {
+      return {
+        modules: initsSeen, ms: Math.round(costMs * 10) / 10, filterCalls: filterCalls,
+        firstDefineAt: firstDefineAt, firstRequireDoneAt: firstRequireDoneAt,
+      };
+    },
+    onModuleError: function (fn) {
+      moduleErrorListeners = moduleErrorListeners.concat([fn]);
+      return function () {
+        moduleErrorListeners = moduleErrorListeners.filter(function (x) { return x !== fn; });
+      };
+    },
     bundleRanBefore: bundleRanBefore,
     setGlobalRequireListener: function (fn) { globalRequireListener = fn; },
     probe: probe,

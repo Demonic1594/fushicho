@@ -17,10 +17,16 @@ import { createPatcherCore } from "./patcher";
 import { createPlugins } from "./plugins";
 import { createScope } from "./scope";
 import { createStorage, SHARED_NAMESPACE } from "./storage";
-import { createTweaks, type TweakContext } from "./tweaks/index";
+import { createCrashLog } from "./tweaks/crashLog";
+import { createCrashRecover } from "./tweaks/crashRecover";
+import { createTweaks } from "./tweaks/index";
 import { createNativeTweaks } from "./tweaks/native";
 import { createNoTrack } from "./tweaks/noTrack";
+import { createQuietStartup } from "./tweaks/quietStartup";
+import { createSentryOff } from "./tweaks/sentryOff";
 import { createStartNotice } from "./tweaks/startNotice";
+import { createStartupTimings } from "./tweaks/startupTimings";
+import { createTweakGuard } from "./tweaks/tweakGuard";
 import { checkValue, normalizePage, valueFor } from "./ui/pages";
 import { pluginPageId } from "./ui/screens";
 import { createSettingsUi } from "./ui/settings";
@@ -120,6 +126,7 @@ function startLoaderLog(bridge: { call(method: string, ...args: unknown[]): Prom
 }
 
 function main(): void {
+  const coreStartedAt = Date.now();
   const log = createLogger();
 
   if (G.fushicho != null) {
@@ -132,7 +139,9 @@ function main(): void {
 
   const metroInternals = createMetro(log);
   const metro = metroInternals.api;
-  const patcherCore = createPatcherCore(log);
+  // Hook errors per owner: tweakGuard counts a tweak's, a plugin's are counted for its row.
+  let onHookError: (owner: string, e: unknown) => void = function () {};
+  const patcherCore = createPatcherCore(log, function (owner, e) { onHookError(owner, e); });
   const patcher = patcherCore.create("");
   const bridgeInternals = createBridge(native, metro, log);
   const bridge = bridgeInternals.api;
@@ -145,6 +154,7 @@ function main(): void {
 
   // ---------------------------------------------------------------- state
   let ready = false;
+  let readyAt: number | null = null;
   let readyScheduled = false;
   const readyCallbacks: Array<() => void> = [];
   // Effective safe mode for this boot. config.data.safeMode stays the STORED
@@ -180,23 +190,32 @@ function main(): void {
   }
 
   // ---------------------------------------------------------------- tweaks
-  const tweaks = createTweaks(
-    config,
-    log,
-    function (id): TweakContext {
-      const scope = makeScope("tweak " + id);
-      let alive = true;
-      scope.onDispose(function () { alive = false; });
-      const ctx = scope as TweakContext;
-      ctx.log = createLogger("tweak:" + id);
-      ctx.onReady = function (fn) {
-        onReady(function () { if (alive) fn(); });
-      };
-      return ctx;
-    },
-    function () { return safeMode; },
-  );
+  const discordVersion = native.discord.versionName
+    ? native.discord.versionName + (native.discord.versionCode != null ? " (" + native.discord.versionCode + ")" : "")
+    : null;
+  const tweaks = createTweaks({
+    config: config,
+    log: log,
+    makeScope: makeScope,
+    isSafeMode: function () { return safeMode; },
+    isReady: function () { return ready; },
+    onReady: onReady,
+    nativeReports: native.nativeTweaks,
+    discordVersion: discordVersion,
+    toast: function (text) { onReady(function () { toast(text); }); },
+  });
   tweaks.register(createNoTrack());
+  tweaks.register(createSentryOff());
+  tweaks.register(createTweakGuard(tweaks.tripped));
+  tweaks.register(createCrashLog({ onModuleError: metroInternals.onModuleError, discordVersion: discordVersion }));
+  tweaks.register(createCrashRecover({ metro: metro, restart: function () { restart(); } }));
+  tweaks.register(createStartupTimings({
+    loaderStartedAt: native.startedAt,
+    coreStartedAt: coreStartedAt,
+    readyAt: function () { return readyAt; },
+    stats: metroInternals.stats,
+  }));
+  tweaks.register(createQuietStartup());
   // The start notice says how much of Discord Fushicho can see, so a problem shows on the phone without logs.
   tweaks.register(createStartNotice(VERSION, toast, function () {
     const parts: string[] = [];
@@ -204,6 +223,8 @@ function main(): void {
     else parts.push("(" + metro.moduleCount + " Discord modules)");
     const problem = bridgeInternals.problem();
     if (problem) parts.push("Its link to the loader isn't working: " + problem + ".");
+    const tripped = tweaks.tripped();
+    if (tripped.length) parts.push("Turned off after errors: " + tripped.join(", ") + ".");
     return parts.join(" ");
   }));
   createNativeTweaks().forEach(function (def) { tweaks.register(def); });
@@ -254,6 +275,11 @@ function main(): void {
       return { api: Object.freeze(scoped), scope: scope };
     },
   });
+
+  onHookError = function (owner, e) {
+    if (owner.indexOf("tweak ") === 0) tweaks.reportError(owner.slice(6), e);
+    else if (owner.indexOf("plugin ") === 0) plugins.noteHookError(owner.slice(7), e);
+  };
 
   // `api.settings`: the plugin's settings page and its values (ui/pages.ts).
   function currentPage(id: string) {
@@ -379,9 +405,7 @@ function main(): void {
       return {
         version: VERSION,
         loaderVersion: native.loaderVersion,
-        discordVersion: native.discord.versionName
-          ? native.discord.versionName + (native.discord.versionCode != null ? " (" + native.discord.versionCode + ")" : "")
-          : null,
+        discordVersion: discordVersion,
         safeMode: safeMode,
         safeModeReason: safeModeReason,
         bridgeProblem: bridgeInternals.problem(),
@@ -394,6 +418,7 @@ function main(): void {
     },
     setSafeMode: setSafeMode,
     setTweak: function (id, on) { tweaks.api.setEnabled(id, on); },
+    setTweakOption: function (id, key, on) { tweaks.api.setOption(id, key, on); },
     setPlugin: function (id, on) { plugins.api.setEnabled(id, on); },
     restart: restart,
     shareLog: shareLog,
@@ -475,6 +500,7 @@ function main(): void {
   function markReady(): void {
     if (ready) return;
     ready = true;
+    readyAt = Date.now();
     flushParkedTimers();
     log.info("Discord finished booting; " + metro.moduleCount + " modules seen, " + plugins.api.count + " plugins registered");
     if (metro.moduleCount === 0 && !metroInternals.bundleRanBefore && !degraded) {

@@ -77,7 +77,20 @@
     }
     g.setTimeout = fakeSetTimeout;
     g.clearTimeout = fakeClearTimeout;
+    g.setInterval = fakeSetInterval;
+    g.clearInterval = fakeClearTimeout;
   };
+  // An interval re-arms itself under the same id, so clearInterval works like clearTimeout.
+  function fakeSetInterval(fn, ms) {
+    var id = nextTimerId++;
+    var delay = typeof ms === "number" && ms > 0 ? ms : 1;
+    function arm(at) {
+      T.timers.push({ id: id, at: at, fn: function () { arm(T.now + delay); fn(); }, args: [] });
+    }
+    arm(T.now + delay);
+    return id;
+  }
+  T.setInterval = fakeSetInterval;
   // Advances fake time, running due timers in order (also ones they schedule).
   T.tick = function (ms) {
     var end = T.now + (ms || 0);
@@ -205,7 +218,8 @@
     this.readyState = s;
     this.dispatchEvent({ type: "readystatechange" });
     if (s === 4) {
-      this.dispatchEvent({ type: this._aborted ? "abort" : "load" });
+      // Like React Native: a request completed with an error fires "error", not "load".
+      this.dispatchEvent({ type: this._aborted ? "abort" : this._hasError ? "error" : "load" });
       this.dispatchEvent({ type: "loadend" });
     }
   };
@@ -242,7 +256,10 @@
   XMLHttpRequest.prototype.__didCompleteResponse = function (id, error) {
     if (id !== this._requestId) return;
     this._requestId = null;
-    if (error) this._response = error;
+    if (error) {
+      this._response = error;
+      this._hasError = true;
+    }
     this.setReadyState(4);
   };
   Object.defineProperty(XMLHttpRequest.prototype, "responseText", {

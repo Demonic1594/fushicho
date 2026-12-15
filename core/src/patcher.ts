@@ -46,7 +46,11 @@ export interface Patcher {
 
 const SKIP_PROPS: Record<string, true> = { length: true, name: true, prototype: true, caller: true, arguments: true };
 
-export function createPatcherCore(log: Logger) {
+/**
+ * @param onHookError called after a hook from an owner threw (it was logged and
+ * skipped already); tweakGuard counts these per owner.
+ */
+export function createPatcherCore(log: Logger, onHookError?: (owner: string, error: unknown) => void) {
   const records = new WeakMap<object, Map<PropertyKey, PatchRecord>>();
 
   function keyName(key: PropertyKey): string {
@@ -55,6 +59,13 @@ export function createPatcherCore(log: Logger) {
 
   function hookFailed(rec: PatchRecord, kind: Kind, entry: Entry, e: unknown) {
     log.error(kind + "-hook" + (entry.owner ? " from " + entry.owner : "") + " failed on " + keyName(rec.key) + ":", e);
+    if (onHookError && entry.owner) {
+      try {
+        onHookError(entry.owner, e);
+      } catch (_) {
+        /* counting never breaks the call */
+      }
+    }
   }
 
   function makeLayer(rec: PatchRecord, entry: Entry, self: any, next: (a: any[]) => any) {
