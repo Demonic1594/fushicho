@@ -127,6 +127,26 @@ file picker. That includes Discord's login token, and anything written to
 on only when you need it, grant it only to a file manager you trust, and patch again without it
 afterwards. The change takes effect the next time Discord is patched (**Install Fushicho** or **Update loader**).
 
+### App name (optional)
+
+The manager can give the patched Discord another name on the home screen and in Android's app
+list (up to 30 characters; empty keeps Discord's own name). It changes the app's label and the
+label of the activity the launcher opens, nothing else. The change takes effect the next time
+Discord is patched.
+
+### Keeping the patched APKs (optional)
+
+Normally the manager deletes the patched APKs once they are installed. With the option to keep
+them on, the APKs of the last successful install are moved into the manager's own storage
+(`no_backup/kept-apks/` in the manager's data folder, not backed up, not visible to other apps),
+replacing the ones kept before. **Clear work files** leaves them alone; uninstalling the manager
+or clearing its data deletes them. A later install of the same app with the option off deletes
+them, since they no longer match what is installed. Kept APKs take about as much space as
+Discord itself.
+
+They are for exporting or reinstalling the exact build you have installed. They are signed with
+your manager's own key, so they install over that patched Discord and nothing else.
+
 ## No root: from a computer
 
 The scripts in [`scripts/`](../scripts) run the same pinned LSPatch release (1.2, SHA-256
@@ -205,6 +225,70 @@ Discord's storage. They do nothing without the loader.
 **No root.** In the manager tap **Uninstall Discord**, or uninstall it from Android's settings.
 Then tap **Get official Discord** (or open the Play Store) and install it again. Turn Play Store
 auto-update back on.
+
+## Experimental: install beside the official Discord
+
+> [!CAUTION]
+> Experimental and untested on a phone. **Push notifications do not work** in the separate copy,
+> and some other things break (listed below). Keep the official Discord for anything you rely on.
+
+With this option the manager installs the patched Discord **as a second app** next to the official
+one instead of replacing it. The official Discord is never uninstalled and keeps its data and
+Play Store updates (leave its auto-update on). The copy has its own data: you sign in to it
+separately, and its plugins and `config.json` are its own.
+
+Android identifies an app by its package name, so the copy needs one of its own. The default is
+`dev.fushicho.discord`; you can pick another name, but see the limits below.
+
+### How it works
+
+After LSPatch has built the patched APKs, the manager rewrites each of them (the base APK and
+every split):
+
+- the package name in every manifest becomes the new name, and Discord's class names that were
+  written relative to the package are written out in full, so the code is still found;
+- content provider authorities, Discord's own permissions (and the app's use of them), process
+  names and task affinities in Discord's namespace (`com.discord.…`) are renamed to the new
+  package (`dev.fushicho.discord.…`). Two apps can't declare the same authority or permission,
+  which would make Android refuse the install;
+- the base manifest records the original package name (`dev.fushicho.originalPackage`) so the
+  manager and loader recognise the copy;
+- APK signatures are dropped and every APK is signed again with your manager's key
+  (APK Signature Scheme v2 and v3), keeping the alignment Android needs (uncompressed files on
+  4 bytes, native libraries on 16 KiB pages, LSPatch's embedded original APK on 4 KiB).
+
+This needs extra free storage on top of a normal patch (about twice the size of the largest
+Discord APK). The loader starts in the copy because LSPatch embedded it there; it also fixes two
+things at run time (see below).
+
+### Installing, updating and removing the copy
+
+- **Install:** the copy is made from the official Discord installed on your phone, or from APK
+  files you pick (**Use APK files…**). Nothing is uninstalled, unless another app already uses the
+  copy's package name with a different key; then the manager asks to uninstall *that* app first.
+- **Update loader / new Discord version:** the copy is patched again with the same key and
+  updated in place, like a normal patched Discord, so it stays signed in. The manager patches from
+  whichever is newer: the official Discord, or the original APK inside the copy.
+- **Uninstall:** uninstall the copy (from the manager or Android's settings). The official
+  Discord is not touched.
+
+The Play Store does not update the copy.
+
+### What breaks, and what was fixed
+
+| | In the copy |
+|---|---|
+| Push notifications (Firebase Cloud Messaging) | **Do not work.** Discord's Firebase project only accepts its own package name and signing key, and Google Play services checks both. Messages arrive only while the copy is open. |
+| Passkeys, Google password manager autofill for Discord | Do not work: they are tied to `com.discord` and Discord's key through Discord's Digital Asset Links. Sign in with email and password, or scan a QR code from the official app. |
+| Links to discord.com (App Links) | Not verified for the copy, so they open in the official Discord or the browser. On Android 12 and newer you can add the links by hand: App info → **Open by default** → **Add link**. `discord://` links show a chooser. |
+| Home screen shortcuts declared in Discord's resources | Still point at `com.discord`, so they may open the official app or be hidden. Not fixed. |
+| Resources looked up by name with the app's package | **Fixed by the loader.** The resource table keeps the name `com.discord`, so `Resources.getIdentifier(…, "dev.fushicho.discord")` would find nothing; the loader looks those up under `com.discord` instead (only names under the copy's own package, only in the copy). |
+| Sharing files from Discord (`FileProvider`) | **Fixed by the loader if Discord builds the authority from a fixed `com.discord.…` string**: `androidx.core.content.FileProvider.getUriForFile` gets the renamed authority. If the method isn't found, nothing is hooked and sharing files may fail. |
+| Other code that has `com.discord` written into it | Can't be fixed by renaming the manifest. Anything that asks Android for `com.discord` by name (for example a `content://com.discord…` address) reaches the official app or nothing. |
+| Files access (optional) | Should work; the documents provider is renamed with the rest. Untested. |
+| A custom package name | On Android 11 and newer the manager can only see an app it names in advance, and it can only name `dev.fushicho.discord`. With another name it can install and update the copy (installing over it with the same key), but can't show its status, patch from it, or uninstall it: use Android's settings for that. |
+
+The patching scripts for computers don't offer this.
 
 ## Safe mode
 

@@ -17,6 +17,7 @@ import dev.fushicho.loader.logic.LogFile
 import dev.fushicho.loader.logic.TeeSink
 import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.PayloadBuilder
+import dev.fushicho.loader.logic.Repackaged
 import dev.fushicho.loader.logic.SafeModePolicy
 import dev.fushicho.loader.logic.ScriptPlan
 import dev.fushicho.loader.logic.TweakRunner
@@ -31,6 +32,8 @@ class Fushicho(
     private val packageName: String,
     dataDir: String,
     private val modulePath: String?,
+    /** The app's icon resource id, used to find Discord's resource package in a separate copy. */
+    private val appIcon: Int = 0,
 ) {
     val home = File(dataDir, "files/fushicho")
     private val pluginsDir = File(home, "plugins")
@@ -59,6 +62,9 @@ class Fushicho(
 
         val config = loadConfig()
 
+        if (Repackaged.isRepackaged(packageName, LoaderInfo.TARGET_PACKAGES)) {
+            step("separate copy") { RepackagedHooks.install(packageName, appIcon, classLoader) }
+        }
         step("hook check") { HookCheck.run() }
         step("native tweaks") { TweakRunner.applyAll(NativeTweaks.all, config, classLoader) }
         step("bridge") {
