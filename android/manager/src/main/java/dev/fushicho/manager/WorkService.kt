@@ -102,13 +102,17 @@ class WorkService : Service() {
         stopSelfResult(lastStartId)
     }
 
-    /** Android 15+: the dataSync time limit was reached. Must stop within seconds. */
+    /**
+     * Android 15+: the dataSync time limit was reached. The service must call stopSelf() within
+     * seconds or the app crashes (RemoteServiceException), so it stops unconditionally: a
+     * stopSelfResult(id) is ignored when a newer start request is still on its way.
+     */
     override fun onTimeout(startId: Int, fgsType: Int) {
         State.log("Android stopped background work after its time limit; the patch continues while the manager is open.")
         finished = true
         if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
         foreground = false
-        stopSelfResult(lastStartId)
+        stopSelf()
     }
 
     override fun onDestroy() {

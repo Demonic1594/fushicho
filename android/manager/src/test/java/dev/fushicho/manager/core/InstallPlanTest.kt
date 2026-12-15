@@ -80,4 +80,12 @@ class InstallPlanTest {
         assertFalse(ResumeInstall.shouldContinue(true, true, false, false))
         assertFalse(ResumeInstall.shouldContinue(true, true, true, true))
     }
+
+    @Test fun onlyUncommittedSessionsAreAbandoned() {
+        assertTrue(InstallSessions.isStale(29, committed = false))
+        // Committed: maybe the install the user is confirming right now.
+        assertFalse(InstallSessions.isStale(35, committed = true))
+        // Android 9 can't tell.
+        assertFalse(InstallSessions.isStale(28, committed = false))
+    }
 }
