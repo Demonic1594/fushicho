@@ -335,8 +335,10 @@ things at run time (see below).
 ### Installing, updating and removing the copy
 
 - **Install:** the copy is made from the official Discord installed on your phone, or from APK
-  files you pick (**Use APK files**). Nothing is uninstalled, unless another app already uses the
-  copy's package name with a different key; then the manager asks to uninstall *that* app first.
+  files you pick (**Use APK files**). Nothing is uninstalled, unless a separate copy signed with
+  a different key (for example made by a manager that was reinstalled since) is already installed
+  under that package name; then the manager asks to uninstall *that* copy first. An app under that
+  name that isn't a Fushicho copy is never uninstalled: Android refuses the install instead.
 - **Update loader / new Discord version:** the copy is patched again with the same key and
   updated in place, like a normal patched Discord, so it stays signed in. The manager patches from
   whichever is newer: the official Discord, or the original APK inside the copy.
