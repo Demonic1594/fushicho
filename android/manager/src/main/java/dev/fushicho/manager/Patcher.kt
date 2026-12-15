@@ -24,7 +24,10 @@ import java.io.File
  *   in the system Files app. Without root it is the only way to add plugin files or edit
  *   config.json, but it also exposes Discord's login data to that app, so it is opt-in.
  */
-data class PatchOptions(val sigBypassLevel: Int, val filesAccess: Boolean)
+data class PatchOptions(val sigBypassLevel: Int, val filesAccess: Boolean) {
+    /** For logs: "signature bypass level 2, files access off". */
+    fun describe() = "signature bypass level $sigBypassLevel, files access ${if (filesAccess) "on" else "off"}"
+}
 
 object Patcher {
 

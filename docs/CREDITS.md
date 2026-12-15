@@ -18,6 +18,7 @@ dependency), under its own license.
 | [revenge-bundle](https://github.com/revenge-mod/revenge-bundle) and [Kettu](https://github.com/C0C0B01/Kettu) (the JavaScript bundles) | BSD-3-Clause | Adding the settings entry after the section that holds `ACCOUNT`, through Discord's `createList`; giving settings rows both `title` and `useTitle`; dropping analytics in Discord's own `AnalyticsActionHandlers`. |
 | [Valenced](https://github.com/Valenced/valenced) (successor of Revenge Next) | GPL-3.0 | Finding Discord modules by the source path they pass to `fileFinishedImporting`; adding the settings section to a copy of the overview screen's memoized list. |
 | [Vendetta](https://github.com/vendetta-mod/Vendetta) (archived) | BSD-3-Clause | The original React Native Discord mod and its plugin model, which the others grew from. |
+| [Aliucord Manager](https://github.com/Aliucord/Manager) | OSL-3.0 | Showing an install as grouped steps (prepare, download, patch, install) with a state and a duration each; saving every install attempt's log with an environment header, with a list and a share screen; asking before leaving a running install; warning about Play Protect before installing. |
 
 ## Libraries and APIs
 

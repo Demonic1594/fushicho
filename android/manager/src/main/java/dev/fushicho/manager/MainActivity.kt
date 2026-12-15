@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.fushicho.manager
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
@@ -9,12 +10,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.Log
 import android.util.TypedValue
 import android.view.View
@@ -26,15 +33,27 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import dev.fushicho.manager.core.BackgroundRules
 import dev.fushicho.manager.core.DiscordState
 import dev.fushicho.manager.core.Fushicho
+import dev.fushicho.manager.core.InstallLogFormat
+import dev.fushicho.manager.core.InstallLogStore
 import dev.fushicho.manager.core.InstallPlans
 import dev.fushicho.manager.core.InstallStatus
 import dev.fushicho.manager.core.LSPatchLayout
 import dev.fushicho.manager.core.LoaderUpdate
+import dev.fushicho.manager.core.LogEntry
 import dev.fushicho.manager.core.ResumeInstall
+import dev.fushicho.manager.core.RunOutcome
+import dev.fushicho.manager.core.RunPlans
+import dev.fushicho.manager.core.RunSteps
+import dev.fushicho.manager.core.ShareText
+import dev.fushicho.manager.core.StatusText
+import dev.fushicho.manager.core.StepGroup
+import dev.fushicho.manager.core.StepId
+import dev.fushicho.manager.core.StepState
 import dev.fushicho.manager.core.Versions
-import java.io.File
+import dev.fushicho.manager.core.WorkFiles
 import java.util.concurrent.Executors
 
 /**
@@ -49,7 +68,9 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var progressText: TextView
     private lateinit var progressBar: ProgressBar
+    private lateinit var stepsText: TextView
     private lateinit var logText: TextView
+    private lateinit var workFilesText: TextView
     private lateinit var sigBypass: CheckBox
     private lateinit var filesAccess: CheckBox
     private lateinit var installButton: Button
@@ -57,24 +78,51 @@ class MainActivity : Activity() {
     private lateinit var pendingButton: Button
     private lateinit var openButton: Button
     private lateinit var uninstallButton: Button
+    private lateinit var clearWorkButton: Button
     private val workspace by lazy { Workspace(this) }
+    private val prefs by lazy { getSharedPreferences("options", MODE_PRIVATE) }
+    private val stateListener: () -> Unit = { main.post(::renderProgress) }
+
+    /** Runs once the notification permission question is answered (see [withNotificationPermission]). */
+    private var afterNotificationQuestion: (() -> Unit)? = null
+
+    /** Re-renders step times once a second while a step runs. */
+    private val ticker = object : Runnable {
+        override fun run() {
+            renderSteps()
+            if (State.busy || State.steps?.isRunning() == true) main.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         awaitingInstallPermission = savedInstanceState?.getBoolean(KEY_AWAITING_PERMISSION) ?: false
         setContentView(buildUi())
-        State.listener = { main.post(::renderProgress) }
-        handleResult(intent)
+        State.addListener(stateListener)
+        handleIntent(intent)
     }
 
     override fun onDestroy() {
-        State.listener = null
+        State.removeListener(stateListener)
+        main.removeCallbacks(ticker)
         super.onDestroy()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        State.onActivityStarted()
+    }
+
+    override fun onStop() {
+        State.onActivityStopped()
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
+        Notifications.cancelResult(this)
         refreshStatus()
+        startTicker()
         if (awaitingInstallPermission) {
             awaitingInstallPermission = false
             val resume = ResumeInstall.shouldContinue(
@@ -95,7 +143,30 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleResult(intent)
+        handleIntent(intent)
+    }
+
+    /** Back while patching or installing: keep working in the background instead of closing. */
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (BackgroundRules.backMovesToBackground(State.busy)) {
+            moveTaskToBack(true)
+            Toast.makeText(applicationContext, "Still working. The notification shows the progress.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        super.onBackPressed()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+        if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+            State.log("Notifications are off: the manager still works, but keep it open to see when it is done.")
+        }
+        val next = afterNotificationQuestion
+        afterNotificationQuestion = null
+        next?.invoke()
     }
 
     // ---------------------------------------------------------------- actions
@@ -136,7 +207,9 @@ class MainActivity : Activity() {
                     "it are re-patched, but the installed app must be uninstalled first, which logs you out and " +
                     "deletes its local data."
         }
-        confirm("Install Fushicho", message + TOS_NOTE) { runJob { it.fromInstalled(options()) } }
+        confirm("Install Fushicho", message + TOS_NOTE) {
+            runJob("Discord installed on this phone", RunPlans.fromInstalled) { job, opts -> job.fromInstalled(opts) }
+        }
     }
 
     private fun pickFiles() {
@@ -201,33 +274,68 @@ class MainActivity : Activity() {
             if (isEmpty()) data.data?.let(::add)
         }
         confirm("Patch selected files", "Patch ${uris.size} selected file(s) and install them as Discord?\n\n" +
-            "The manager only checks the package name, not that the files are genuine Discord. Use APK files " +
-            "from a source you trust." + TOS_NOTE) {
-            runJob { it.fromUris(uris, options()) }
+            "The manager checks that the files are signed with Discord's certificate once it has seen an official " +
+            "Discord on this phone. Until then it can't tell, so use APK files from a source you trust." + TOS_NOTE) {
+            runJob("${uris.size} selected file(s)", RunPlans.fromFiles) { job, opts -> job.fromUris(uris, opts) }
         }
     }
 
-    private fun runJob(block: (PatchJob) -> PatchResult) {
+    /** Asks for the notification permission once (Android 13+), then runs [action] whatever the answer. */
+    private fun withNotificationPermission(action: () -> Unit) {
+        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!BackgroundRules.shouldAskForNotifications(Build.VERSION.SDK_INT, granted, prefs.getBoolean(KEY_ASKED_NOTIFICATIONS, false))) {
+            action()
+            return
+        }
+        prefs.edit().putBoolean(KEY_ASKED_NOTIFICATIONS, true).apply()
+        afterNotificationQuestion = action
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+    }
+
+    private fun runJob(source: String, plan: List<StepId>, block: (PatchJob, PatchOptions) -> PatchResult) {
         if (State.busy) return
-        State.begin()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val job = PatchJob(applicationContext, State::log) { label, percent -> State.progress(label, percent) }
-        EXECUTOR.execute {
-            try {
-                val result = block(job)
-                Pending.save(this, result)
-                State.end("Patched. Next: install.")
-                main.post { continueInstall() }
-            } catch (e: UserFacingException) {
-                State.end(e.message ?: "Failed")
-            } catch (e: Throwable) {
-                Log.e(TAG, "Patching failed", e)
-                State.log(Log.getStackTraceString(e))
-                State.end("Patching failed: ${e.message ?: e.javaClass.simpleName}. Copy the log when reporting this.")
-            } finally {
-                main.post {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    refreshStatus()
+        val opts = options()
+        withNotificationPermission {
+            if (State.busy) return@withNotificationPermission
+            val steps = RunSteps(plan)
+            State.steps = steps
+            State.begin()
+            WorkService.start(this)
+            startTicker()
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val app = applicationContext
+            val job = PatchJob(app, State::log, State::progress, steps) {
+                RunRecorder.savePatch(app, RunOutcome.RUNNING)
+                State.changed()
+            }
+            EXECUTOR.execute {
+                try {
+                    RunRecorder.beginPatch(app, source, opts)
+                    val result = block(job, opts)
+                    Pending.save(app, result)
+                    RunRecorder.savePatch(app, RunOutcome.PATCHED)
+                    State.end("Patched. Next: install.", RunOutcome.PATCHED)
+                    // In the background, the result notification offers the install instead: Android
+                    // doesn't let a background app open the installer's dialog.
+                    main.post { if (State.appVisible && !isFinishing) continueInstall() }
+                } catch (e: UserFacingException) {
+                    val message = e.message ?: "Failed"
+                    steps.failRunning(message)
+                    RunRecorder.savePatch(app, RunOutcome.FAILED, e)
+                    State.end(message, RunOutcome.FAILED)
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Patching failed", e)
+                    State.log(Log.getStackTraceString(e))
+                    steps.failRunning("${e.javaClass.simpleName}: ${e.message.orEmpty()}")
+                    RunRecorder.savePatch(app, RunOutcome.FAILED, e)
+                    State.end("Patching failed: ${e.message ?: e.javaClass.simpleName}. Open \"Install logs\" and share the " +
+                        "newest one when reporting this.", RunOutcome.FAILED)
+                } finally {
+                    main.post {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        refreshStatus()
+                    }
                 }
             }
         }
@@ -235,6 +343,7 @@ class MainActivity : Activity() {
 
     /** Uninstalls first if needed, then installs the pending patched APKs. */
     private fun continueInstall() {
+        if (State.busy) return
         val pending = Pending.load(this) ?: return toast("Nothing to install. Patch first.")
         if (!packageManager.canRequestPackageInstalls()) {
             confirm("Allow installing apps", "Android needs your permission for this manager to install apps. " +
@@ -244,34 +353,117 @@ class MainActivity : Activity() {
             }
             return
         }
+        withPlayProtectNote {
+            withNotificationPermission { startInstall(pending) }
+        }
+    }
+
+    /**
+     * The install half. When this process's last run patched successfully and hasn't started
+     * installing yet, it continues that run (same step list and log); otherwise it is a new attempt.
+     */
+    private fun startInstall(pending: Pending) {
+        if (State.busy) return
+        val current = State.steps
+        val sameRun = current != null && current.state(StepId.PATCH_APKS) == StepState.SUCCESS &&
+            current.state(StepId.INSTALL) == StepState.PENDING && current.state(StepId.UNINSTALL_OLD) == StepState.PENDING
+        val steps = if (sameRun) current!! else RunSteps(RunPlans.installOnly).also { State.steps = it }
+        val app = applicationContext
+        EXECUTOR.execute { RunRecorder.beginInstall(app, sameRun, "APK files patched earlier") }
         // Read on the main thread on purpose: this runs once per tap and must see the current state.
         val found = DiscordInfo.findPackage(packageManager, pending.packageName, workspace.scratch)
         val plan = InstallPlans.forFileSource(found?.summary, currentKeySha())
         if (plan.needsUninstall) {
             confirm("Uninstall ${pending.packageName}", "The installed Discord is signed with a different key and must " +
-                "be uninstalled first. This deletes its data on this phone and logs you out. Continue?") {
+                "be uninstalled first. This deletes its data on this phone and logs you out. Continue?",
+                onCancel = {
+                    steps.fail(StepId.UNINSTALL_OLD, "You chose not to uninstall it")
+                    steps.skip(StepId.INSTALL, "The old Discord is still installed")
+                    saveInstallLog(RunOutcome.PATCHED)
+                    State.changed()
+                }) {
                 State.log("Uninstalling ${pending.packageName}")
+                steps.start(StepId.UNINSTALL_OLD, "Waiting for you to confirm")
+                saveInstallLog(RunOutcome.RUNNING)
+                State.changed()
+                startTicker()
                 runCatching { PackageOps.uninstall(this, pending.packageName, thenInstall = true) }
-                    .onFailure { State.end("Couldn't start uninstall: ${it.message}") }
+                    .onFailure {
+                        steps.fail(StepId.UNINSTALL_OLD, "Couldn't start: ${it.message}")
+                        saveInstallLog(RunOutcome.FAILED)
+                        State.end("Couldn't start uninstall: ${it.message}")
+                    }
             }
         } else {
+            steps.skip(StepId.UNINSTALL_OLD, if (found == null) "Discord isn't installed" else "Not needed: updated in place")
             install(pending)
         }
     }
 
     private fun install(pending: Pending) {
         if (State.busy) return
+        val steps = State.steps?.takeIf { it.state(StepId.INSTALL) == StepState.PENDING } ?: RunSteps(RunPlans.installOnly).also {
+            it.skip(StepId.UNINSTALL_OLD)
+            State.steps = it
+        }
         State.begin()
+        steps.start(StepId.INSTALL, "Writing ${pending.outputs.size} APK file(s) to Android's installer")
         State.progress("Installing ${pending.outputs.size} APK file(s)", -1)
+        WorkService.start(this)
+        startTicker()
+        val app = applicationContext
         EXECUTOR.execute {
             try {
-                PackageOps.install(applicationContext, pending.packageName, pending.outputs)
+                val abandoned = PackageOps.install(app, pending.packageName, pending.outputs)
+                if (abandoned > 0) State.log("Removed $abandoned unfinished install session(s) of earlier attempts")
+                steps.note(StepId.INSTALL, "Waiting for Android")
                 State.progress("Waiting for Android to install Discord", -1)
+                RunRecorder.saveInstall(app, RunOutcome.RUNNING)
             } catch (e: Exception) {
                 Log.e(TAG, "Install failed", e)
-                State.end("Install failed: ${e.message}")
+                State.log(Log.getStackTraceString(e))
+                steps.fail(StepId.INSTALL, e.message ?: e.javaClass.simpleName)
+                RunRecorder.saveInstall(app, RunOutcome.FAILED)
+                State.end("Install failed: ${e.message}", RunOutcome.FAILED)
             }
         }
+    }
+
+    private fun saveInstallLog(outcome: RunOutcome) {
+        val app = applicationContext
+        EXECUTOR.execute { RunRecorder.saveInstall(app, outcome) }
+    }
+
+    /** Before the first install: Play Protect may warn about an app it hasn't seen. Shown until dismissed for good. */
+    private fun withPlayProtectNote(next: () -> Unit) {
+        if (!BackgroundRules.shouldShowPlayProtectNote(prefs.getBoolean(KEY_PLAY_PROTECT_DISMISSED, false), playProtectShown)) {
+            next()
+            return
+        }
+        playProtectShown = true
+        AlertDialog.Builder(this).setTitle("If Play Protect warns")
+            .setMessage("Google Play Protect may say the patched Discord is unsafe or block it, because it was signed on " +
+                "this phone and Play Protect hasn't seen it before.\n\nIf that happens, tap \"More details\" and then " +
+                "\"Install anyway\". The manager doesn't turn Play Protect off.")
+            .setPositiveButton("Continue") { _, _ -> next() }
+            .setNeutralButton("Don't show again") { _, _ ->
+                prefs.edit().putBoolean(KEY_PLAY_PROTECT_DISMISSED, true).apply()
+                next()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action == Notifications.ACTION_INSTALL_PENDING || action == Notifications.ACTION_OPEN) {
+            setIntent(Intent(this, MainActivity::class.java))
+            // Only this app's PendingIntents reach the non-exported alias.
+            if (intent.component?.className != Notifications.OPEN_ALIAS) return
+            if (action == Notifications.ACTION_INSTALL_PENDING && !State.busy) main.post { continueInstall() }
+            return
+        }
+        handleResult(intent)
     }
 
     private fun handleResult(intent: Intent?) {
@@ -288,39 +480,81 @@ class MainActivity : Activity() {
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         if (status == InstallStatus.PENDING_USER_ACTION) {
             val confirmation = PackageOps.confirmationIntent(intent)?.let { PackageOps.trustedConfirmation(packageManager, it) }
-            if (confirmation == null) {
-                State.end("Android didn't show a confirmation from the system package installer. Try again.")
+            val failure = if (confirmation == null) {
+                "Android didn't show a confirmation from the system package installer. Try again."
             } else {
                 try {
                     startActivity(confirmation)
+                    State.steps?.let { it.note(StepId.INSTALL, "Waiting for you to confirm"); it.note(StepId.UNINSTALL_OLD, "Waiting for you to confirm") }
+                    State.changed()
+                    null
                 } catch (e: ActivityNotFoundException) {
-                    State.end("Couldn't open Android's confirmation: ${e.message}")
+                    "Couldn't open Android's confirmation: ${e.message}"
                 }
+            }
+            if (failure != null) {
+                State.steps?.failRunning(failure)
+                saveInstallLog(RunOutcome.FAILED)
+                State.end(failure, RunOutcome.FAILED)
             }
             return
         }
         val uninstall = action == PackageOps.ACTION_UNINSTALL_RESULT
         val thenInstall = intent.getBooleanExtra(PackageOps.EXTRA_THEN_INSTALL, false)
         State.log("${if (uninstall) "Uninstall" else "Install"} result: $status ${message.orEmpty()}")
+        if (uninstall && !thenInstall) {
+            // The separate "Uninstall Discord" button: not part of a run.
+            State.end(if (status == InstallStatus.SUCCESS) "Discord was uninstalled." else InstallStatus.describe(status, message))
+            refreshStatus()
+            return
+        }
+        val steps = stepsForResult()
+        val app = applicationContext
+        EXECUTOR.execute { RunRecorder.resumeIfNeeded(app) }
         when {
-            uninstall && status == InstallStatus.SUCCESS && thenInstall -> {
+            uninstall && status == InstallStatus.SUCCESS -> {
+                steps.succeed(StepId.UNINSTALL_OLD)
                 State.end("Uninstalled. Installing patched Discord…")
-                Pending.load(this)?.let(::install)
+                saveInstallLog(RunOutcome.RUNNING)
+                val pending = Pending.load(this)
+                if (pending != null) install(pending) else {
+                    steps.fail(StepId.INSTALL, "The patched APK files are gone. Patch again.")
+                    saveInstallLog(RunOutcome.FAILED)
+                    State.end("The patched APK files are gone. Patch again.", RunOutcome.FAILED)
+                }
             }
-            uninstall && status == InstallStatus.SUCCESS -> State.end("Discord was uninstalled.")
-            uninstall && !thenInstall -> State.end(InstallStatus.describe(status, message))
-            uninstall -> State.end(
-                "Discord was not uninstalled (${InstallStatus.describe(status, message)}). The patched app is ready: " +
-                    "tap \"Install patched Discord\" when you want to continue."
-            )
+            uninstall -> {
+                val reason = InstallStatus.describe(status, message)
+                steps.fail(StepId.UNINSTALL_OLD, reason)
+                steps.skip(StepId.INSTALL, "The old Discord is still installed")
+                saveInstallLog(RunOutcome.PATCHED)
+                State.end("Discord was not uninstalled ($reason). The patched app is ready: " +
+                    "tap \"Install patched Discord\" when you want to continue.")
+            }
             status == InstallStatus.SUCCESS -> {
+                steps.succeed(StepId.INSTALL)
+                Pending.load(this)?.let { SignerStore.setLastPatchConfirmed(this, it.packageName, it.signerConfirmed) }
                 Pending.clear(this)
-                workspace.clear()
-                State.end("Fushicho is installed. Open Discord and log in. Turn off Play Store auto-update for Discord.")
+                saveInstallLog(RunOutcome.INSTALLED)
+                EXECUTOR.execute { workspace.clear() }
+                State.end("Fushicho is installed. Open Discord and log in. Turn off Play Store auto-update for Discord.",
+                    RunOutcome.INSTALLED)
             }
-            else -> State.end(InstallStatus.describe(status, message))
+            else -> {
+                val reason = InstallStatus.describe(status, message)
+                steps.fail(StepId.INSTALL, reason)
+                val outcome = if (status == InstallStatus.FAILURE_ABORTED) RunOutcome.CANCELLED else RunOutcome.FAILED
+                saveInstallLog(outcome)
+                State.end(reason, outcome)
+            }
         }
         refreshStatus()
+    }
+
+    /** The current run's steps, or install-only steps when the result arrived in a restarted process. */
+    private fun stepsForResult(): RunSteps {
+        State.steps?.takeIf { it.has(StepId.INSTALL) && !it.state(StepId.INSTALL)!!.isFinished }?.let { return it }
+        return RunSteps(RunPlans.installOnly).also { State.steps = it }
     }
 
     private fun uninstallDiscord() {
@@ -369,25 +603,134 @@ class MainActivity : Activity() {
             .setPositiveButton(android.R.string.ok, null).show()
     }
 
+    // ---------------------------------------------------------------- install logs
+
+    private fun showInstallLogs() {
+        val app = applicationContext
+        STATUS_EXECUTOR.execute {
+            val entries = runCatching { RunRecorder.store(app).list() }.getOrDefault(emptyList())
+            main.post { if (!isFinishing) showInstallLogList(entries) }
+        }
+    }
+
+    private fun showInstallLogList(entries: List<LogEntry>) {
+        val builder = AlertDialog.Builder(this).setTitle("Install logs")
+            .setPositiveButton(android.R.string.ok, null)
+        if (entries.isEmpty()) {
+            builder.setMessage("No install logs yet. Each patch and install attempt saves one (the newest ${InstallLogStore.KEEP} are kept).")
+        } else {
+            val labels = entries.map { e ->
+                val time = e.started ?: InstallLogFormat.timestamp(e.id)
+                "${time.substringBeforeLast(' ')}\n${e.outcome?.label ?: "Unknown"}"
+            }.toTypedArray()
+            builder.setItems(labels) { _, which -> openInstallLog(entries[which]) }
+            builder.setNeutralButton("Delete all") { _, _ ->
+                confirm("Delete install logs", "Delete all ${entries.size} saved install log(s)?") {
+                    val app = applicationContext
+                    STATUS_EXECUTOR.execute {
+                        val n = runCatching { RunRecorder.store(app).deleteAll() }.getOrDefault(0)
+                        main.post { toast("Deleted $n log(s)") }
+                    }
+                }
+            }
+        }
+        builder.show()
+    }
+
+    private fun openInstallLog(entry: LogEntry) {
+        val app = applicationContext
+        STATUS_EXECUTOR.execute {
+            val text = runCatching { RunRecorder.store(app).read(entry.id) }.getOrNull() ?: "This log can't be read."
+            main.post { if (!isFinishing) showInstallLog(entry, text) }
+        }
+    }
+
+    private fun showInstallLog(entry: LogEntry, text: String) {
+        val view = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextIsSelectable(true)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            this.text = text
+        }
+        val title = "Log ${entry.started?.substringBeforeLast(' ') ?: entry.id.toString()}"
+        AlertDialog.Builder(this).setTitle(title)
+            .setView(ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Share") { _, _ -> shareText(title, text) }
+            .setNeutralButton("Copy") { _, _ -> copyText("Fushicho install log", text) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    /** Shares as plain text; capped so the Intent stays well under Android's binder size limit. */
+    private fun shareText(subject: String, text: String) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "Fushicho Manager: $subject")
+            .putExtra(Intent.EXTRA_TEXT, ShareText.cap(text))
+        try {
+            startActivity(Intent.createChooser(send, "Share install log"))
+        } catch (e: Exception) {
+            toast("Could not share: ${e.message}")
+        }
+    }
+
+    private fun copyText(label: String, text: String) {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return toast("Clipboard unavailable")
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, ShareText.cap(text)))
+        toast("Copied")
+    }
+
+    private fun clearWorkFiles() {
+        val pending = Pending.load(this) != null
+        confirm("Clear work files", "Delete the manager's work files (copies of Discord's APKs)?" +
+            (if (pending) " The patched Discord that is waiting to be installed is deleted too." else "") +
+            "\n\nThe signing key and the install logs are kept.") {
+            val app = applicationContext
+            EXECUTOR.execute {
+                if (State.busy) return@execute
+                Pending.clear(app)
+                Workspace(app).clear()
+                main.post {
+                    toast("Work files deleted")
+                    refreshStatus()
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- rendering
 
     /** Discord's state, read off the main thread (it opens APK files and the keystore). */
-    private class Snapshot(val found: FoundDiscord?, val state: DiscordState, val bundledLoader: String?, val pending: Boolean)
+    private class Snapshot(
+        val found: FoundDiscord?,
+        val state: DiscordState,
+        val bundledLoader: String?,
+        val pending: Boolean,
+        val workBytes: Long,
+    )
 
     private var snapshot: Snapshot? = null
 
     /** Set while the user is on Android's "install unknown apps" screen for this manager. */
     private var awaitingInstallPermission = false
 
+    /** The Play Protect note was shown in this process (it is shown again later until dismissed for good). */
+    private var playProtectShown = false
+
     private fun refreshStatus() {
         val app = applicationContext
         STATUS_EXECUTOR.execute {
             val found = DiscordInfo.find(app.packageManager, workspace.scratch)
+            val state = InstallPlans.state(found?.summary, currentKeySha())
+            // An official Discord on the phone teaches the manager Discord's signer (for "Use APK files").
+            if (found != null) runCatching { SignerStore.learnFromInstalled(app, found, state) }
             val snap = Snapshot(
                 found,
-                InstallPlans.state(found?.summary, currentKeySha()),
+                state,
                 runCatching { LoaderInfo.bundledVersion(app) }.getOrNull(),
                 Pending.load(app) != null,
+                if (State.busy) -1 else WorkFiles.size(listOf(workspace.root, workspace.scratch)),
             )
             main.post {
                 snapshot = snap
@@ -400,21 +743,16 @@ class MainActivity : Activity() {
         if (!::statusText.isInitialized) return
         val snap = snapshot ?: return
         val d = snap.found?.summary
-        val discordLine = when (snap.state) {
-            DiscordState.NOT_INSTALLED -> "Discord: not installed"
-            DiscordState.OFFICIAL -> "Discord: ${d?.versionName} (official)"
-            DiscordState.FUSHICHO_OURS -> "Discord: ${d?.versionName} with Fushicho loader ${d?.embeddedLoaderVersion}"
-            DiscordState.FUSHICHO_OTHER_KEY -> "Discord: ${d?.versionName} with Fushicho, signed with another key"
-            DiscordState.OTHER_PATCH -> "Discord: ${d?.versionName} patched by another mod"
-        }
         val update = Versions.loaderUpdate(d?.embeddedLoaderVersion, snap.bundledLoader)
         val loaderLine = "Loader in this manager: ${snap.bundledLoader ?: "missing"}" + when (update) {
             LoaderUpdate.UPDATE_AVAILABLE -> "  (update available)"
             LoaderUpdate.INSTALLED_IS_NEWER -> "  (Discord has a newer loader)"
             else -> ""
         }
-        statusText.text = "$discordLine\n$loaderLine"
+        statusText.text = StatusText.discordLine(d) + "\n" + StatusText.stateLine(snap.state, d?.embeddedLoaderVersion) +
+            "\n" + loaderLine
         installButton.text = if (snap.state == DiscordState.FUSHICHO_OURS) "Update loader" else "Install Fushicho"
+        workFilesText.text = if (snap.workBytes >= 0) "Work files: ${WorkFiles.human(snap.workBytes)}" else ""
         renderProgress()
     }
 
@@ -433,11 +771,63 @@ class MainActivity : Activity() {
         uninstallButton.visibility =
             if (snap?.found != null && snap.state != DiscordState.OFFICIAL) View.VISIBLE else View.GONE
         uninstallButton.isEnabled = !busy
+        clearWorkButton.visibility = if ((snap?.workBytes ?: 0) > 0) View.VISIBLE else View.GONE
+        clearWorkButton.isEnabled = !busy
         progressText.text = State.status
         progressBar.visibility = if (busy) View.VISIBLE else View.GONE
         progressBar.isIndeterminate = State.percent < 0
         if (State.percent >= 0) progressBar.progress = State.percent
+        renderSteps()
         logText.text = State.logText()
+    }
+
+    private fun startTicker() {
+        main.removeCallbacks(ticker)
+        main.post(ticker)
+    }
+
+    /** The run's steps: group headings, a coloured state symbol, the label, the time and a note. */
+    private fun renderSteps() {
+        if (!::stepsText.isInitialized) return
+        val rows = State.steps?.rows()
+        if (rows.isNullOrEmpty()) {
+            stepsText.visibility = View.GONE
+            return
+        }
+        stepsText.visibility = View.VISIBLE
+        val out = SpannableStringBuilder()
+        var group: StepGroup? = null
+        for (row in rows) {
+            if (row.id.group != group) {
+                group = row.id.group
+                if (out.isNotEmpty()) out.append('\n')
+                val start = out.length
+                out.append(group.title).append('\n')
+                out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            out.append("  ")
+            val symbolStart = out.length
+            out.append(row.state.symbol)
+            out.setSpan(ForegroundColorSpan(colorFor(row.state)), symbolStart, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.append(' ').append(row.label)
+            if (row.time != null) out.append("  ").append(row.time)
+            if (row.state == StepState.SKIPPED) out.append("  (skipped)")
+            out.append('\n')
+            row.note?.takeIf { it.isNotBlank() }?.let { note ->
+                val noteStart = out.length
+                out.append("      ").append(note.replace("\n", "\n      ")).append('\n')
+                val color = if (row.state == StepState.ERROR) colorFor(StepState.ERROR) else NOTE_COLOR
+                out.setSpan(ForegroundColorSpan(color), noteStart, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        stepsText.text = out
+    }
+
+    private fun colorFor(state: StepState): Int = when (state) {
+        StepState.SUCCESS -> 0xFF66BB6A.toInt()
+        StepState.ERROR -> 0xFFEF5350.toInt()
+        StepState.RUNNING -> 0xFF42A5F5.toInt()
+        StepState.PENDING, StepState.SKIPPED -> NOTE_COLOR
     }
 
     private fun buildUi(): View {
@@ -456,13 +846,15 @@ class MainActivity : Activity() {
         })
         statusText = TextView(this).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f) }
         column.addView(statusText)
+        workFilesText = TextView(this).apply { setPadding(0, dp(4), 0, 0) }
+        column.addView(workFilesText)
 
         installButton = button("Install Fushicho", ::startFromInstalled)
         filesButton = button("Use APK files…", ::pickFiles)
         pendingButton = button("Install patched Discord", ::continueInstall)
         openButton = button("Open Discord", ::openDiscord)
         uninstallButton = button("Uninstall Discord", ::uninstallDiscord)
-        val prefs = getSharedPreferences("options", MODE_PRIVATE)
+        clearWorkButton = button("Clear work files", ::clearWorkFiles)
         sigBypass = CheckBox(this).apply {
             text = "Signature spoofing (recommended)"
             isChecked = prefs.getBoolean("sigBypass", true)
@@ -487,14 +879,23 @@ class MainActivity : Activity() {
         }
         listOf(installButton, filesButton, pendingButton, sigBypass, filesAccess, openButton, uninstallButton,
             button("Get official Discord", ::openPlayStore),
+            button("Install logs", ::showInstallLogs),
             button("Copy log", ::copyLog),
             button("Share a Fushicho log from Discord…", ::pickLogToShare),
+            clearWorkButton,
             button("About & license", ::showAbout)).forEach(column::addView)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         progressText = TextView(this).apply { setPadding(0, dp(12), 0, dp(4)) }
         column.addView(progressText)
         column.addView(progressBar)
+        stepsText = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextIsSelectable(true)
+            setPadding(0, dp(12), 0, 0)
+            visibility = View.GONE
+        }
+        column.addView(stepsText)
         logText = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -518,20 +919,18 @@ class MainActivity : Activity() {
         filesAccess = filesAccess.isChecked,
     )
 
-    private fun currentKeySha(): String? = runCatching {
-        val file = File(workspace.keys, "signing.keystore")
-        if (file.isFile) dev.fushicho.manager.core.SigningKey.loadOrCreate(file).certificateSha256() else null
-    }.getOrNull()
+    private fun currentKeySha(): String? = PatchJob.existingKeySha(workspace)
 
     private fun appVersion(): String = runCatching {
         @Suppress("DEPRECATION")
         packageManager.getPackageInfo(packageName, 0).versionName
     }.getOrNull().orEmpty()
 
-    private fun confirm(title: String, message: String, onOk: () -> Unit) {
+    private fun confirm(title: String, message: String, onCancel: (() -> Unit)? = null, onOk: () -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setMessage(message)
             .setPositiveButton("Continue") { _, _ -> onOk() }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> onCancel?.invoke() }
+            .setOnCancelListener { onCancel?.invoke() }
             .show()
     }
 
@@ -543,104 +942,14 @@ class MainActivity : Activity() {
         private const val TAG = "FushichoManager"
         private const val REQUEST_PICK = 1
         private const val REQUEST_LOG = 2
+        private const val REQUEST_NOTIFICATIONS = 3
         private const val KEY_AWAITING_PERMISSION = "awaitingInstallPermission"
+        private const val KEY_ASKED_NOTIFICATIONS = "askedNotifications"
+        private const val KEY_PLAY_PROTECT_DISMISSED = "playProtectNoteDismissed"
+        private const val NOTE_COLOR = 0xFF9E9E9E.toInt()
         private val EXECUTOR = Executors.newSingleThreadExecutor()
         private val STATUS_EXECUTOR = Executors.newSingleThreadExecutor()
         private const val TOS_NOTE = "\n\nClient mods break Discord's Terms of Service; accounts can be banned."
     }
 }
 
-/** Process-wide job state, so a recreated activity sees the running job and its log. */
-object State {
-    @Volatile var busy = false
-        private set
-    @Volatile var status = ""
-        private set
-    @Volatile var percent = -1
-        private set
-    @Volatile var listener: (() -> Unit)? = null
-    private val lines = ArrayDeque<String>()
-
-    fun begin() {
-        busy = true
-        percent = -1
-        status = "Working…"
-        notifyChanged()
-    }
-
-    fun progress(label: String, value: Int) {
-        status = label
-        percent = value
-        notifyChanged()
-    }
-
-    fun end(message: String) {
-        busy = false
-        status = message
-        percent = -1
-        log(message)
-    }
-
-    fun log(line: String) {
-        Log.i("FushichoManager", line)
-        synchronized(lines) {
-            lines.addLast(line)
-            while (lines.size > MAX_LINES) lines.removeFirst()
-        }
-        notifyChanged()
-    }
-
-    fun logText(): String = synchronized(lines) { lines.joinToString("\n") }
-
-    private fun notifyChanged() = listener?.invoke() ?: Unit
-
-    private const val MAX_LINES = 400
-}
-
-/** The patched APKs waiting to be installed; survives process death (stored in SharedPreferences). */
-data class Pending(val packageName: String, val outputs: List<File>) {
-    companion object {
-        private const val PREFS = "pending"
-
-        fun save(context: Context, result: PatchResult) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString("package", result.packageName)
-                .putString("outputs", result.outputs.joinToString("\n") { it.path })
-                .apply()
-        }
-
-        fun load(context: Context): Pending? {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val pkg = prefs.getString("package", null) ?: return null
-            val files = prefs.getString("outputs", null)?.split("\n")?.filter { it.isNotEmpty() }?.map(::File).orEmpty()
-            if (files.isEmpty() || files.any { !it.isFile }) return null
-            return Pending(pkg, files)
-        }
-
-        fun clear(context: Context) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
-        }
-    }
-}
-
-object LoaderInfo {
-    @Volatile private var cached: Pair<Long, String?>? = null
-
-    /** Version of the loader APK in the assets (cached until the manager is updated). */
-    fun bundledVersion(context: Context): String? {
-        @Suppress("DEPRECATION")
-        val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-        cached?.let { (s, v) -> if (s == stamp) return v }
-        val tmp = File(context.cacheDir, "bundled-loader.apk")
-        val version = try {
-            context.assets.open(Fushicho.LOADER_ASSET).use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            DiscordInfo.archiveVersion(context.packageManager, tmp)
-        } catch (e: Exception) {
-            null
-        } finally {
-            tmp.delete()
-        }
-        cached = stamp to version
-        return version
-    }
-}

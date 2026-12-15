@@ -43,9 +43,27 @@ object PackageOps {
     /** Nonces of the most recent requests; older results (a superseded request) are ignored. */
     private const val KEPT_NONCES = 4
 
-    /** Writes every APK into one session (base and splits must be installed together) and commits it. */
-    fun install(context: Context, packageName: String, apks: List<File>) {
+    /**
+     * Abandons this app's own PackageInstaller sessions left over from earlier attempts (a crash or
+     * a killed process can leave one open, holding a copy of Discord's APKs). getMySessions() only
+     * returns sessions this app created. Returns how many were abandoned.
+     */
+    fun abandonStaleSessions(context: Context): Int {
         val installer = context.packageManager.packageInstaller
+        var n = 0
+        for (session in runCatching { installer.mySessions }.getOrDefault(emptyList())) {
+            if (runCatching { installer.abandonSession(session.sessionId) }.isSuccess) n++
+        }
+        return n
+    }
+
+    /**
+     * Writes every APK into one session (base and splits must be installed together) and commits it.
+     * Stale sessions of earlier attempts are abandoned first; returns how many.
+     */
+    fun install(context: Context, packageName: String, apks: List<File>): Int {
+        val installer = context.packageManager.packageInstaller
+        val abandoned = abandonStaleSessions(context)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(packageName)
             setSize(apks.sumOf { it.length() })
@@ -72,6 +90,7 @@ object PackageOps {
             runCatching { installer.abandonSession(sessionId) }
             throw e
         }
+        return abandoned
     }
 
     /** Asks Android to uninstall [packageName]; the user confirms in a system dialog. */
