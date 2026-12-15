@@ -17,7 +17,8 @@ import { sha256Hex, utf8Length } from "./sha256";
  * on both files; the manifest's fields; the bundle's SHA-256 against the
  * manifest's `hash` when it has one; and the bundle must compile as a
  * function body (compiled, never run), which also means it can't reach out of
- * the wrapper.
+ * the wrapper. Where the engine can't confirm that (no runtime compiler, or
+ * one that doesn't parse a body on its own), the install shows a warning.
  */
 
 export const LIMITS = { url: 512, manifest: 64 * 1024, code: 2 * 1024 * 1024 };
@@ -71,6 +72,9 @@ export function normalizeSource(input: unknown): string {
   if (scheme![1].toLowerCase() !== "https") fail("Only https:// URLs are allowed.");
   url = "https://" + url.slice(scheme![0].length);
   if (/[?#]/.test(url)) fail("The URL can't have a query (?) or a fragment (#).");
+  // A URL parser turns "\\" into "/" and "%2e%2e" into "..": the folder fetched
+  // must be the folder shown.
+  if (/\\|%(?:2e|2f|5c)/i.test(url)) fail("That URL's path doesn't look right.");
   url = url.replace(/(?:manifest\.json|index\.js)$/i, "");
   if (url.charAt(url.length - 1) !== "/") url += "/";
   const rest = url.slice("https://".length);
@@ -78,6 +82,8 @@ export function normalizeSource(input: unknown): string {
   const host = rest.slice(0, slash);
   if (host.indexOf("@") !== -1) fail("The URL can't contain a user name or password.");
   if (!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d{1,5})?$/.test(host)) fail("That URL's host doesn't look right.");
+  // A named host: an address like 192.168.1.2 isn't one (no top-level domain is all digits).
+  if (/\.\d+(:\d{1,5})?$/.test(host)) fail("Use the plugin's web address, not an IP address.");
   const path = rest.slice(slash + 1);
   const segments = path.split("/").slice(0, -1);
   for (let i = 0; i < segments.length; i++) {
@@ -155,6 +161,16 @@ export function makeFetchText(fetchFn?: any): FetchText {
       const ok = typeof res.ok === "boolean" ? res.ok : typeof status === "number" && status >= 200 && status < 300;
       if (!ok) fail(url + " answered with status " + String(status));
       if (typeof res.url === "string" && res.url && !/^https:\/\//i.test(res.url)) fail(url + " was redirected away from https.");
+      // Refuse a body that says it is too big before reading it into memory.
+      let declared: unknown;
+      try {
+        declared = res.headers && typeof res.headers.get === "function" ? res.headers.get("content-length") : null;
+      } catch (_) {
+        declared = null;
+      }
+      if (typeof declared === "string" && /^\d+$/.test(declared) && Number(declared) > limit) {
+        fail(url + " is larger than " + Math.round(limit / 1024) + " KiB.");
+      }
       return res.text();
     }).then(function (text: unknown) {
       if (typeof text !== "string") fail(url + " didn't return text.");
@@ -183,21 +199,41 @@ export function codeBody(code: string): string {
   }
 }
 
-/**
- * Compiles (never runs) the wrapper's function body. Returns null when it
- * compiles or when this engine can't compile at run time, else the error.
- */
-export function compileProblem(code: string): string | null {
-  const body = "return " + codeBody(code) + "\n";
+/** True when this engine's Function() parses a body on its own, as the language requires (V8 does; Discord's Hermes is unverified). */
+let bodyContained: boolean | null = null;
+function engineContainsBodies(F: FunctionConstructor): boolean {
+  if (bodyContained !== null) return bodyContained;
   try {
-    const F = Function;
+    // A body that closes the function early. An engine that builds
+    // "(function anonymous() {" + body + "})" and compiles that accepts it.
+    F("return 0 } + function () { return 0");
+    bodyContained = false;
+  } catch (_) {
+    bodyContained = true;
+  }
+  return bodyContained;
+}
+
+export const UNCHECKED_WARNING = "This Discord can't compile the plugin's code ahead of time, so code that would run outside its wrapper (also while the plugin is off) can't be ruled out. Uninstall it, rather than only turning it off, if you stop trusting it.";
+
+/**
+ * Compiles (never runs) the wrapper's function body: `error` when the code
+ * isn't a function body (it would break out of its wrapper, or isn't
+ * JavaScript), `warning` when this engine can't tell (no runtime compiler,
+ * or one that doesn't parse a function body on its own).
+ */
+export function compileCheck(code: string): { error: string | null; warning: string | null } {
+  const body = "return " + codeBody(code) + "\n";
+  let F: FunctionConstructor;
+  try {
+    F = Function;
     F("vendetta", body);
-    return null;
   } catch (e) {
     const name = e && (e as Error).name;
-    if (name === "SyntaxError") return errorMessage(e);
-    return null;
+    if (name === "SyntaxError") return { error: errorMessage(e), warning: null };
+    return { error: null, warning: UNCHECKED_WARNING };
   }
+  return { error: null, warning: engineContainsBodies(F) ? null : UNCHECKED_WARNING };
 }
 
 function headerLine(v: string): string {
@@ -258,8 +294,9 @@ export function fetchCandidate(input: unknown, fetchText: FetchText, now?: () =>
       fail("The downloaded code doesn't match the hash in manifest.json (the plugin may be changing right now; try again later).");
     }
     if (!manifest.hash) warnings.push("manifest.json has no hash, so the download can't be checked against it.");
-    const problem = compileProblem(code);
-    if (problem) fail("The plugin's code can't be read as a Vendetta plugin: " + problem);
+    const compiled = compileCheck(code);
+    if (compiled.error) fail("The plugin's code can't be read as a Vendetta plugin: " + compiled.error);
+    if (compiled.warning) warnings.push(compiled.warning);
     const slug = slugFor(source);
     const meta: VdMeta = {
       id: PLUGIN_ID_PREFIX + slug,

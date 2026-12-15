@@ -85,7 +85,7 @@ async function startWith(files, fs = {}, options = {}) {
   Object.assign(w.T.fs, fs);
   if (options.errorUtils) withErrorUtils(w);
   for (const [name, text] of Object.entries(files)) w.run(text, name);
-  w.boot({ extraModules: MODULES.concat(options.extraModules || []) });
+  w.boot({ extraModules: MODULES.concat(options.extraModules || []), guard: !!options.guard });
   await pump(w);
   return w;
 }
@@ -128,6 +128,11 @@ test("install refuses bad URLs, bad manifests, oversized files, a hash mismatch 
     ["https://plugins.example.org/vd/counter/?x=1", {}, /query|#/],
     ["https://user@plugins.example.org/vd/x/", {}, /./],
     ["https://localhost/vd/x/", {}, /./],
+    ["https://192.168.1.20/vd/x/", {}, /IP address/],
+    ["https://plugins.example.org:8443/../x/", {}, /path/],
+    ["https://plugins.example.org/vd/%2e%2e/x/", {}, /path/],
+    ["https://plugins.example.org/vd/%2E%2E%2Fx/", {}, /path/],
+    ["https://plugins.example.org/vd\\..\\x/", {}, /path/],
     ["https://plugins.example.org/vd/../x/", {}, /./],
     ["not a url", {}, /./],
     [BASE, { manifest: "{ not json" }, /not valid JSON/],
@@ -156,6 +161,79 @@ test("install refuses bad URLs, bad manifests, oversized files, a hash mismatch 
     assert.match(error.message, expected, url + " -> " + error.message);
     assert.equal(Object.keys(w.T.fs).filter((k) => k.startsWith("plugins/")).length, 0, "nothing written");
   }
+});
+
+test("install from the confirmation writes only the code that was shown: changed code since the check is refused", async () => {
+  const served = { [BASE + "manifest.json"]: JSON.stringify({ ...manifestFor(COUNTER), hash: undefined }), [BASE + "index.js"]: COUNTER };
+  const { w } = await installerWorld(served);
+  let c;
+  w.fushicho.vendetta.check(BASE).then((x) => { c = x; });
+  await pump(w, 3);
+  served[BASE + "index.js"] = COUNTER.replace("Counter", "Swapped");
+  let error;
+  w.fushicho.vendetta.install(c).then(() => {}, (e) => { error = e; });
+  await pump(w);
+  assert.match(String(error && error.message), /changed since you checked it/);
+  assert.equal(Object.keys(w.T.fs).filter((k) => k.startsWith("plugins/")).length, 0, "nothing written");
+  // checked again, the new code installs
+  w.fushicho.vendetta.check(BASE).then((x) => w.fushicho.vendetta.install(x)).then(() => {}, (e) => { error = e; });
+  await pump(w);
+  assert.equal(Object.keys(w.T.fs).filter((k) => k.startsWith("plugins/vd-")).length, 1);
+});
+
+test("the compile check warns when this engine can't confirm the code stays inside its wrapper", async () => {
+  // An engine whose Function() compiles "(function anonymous(...) {" + body + "})" as a whole.
+  const served = { [BASE + "manifest.json"]: JSON.stringify(manifestFor(COUNTER)), [BASE + "index.js"]: COUNTER };
+  const { w } = await installerWorld(served);
+  let c;
+  w.fushicho.vendetta.check(BASE).then((x) => { c = x; });
+  await pump(w, 3);
+  assert.deepEqual(plain(c.warnings), [], "V8 parses a body on its own: no warning");
+
+  const loose = createWorld().loadCore();
+  loose.run(`globalThis.Function = function () {
+    var a = Array.prototype.slice.call(arguments); var body = a.pop();
+    return (0, eval)("(function anonymous(" + a.join(",") + "\\n) {\\n" + body + "\\n})");
+  };`);
+  loose.boot({ extraModules: MODULES });
+  await loose.settle();
+  loose.context.fetch = fetchFrom(served);
+  let c2;
+  loose.fushicho.vendetta.check(BASE).then((x) => { c2 = x; }, (e) => { c2 = e; });
+  await pump(loose, 3);
+  assert.match(c2.warnings.join(" "), /can't compile the plugin's code ahead of time/);
+});
+
+test("boot.ok waits for a Vendetta plugin that is still starting (bounded), so a crash then counts towards safe mode", async () => {
+  const slow = await installCounter(`({ onLoad: function () { return new Promise(function (r) { globalThis.__finishStart = r; }); } })`);
+  const w = await startWith({ [slow.file]: slow.text });
+  w.tick(10500);
+  await w.settle();
+  assert.equal(w.T.bootOk, 0, "still starting");
+  w.context.__finishStart();
+  await w.settle();
+  w.tick(10);
+  await w.settle();
+  assert.equal(w.T.bootOk, 1, "sent once the start settled");
+
+  const stuck = await installCounter(`({ onLoad: function () { return new Promise(function () {}); } })`);
+  const w2 = await startWith({ [stuck.file]: stuck.text });
+  w2.tick(10500);
+  await w2.settle();
+  assert.equal(w2.T.bootOk, 0);
+  w2.tick(20000);
+  await w2.settle();
+  assert.equal(w2.T.bootOk, 1, "not more than 20 s longer");
+});
+
+test("safe mode never runs a Vendetta plugin file", async () => {
+  const { file, text } = await installCounter();
+  const w = await startWith({ [file]: text }, {}, { native: { ...DEFAULT_NATIVE, safeModeReason: "user" } });
+  const info = w.fushicho.plugins.list().find((p) => p.kind === "vendetta");
+  assert.equal(info.running, false);
+  assert.equal(w.context.__vdSample, undefined, "onLoad never ran");
+  assert.equal(w.fushicho.vendetta.stats().finds, 0, "no finder ran");
+  assert.equal(w.fushicho.plugins.start(info.id), false, "manual start refused in safe mode");
 });
 
 test("a manifest without a hash installs with a warning; installing twice is refused", async () => {
@@ -264,18 +342,22 @@ test("a wrapper file with damaged metadata is refused without breaking other plu
 
 // ---------------------------------------------------------------- finders
 
+// Our own probe plugin: it does nothing but hand its vendetta object to the test.
+const PROBE = `(function () { globalThis.__vd = vendetta; return { onLoad: function () {} }; })()`;
+let probeInstall = null;
+
+/** A start with the probe plugin running (finders force modules only while a Vendetta plugin runs). */
 async function sharedMetro(options = {}) {
-  const w = createWorld(options.native ? { native: options.native } : {}).loadCore();
-  Object.assign(w.T.fs, options.fs || {});
-  withErrorUtils(w);
-  w.boot({ extraModules: MODULES });
-  await w.settle();
-  return { w, m: w.fushicho.vendetta.shared.metro };
+  if (!probeInstall) probeInstall = await installCounter(PROBE);
+  const w = await startWith({ [probeInstall.file]: probeInstall.text }, options.fs || {}, { errorUtils: true, native: options.native, guard: options.guard });
+  assert.equal(w.fushicho.plugins.list().find((p) => p.kind === "vendetta").running, true);
+  return { w, m: w.context.__vd.metro };
 }
 
 test("finders load modules that haven't run, return the first match by id, and look in default exports first", async () => {
   const { w, m } = await sharedMetro();
-  assert.equal(w.T.inits, undefined, "module 200 hasn't run yet");
+  // (the probe's start already looked up React and React Native, which walks past module 200 in this fake bundle)
+  assert.ok(w.fushicho.vendetta.stats().initialised > 0, "modules Discord never required were initialised");
   assert.equal(typeof m.findByProps("vdGreet").vdGreet, "function");
   assert.equal(w.T.inits, 1);
   assert.equal(m.findByProps("vdTwin").vdTwin, "first");
@@ -292,6 +374,60 @@ test("finders load modules that haven't run, return the first match by id, and l
   m.findByProps("vdGreet");
   m.findAll(() => false);
   assert.equal(w.T.inits, 1);
+});
+
+test("forced loading happens only while a Vendetta plugin runs and its switch is on; never at boot", async () => {
+  // no Vendetta plugin: the shared finders only see modules Discord initialised, and the cache isn't written
+  const plainStart = createWorld().loadCore();
+  plainStart.boot({ extraModules: MODULES });
+  await pump(plainStart);
+  const shared = plainStart.fushicho.vendetta.shared.metro;
+  assert.equal(shared.findByProps("vdGreet"), undefined);
+  assert.equal(plainStart.T.inits, undefined, "module 200 was not run");
+  assert.equal(plainStart.fushicho.vendetta.stats().initialised, 0);
+  assert.ok(plainStart.fushicho.vendetta.stats().unforced >= 1);
+  plainStart.tick(5000);
+  await plainStart.settle();
+  assert.equal(plainStart.T.fs["vendetta/metro-cache.json"], undefined, "a partial search is never cached");
+  assert.equal(plainStart.fushicho.vendetta.forceLoading, true, "on by default");
+
+  // a Vendetta plugin is running: its finders force; after it stops they don't
+  const { w, m } = await sharedMetro();
+  assert.equal(typeof m.findByProps("vdGreet").vdGreet, "function");
+  const id = w.fushicho.plugins.list().find((p) => p.kind === "vendetta").id;
+  w.fushicho.plugins.setEnabled(id, false);
+  await pump(w, 2);
+  // (in this fake bundle the probe's start already initialised every module, so count the finds that may not force)
+  const before = w.fushicho.vendetta.stats().unforced;
+  m.findByProps("vdNothingHasThis");
+  assert.equal(w.fushicho.vendetta.stats().unforced, before + 1, "no forcing once no Vendetta plugin runs");
+
+  // the switch, saved in config.json, turns it off also while one runs
+  const off = await sharedMetro();
+  const plugins = openPage(off.w, "plugins");
+  const sw = byKey(plugins.tree, "vd-force");
+  assert.equal(sw.props.label, "Load modules for Vendetta plugins");
+  sw.props.onValueChange(false);
+  assert.equal(off.w.fushicho.vendetta.forceLoading, false);
+  const n = off.w.fushicho.vendetta.stats().unforced;
+  off.m.findByProps("vdNothingHasThis");
+  assert.equal(off.w.fushicho.vendetta.stats().unforced, n + 1, "no forcing with the switch off");
+  off.w.tick(2000);
+  await off.w.settle();
+  assert.equal(off.w.savedConfig().plugins.settings._vendetta.forceModuleLoading, false);
+});
+
+test("with production Metro's guarded require, a module that throws while forced is still skipped and never retried", async () => {
+  const { w, m } = await sharedMetro({ guard: true });
+  const handler = w.context.ErrorUtils.getGlobalHandler();
+  assert.equal(m.findByProps("vdGreet").vdGreet("x"), "hi x");
+  assert.deepEqual(plain(w.context.__reported), [], "muted while loading");
+  assert.equal(w.context.ErrorUtils.getGlobalHandler(), handler, "handler put back");
+  const failed = w.fushicho.vendetta.stats().failed;
+  assert.ok(failed >= 1, "the swallowed error counts as a failure");
+  m.findAll(() => false);
+  assert.equal(w.fushicho.vendetta.stats().failed, failed, "not tried again");
+  assert.deepEqual(plain(w.context.__reported), []);
 });
 
 test("a module that throws while forced is skipped from then on, and React Native's error handler never sees it", async () => {
@@ -311,7 +447,9 @@ test("lazy finders resolve on first use and say clearly when nothing matches", a
   const { w, m } = await sharedMetro();
   const lazy = m.findByPropsLazy("vdLazyValue");
   const missing = m.findByPropsLazy("vdNothingHasThis");
-  assert.equal(w.fushicho.vendetta.stats().finds, 0, "nothing searched yet");
+  const finds = w.fushicho.vendetta.stats().finds;
+  m.findByPropsLazy("vdLazyValue");
+  assert.equal(w.fushicho.vendetta.stats().finds, finds, "nothing searched yet");
   assert.equal(lazy.vdLazyValue, 7);
   assert.equal("vdLazyValue" in lazy, true);
   assert.deepEqual(Object.keys(lazy), ["vdLazyValue"]);
@@ -416,6 +554,65 @@ test("update: a check only reports; nothing is written until update(), which nee
   assert.ok(w.T.fs[file].includes("// @version 1.1.0"));
   assert.ok(w.T.fs[file].includes("sha256 " + sha(v2)));
   assert.equal(w.fushicho.plugins.listVendetta()[0].restartNeeded, true);
+});
+
+test("update applies only the update the user looked at: a newer check with different code is refused", async () => {
+  const served = { [BASE + "manifest.json"]: JSON.stringify(manifestFor(COUNTER)), [BASE + "index.js"]: COUNTER };
+  const { w } = await installerWorld(served);
+  let id;
+  w.fushicho.plugins.installVendetta(BASE).then((r) => { id = r.id; });
+  await pump(w);
+  const file = Object.keys(w.T.fs).find((k) => k.startsWith("plugins/vd-"));
+  const installed = w.T.fs[file];
+  const v2 = COUNTER.replace("Counter", "Counter2");
+  served[BASE + "manifest.json"] = JSON.stringify(manifestFor(v2));
+  served[BASE + "index.js"] = v2;
+  let seen;
+  w.fushicho.plugins.checkVendettaUpdate(id).then((u) => { seen = u; });
+  await pump(w, 3);
+  const v3 = COUNTER.replace("Counter", "Counter3");
+  served[BASE + "manifest.json"] = JSON.stringify(manifestFor(v3));
+  served[BASE + "index.js"] = v3;
+  w.fushicho.plugins.checkVendettaUpdate(id);
+  await pump(w, 3);
+  let error;
+  w.fushicho.plugins.updateVendetta(id, seen.newHash).then(() => {}, (e) => { error = e; });
+  await pump(w, 3);
+  assert.match(String(error && error.message), /different code/);
+  assert.equal(w.T.fs[file], installed, "nothing written");
+});
+
+test("uninstall deletes exactly the plugin's file and storage; a pending save never brings the storage back", async () => {
+  const { file, text } = await installCounter(PROBE);
+  const others = {
+    "plugins/vd-other-abcdef.js": "// another plugin",
+    "plugins/mine.js": "// a Fushicho plugin",
+    "vendetta/storage/other-abcdef.json": "{}",
+    "vendetta/mmkv/store.json": "{}",
+  };
+  const w = await startWith({ [file]: text }, others);
+  w.T.fs[file] = text;
+  const store = w.context.__vd.plugin.storage;
+  store.saved = 1;
+  w.tick(1000);
+  await w.settle();
+  const storageFile = Object.keys(w.T.fs).find((k) => k.startsWith("vendetta/storage/") && !k.includes("other"));
+  assert.deepEqual(JSON.parse(w.T.fs[storageFile]), { saved: 1 });
+  w.T.fs[storageFile + ".corrupt"] = "not json";
+  const id = w.fushicho.plugins.list().find((p) => p.kind === "vendetta").id;
+  const keep = (k) => k !== file && !k.startsWith(storageFile) && !k.startsWith("logs/") && k !== "config.json" && k !== "vendetta/metro-cache.json";
+  const before = Object.keys(w.T.fs).filter(keep).sort();
+  store.pending = 2; // a change still waiting to be saved
+  w.fushicho.plugins.uninstallVendetta(id);
+  await pump(w, 3);
+  store.later = 3; // and one made after (a leftover timer of the plugin)
+  w.tick(5000);
+  await w.settle();
+  assert.equal(w.T.fs[file], undefined);
+  assert.equal(w.T.fs[storageFile], undefined, "not written back after the delete");
+  assert.equal(w.T.fs[storageFile + ".corrupt"], undefined);
+  assert.deepEqual(Object.keys(w.T.fs).filter(keep).sort(), before, "nothing else deleted or written");
+  for (const k of Object.keys(others)) assert.equal(w.T.fs[k], others[k], k);
 });
 
 test("uninstall stops the plugin and deletes its file and its storage", async () => {
@@ -528,7 +725,7 @@ test("ui, utils, storage and the other parts of the vendetta object, with fallba
   const { w } = await sharedMetro();
   const vd = w.fushicho.vendetta.shared;
   for (const k of ["metro", "constants", "utils", "debug", "ui", "plugins", "themes", "commands", "storage", "settings", "loader", "logger", "patcher", "version"]) assert.ok(k in vd, k);
-  assert.equal(w.context.vendetta, undefined, "globals are set only when a plugin starts");
+  assert.equal(w.context.vendetta, vd, "the global is set once a Vendetta plugin starts");
 
   // ui
   assert.equal(typeof vd.ui.assets.getAssetIDByName("WrenchIcon"), "number");

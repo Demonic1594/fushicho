@@ -17,6 +17,11 @@ import { hasOwn } from "../util";
  *  - A module that isn't initialised yet is initialised through Metro's own
  *    require with React Native's fatal error handler muted. One that throws is
  *    remembered and skipped from then on; Metro never runs a factory twice.
+ *    This forced loading happens only while `canForce()` says so (compat/
+ *    index.ts: a Vendetta plugin is starting or running and the user's
+ *    "Load modules for Vendetta plugins" switch is on). Otherwise the finders
+ *    look only at modules Discord already initialised, and what they find is
+ *    not written to the cache (it may not be the first match by id).
  *  - Exports that would match anything (the global object, catch-all proxies,
  *    Discord's intl message proxy) are skipped. A filter that throws counts as
  *    "no match".
@@ -48,9 +53,14 @@ export interface EagerStats {
   cacheMisses: number;
   initialised: number;
   failed: number;
+  /** Finds that ran without forced loading (no Vendetta plugin active, or the switch is off). */
+  unforced: number;
 }
 
-export const CACHE_FORMAT = 1;
+// 2: filter keys are the filter's kind and its JSON-encoded arguments, so two
+// different filters can't share an entry ("props:a,b" was both byProps("a,b")
+// and byProps("a", "b")).
+export const CACHE_FORMAT = 2;
 
 const LAZY_TARGET = typeof Symbol === "function" ? Symbol("fushicho.vendetta.lazyTarget") : "__fushichoLazyTarget";
 
@@ -100,9 +110,24 @@ function testExports(filter: VdFilter, exports: any): { value: any } | undefined
   return undefined;
 }
 
-function keyed(filter: VdFilter, key: string): VdFilter {
-  filter.vdKey = key;
+/** Gives a filter its cache key; read-only, so a plugin can't make two filters share an entry by accident. */
+export function keyed(filter: VdFilter, key: string): VdFilter {
+  try {
+    Object.defineProperty(filter, "vdKey", { value: key, writable: false, enumerable: false, configurable: false });
+  } catch (_) {
+    filter.vdKey = key;
+  }
   return filter;
+}
+
+function keyOf(kind: string, args: unknown[]): string {
+  let text: string;
+  try {
+    text = JSON.stringify(args.map(function (a) { return typeof a === "string" ? a : String(a); }));
+  } catch (_) {
+    text = String(args);
+  }
+  return kind + ":" + text;
 }
 
 function read(m: any, key: string): any {
@@ -119,31 +144,31 @@ export const vdFilters = {
       if (!props.length || m == null) return false;
       for (let i = 0; i < props.length; i++) if (m[props[i]] === undefined) return false;
       return true;
-    }, "props:" + props.map(String).join(","));
+    }, keyOf("props", props));
   },
   byName: function (name: string, defaultExp?: boolean): VdFilter {
     const d = defaultExp !== false;
     return keyed(function (m: any) {
       return d ? read(m, "name") === name : read(read(m, "default"), "name") === name;
-    }, "name:" + name + (d ? "" : ":module"));
+    }, keyOf(d ? "name" : "name.module", [name]));
   },
   byDisplayName: function (name: string, defaultExp?: boolean): VdFilter {
     const d = defaultExp !== false;
     return keyed(function (m: any) {
       return d ? read(m, "displayName") === name : read(read(m, "default"), "displayName") === name;
-    }, "displayName:" + name + (d ? "" : ":module"));
+    }, keyOf(d ? "displayName" : "displayName.module", [name]));
   },
   byTypeName: function (name: string, defaultExp?: boolean): VdFilter {
     const d = defaultExp !== false;
     return keyed(function (m: any) {
       return d ? read(read(m, "type"), "name") === name : read(read(read(m, "default"), "type"), "name") === name;
-    }, "typeName:" + name + (d ? "" : ":module"));
+    }, keyOf(d ? "typeName" : "typeName.module", [name]));
   },
   byStoreName: function (name: string): VdFilter {
     return keyed(function (m: any) {
       const getName = read(m, "getName");
       return typeof getName === "function" && getName.length === 0 && getName.call(m) === name;
-    }, "store:" + name);
+    }, keyOf("store", [name]));
   },
 };
 
@@ -162,11 +187,12 @@ export interface Eager {
   flushCache(): void;
 }
 
-export function createEager(defined: MetroDefined, log: Logger, discordVersion: string, store: CacheStore | null): Eager {
+export function createEager(defined: MetroDefined, log: Logger, discordVersion: string, store: CacheStore | null, canForce?: () => boolean): Eager {
   const failed = new Set<unknown>();
   let sorted: unknown[] = [];
   let sortedFor = -1;
-  const stats: EagerStats = { finds: 0, walks: 0, cacheHits: 0, cacheMisses: 0, initialised: 0, failed: 0 };
+  let known = new Set<unknown>();
+  const stats: EagerStats = { finds: 0, walks: 0, cacheHits: 0, cacheMisses: 0, initialised: 0, failed: 0, unforced: 0 };
   let cache: CacheData = { v: CACHE_FORMAT, discord: discordVersion, keys: Object.create(null) };
   let dirty = false;
   let saveScheduled = false;
@@ -176,13 +202,26 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     if (ids.length !== sortedFor) {
       sorted = ids.slice().sort(compareIds);
       sortedFor = ids.length;
+      known = new Set(sorted);
     }
     return sorted;
   }
 
-  function exportsFor(id: unknown): any {
+  function forcing(): boolean {
+    let on = false;
+    try {
+      on = canForce ? canForce() === true : true;
+    } catch (_) {
+      on = false;
+    }
+    if (!on) stats.unforced++;
+    return on;
+  }
+
+  function exportsFor(id: unknown, force: boolean): any {
     if (failed.has(id)) return undefined;
     if (defined.initialised(id)) return defined.exportsOf(id);
+    if (!force) return undefined;
     const r = defined.load(id);
     if (!r.ok) {
       failed.add(id);
@@ -230,6 +269,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
   function find(filter: VdFilter): any {
     if (typeof filter !== "function") throw new TypeError("find needs a filter function");
     stats.finds++;
+    const force = forcing();
     const key = typeof filter.vdKey === "string" ? filter.vdKey : undefined;
     const ids = order();
     if (key && hasOwn(cache.keys, key)) {
@@ -239,8 +279,9 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
           stats.cacheHits++;
           return undefined;
         }
-      } else if (c && "id" in c) {
-        const hit = testExports(filter, exportsFor(c.id));
+      } else if (c && "id" in c && known.has(c.id)) {
+        // Only an id Metro was given: a damaged cache never makes us require an unknown module.
+        const hit = testExports(filter, exportsFor(c.id, force));
         if (hit) {
           stats.cacheHits++;
           return hit.value;
@@ -250,19 +291,20 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     }
     stats.walks++;
     for (let i = 0; i < ids.length; i++) {
-      const hit = testExports(filter, exportsFor(ids[i]));
+      const hit = testExports(filter, exportsFor(ids[i], force));
       if (hit) {
-        remember(key, { id: ids[i] });
+        if (force) remember(key, { id: ids[i] });
         return hit.value;
       }
     }
-    remember(key, { none: ids.length });
+    if (force) remember(key, { none: ids.length });
     return undefined;
   }
 
   function findAll(filter: VdFilter): any[] {
     if (typeof filter !== "function") throw new TypeError("findAll needs a filter function");
     stats.finds++;
+    const force = forcing();
     const key = typeof filter.vdKey === "string" ? "all|" + filter.vdKey : undefined;
     const ids = order();
     if (key && hasOwn(cache.keys, key)) {
@@ -271,7 +313,11 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
         const out: any[] = [];
         let stale = false;
         for (let i = 0; i < c.ids.length; i++) {
-          const hit = testExports(filter, exportsFor(c.ids[i]));
+          if (!known.has(c.ids[i])) {
+            stale = true;
+            break;
+          }
+          const hit = testExports(filter, exportsFor(c.ids[i], force));
           if (!hit) {
             stale = true;
             break;
@@ -289,13 +335,13 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     const out: any[] = [];
     const matched: unknown[] = [];
     for (let i = 0; i < ids.length; i++) {
-      const hit = testExports(filter, exportsFor(ids[i]));
+      const hit = testExports(filter, exportsFor(ids[i], force));
       if (hit) {
         out.push(hit.value);
         matched.push(ids[i]);
       }
     }
-    remember(key, { ids: matched, count: ids.length } as any);
+    if (force) remember(key, { ids: matched, count: ids.length } as any);
     return out;
   }
 
@@ -416,7 +462,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     modules: modules,
     ready: ready,
     stats: function () {
-      return { finds: stats.finds, walks: stats.walks, cacheHits: stats.cacheHits, cacheMisses: stats.cacheMisses, initialised: stats.initialised, failed: stats.failed };
+      return { finds: stats.finds, walks: stats.walks, cacheHits: stats.cacheHits, cacheMisses: stats.cacheMisses, initialised: stats.initialised, failed: stats.failed, unforced: stats.unforced };
     },
     flushCache: flush,
   };

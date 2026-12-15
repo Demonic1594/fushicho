@@ -1,6 +1,6 @@
 import type { Logger } from "../logger";
 import type { Metro } from "../metro";
-import type { Eager, VdFilter } from "./eager";
+import { keyed, type Eager, type VdFilter } from "./eager";
 
 /**
  * `vendetta.metro.common`: Discord's commonly used modules, each looked up by
@@ -12,9 +12,7 @@ import type { Eager, VdFilter } from "./eager";
  */
 
 function keyedFilter(key: string, fn: (m: any) => boolean): VdFilter {
-  const f: VdFilter = function (m: any) { return fn(m); };
-  f.vdKey = key;
-  return f;
+  return keyed(function (m: any) { return fn(m); }, key);
 }
 
 function fnProp(m: any, key: string): boolean {

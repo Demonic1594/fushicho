@@ -21,9 +21,11 @@ interface VdApi {
   install(c: unknown): Promise<any>;
   list(): any[];
   checkUpdate(id: string): Promise<any>;
-  update(id: string): Promise<any>;
+  update(id: string, expectedHash?: string): Promise<any>;
   uninstall(id: string): Promise<boolean>;
   isVendetta(id: string): boolean;
+  forceLoading(): boolean;
+  setForceLoading(on: boolean): void;
 }
 
 export interface VdScreenDeps {
@@ -160,6 +162,18 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
       }));
     });
     if (restart) rows.push(k.row({ key: "vd-restart", label: "Restart Discord", icon: k.icon("RetryIcon"), onPress: deps.restart }));
+    if (all.length) {
+      rows.push(k.switchRow({
+        key: "vd-force", label: "Load modules for Vendetta plugins",
+        subLabel: "Lets their finders start Discord modules that haven't started yet, as Vendetta does. Turn off if Discord misbehaves with a Vendetta plugin on; some plugins then find less.",
+        value: api.forceLoading(),
+        onValueChange: function (v: boolean) {
+          api.setForceLoading(v);
+          deps.toast(v ? "Vendetta plugins can load modules again." : "Vendetta plugins now only see modules Discord has started. Restart Discord to apply it fully.");
+          nav.rerender();
+        },
+      }));
+    }
     return [k.group("vendetta", "Vendetta plugins", rows, "Fushicho never updates these by itself: open a plugin to check for an update.")];
   }
 
@@ -204,7 +218,7 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
           confirm(k, "Update " + p.name + "?", "Version " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ") from " + u.source + ".\n\n" + WARNING, "Update", false, function () {
             busy[id] = "Updating…";
             nav.rerender();
-            api.update(id).then(function () {
+            api.update(id, u.newHash).then(function () {
               notes[id] = { text: "Updated: restart Discord to run the new version", failed: false };
               deps.toast(p.name + " updated. Restart Discord to run the new version.");
             }, function (e: unknown) {

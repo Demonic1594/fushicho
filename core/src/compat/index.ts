@@ -36,6 +36,15 @@ import { findInReactTree, findInTree, makeConstants, safeFetch, unfreeze, withou
 
 export const METRO_CACHE_FILE = "vendetta/metro-cache.json";
 
+/** Key of the "Load modules for Vendetta plugins" switch in the compat layer's settings (default on). */
+export const FORCE_LOADING_KEY = "forceModuleLoading";
+
+/** A small key/value store for the compat layer's own settings (index.ts: config.json, namespace "_vendetta"). */
+export interface CompatPrefs {
+  get(key: string): unknown;
+  set(key: string, value: unknown): void;
+}
+
 export interface CompatDeps {
   log: Logger;
   makeLogger(name: string): Logger;
@@ -49,6 +58,8 @@ export interface CompatDeps {
   getKit(): Kit | null;
   restart(): void;
   appInfo(): any;
+  /** The compat layer's own settings; without it the switches keep their defaults for this session. */
+  prefs?: CompatPrefs;
   /** For tests: a fetch that replaces the global one. */
   fetchText?: FetchText;
 }
@@ -111,12 +122,66 @@ export function createCompat(deps: CompatDeps) {
     },
   };
 
+  // Forced module loading (eager.ts) happens only while a Vendetta plugin is
+  // starting or running and the user's switch is on: never at boot, never for
+  // Fushicho's own plugins and tweaks.
+  const active = new Set<string>();
+  let forceFallback = true;
+  function forceLoadingOn(): boolean {
+    if (!deps.prefs) return forceFallback;
+    try {
+      return deps.prefs.get(FORCE_LOADING_KEY) !== false;
+    } catch (_) {
+      return forceFallback;
+    }
+  }
+  function setForceLoading(on: boolean): void {
+    forceFallback = !!on;
+    if (!deps.prefs) return;
+    try {
+      deps.prefs.set(FORCE_LOADING_KEY, !!on);
+    } catch (e) {
+      log.warn("vendetta: saving the module loading switch failed:", e);
+    }
+  }
+  function canForce(): boolean {
+    return active.size > 0 && forceLoadingOn();
+  }
+
+  // Starts in progress, so boot.ok can wait for them (index.ts): a crash while
+  // a Vendetta plugin starts then still counts towards crash-loop protection.
+  const starting = new Set<Promise<unknown>>();
+  function afterStarts(fn: () => void, maxMs: number): void {
+    if (!starting.size) {
+      fn();
+      return;
+    }
+    let done = false;
+    const finish = function () {
+      if (done) return;
+      done = true;
+      fn();
+    };
+    later(finish, maxMs); // at most this long, also when a start never settles
+    const wait = function () {
+      if (done) return;
+      if (!starting.size) {
+        finish();
+        return;
+      }
+      const waits: Array<Promise<unknown>> = [];
+      starting.forEach(function (p) { waits.push(p.then(undefined, function () {})); });
+      Promise.all(waits).then(wait);
+    };
+    wait();
+  }
+
   const eager = createEager(deps.defined, log, deps.discordVersion, {
     load: function () { return io.read(METRO_CACHE_FILE).then(function (t) { return t ? JSON.parse(t) : null; }); },
     save: function (data: CacheData) {
       io.write(METRO_CACHE_FILE, JSON.stringify(data)).then(undefined, function (e) { log.warn("vendetta: writing the module cache failed:", errorMessage(e)); });
     },
-  });
+  }, canForce);
   const commonParts = createCommon({ eager: eager, metro: deps.metro, log: log });
   const uiParts = createUi({
     eager: eager,
@@ -327,7 +392,23 @@ export function createCompat(deps: CompatDeps) {
   function startPlugin(d: Defined, api: any): Promise<void> {
     if (d.removed) return Promise.reject(new Error("uninstalled; restart Discord to remove it from the list"));
     let stopped = false;
-    api.onStop(function () { stopped = true; });
+    const id = d.meta.id;
+    active.add(id);
+    api.onStop(function () {
+      stopped = true;
+      active.delete(id);
+    });
+    const run = runPlugin(d, api, function () { return stopped; }).then(undefined, function (e: unknown) {
+      active.delete(id);
+      throw e;
+    });
+    starting.add(run);
+    const settle = function () { starting.delete(run); };
+    run.then(settle, settle);
+    return run;
+  }
+
+  function runPlugin(d: Defined, api: any, isStopped: () => boolean): Promise<void> {
     const before = eager.stats();
     const name = d.meta.manifest.name;
     return Promise.all([
@@ -336,7 +417,7 @@ export function createCompat(deps: CompatDeps) {
     ]).then(function (results) {
       const stored = results[1];
       d.storage = stored;
-      if (stopped) return undefined;
+      if (isStopped()) return undefined;
       ensureGlobals();
       const vendetta = vendettaFor(api, d, stored.proxy);
       let instance: any;
@@ -351,13 +432,13 @@ export function createCompat(deps: CompatDeps) {
       if (typeof instance.onLoad !== "function" && typeof instance.settings !== "function") {
         log.warn("vendetta plugin " + name + ": its code returned no onLoad and no settings, so it may do nothing");
       }
-      if (stopped) {
+      if (isStopped()) {
         callUnload(d);
         return undefined;
       }
       const loaded = typeof instance.onLoad === "function" ? instance.onLoad() : undefined;
       return Promise.resolve(loaded).then(function () {
-        if (stopped) return;
+        if (isStopped()) return;
         const Settings = instance.settings;
         if (typeof Settings === "function") {
           api.settings.define({
@@ -486,11 +567,21 @@ export function createCompat(deps: CompatDeps) {
     });
   }
 
+  /**
+   * Installs from a URL, or from a checked candidate (the confirmation
+   * screen). The plugin is downloaded again; for a candidate, the code must
+   * still be exactly what the user was shown (same SHA-256), or nothing is
+   * written.
+   */
   function install(urlOrCandidate: unknown): Promise<VdPluginSummary> {
-    const get = urlOrCandidate !== null && typeof urlOrCandidate === "object" && typeof (urlOrCandidate as any).source === "string"
-      ? check((urlOrCandidate as any).source)
-      : check(urlOrCandidate);
+    const shown = urlOrCandidate !== null && typeof urlOrCandidate === "object" && typeof (urlOrCandidate as any).source === "string"
+      ? urlOrCandidate as { source: string; hash?: unknown }
+      : null;
+    const get = shown ? check(shown.source) : check(urlOrCandidate);
     return get.then(function (c) {
+      if (shown && shown.hash !== c.hash) {
+        throw new Error("The plugin's code changed since you checked it. Check it again to see the new code before installing.");
+      }
       if (c.installed) throw new Error(c.manifest.name + " is already installed. Use Check for update on its page.");
       return writeFile(c.file, c.wrapper).then(function () {
         sessionInstalls.set(c.id, c);
@@ -520,9 +611,13 @@ export function createCompat(deps: CompatDeps) {
     });
   }
 
-  function update(id: string): Promise<VdPluginSummary> {
+  /** Writes the update found by the last check; with expectedHash, only if that is still the update found. */
+  function update(id: string, expectedHash?: string): Promise<VdPluginSummary> {
     const c = pendingUpdates.get(id);
     if (!c) return Promise.reject(new Error("Check for an update first: only an update you have seen is installed."));
+    if (expectedHash !== undefined && expectedHash !== c.hash) {
+      return Promise.reject(new Error("A newer check found different code. Look at the update again before installing it."));
+    }
     if (removedIds.has(id)) return Promise.reject(new Error("This plugin was uninstalled."));
     return writeFile(c.file, c.wrapper).then(function () {
       pendingUpdates.delete(id);
@@ -535,18 +630,24 @@ export function createCompat(deps: CompatDeps) {
   function uninstall(id: string): Promise<boolean> {
     const meta = currentMeta(id);
     if (typeof id !== "string" || id.indexOf(PLUGIN_ID_PREFIX) !== 0 || !meta) return Promise.reject(new Error("No installed Vendetta plugin " + String(id)));
+    if (!bridge.available) return Promise.reject(new Error("Fushicho can't delete files: the loader's bridge isn't available"));
     const d = defs.get(id);
     if (d) {
       d.removed = true;
+      // Nothing may write its storage file again (also not stop()'s last save): it is deleted next.
+      if (d.storage) d.storage.close();
       try {
         deps.plugins.stop(id);
       } catch (e) {
         log.warn("vendetta: stopping " + id + " failed:", e);
       }
     }
-    if (!bridge.available) return Promise.reject(new Error("Fushicho can't delete files: the loader's bridge isn't available"));
+    // Exactly the plugin's file and its storage file (and the copy kept when that file was damaged).
+    const storageFile = STORAGE_DIR + meta.slug + ".json";
     return bridge.call("fs.delete", FILE_PREFIX + meta.slug + ".js").then(function () {
-      return bridge.call("fs.delete", STORAGE_DIR + meta.slug + ".json");
+      return bridge.call("fs.delete", storageFile);
+    }).then(function () {
+      return bridge.call("fs.delete", storageFile + ".corrupt");
     }).then(function () {
       removedIds.add(id);
       pendingUpdates.delete(id);
@@ -568,6 +669,9 @@ export function createCompat(deps: CompatDeps) {
     get shared() { return sharedObject(); },
     /** How the finders did this session. */
     stats: function () { return eager.stats(); },
+    /** The "Load modules for Vendetta plugins" switch (default on). */
+    get forceLoading() { return forceLoadingOn(); },
+    setForceLoading: setForceLoading,
   });
 
   // Fushicho's own patcher for the shared object (owner "vendetta"): set by index.ts.
@@ -579,6 +683,8 @@ export function createCompat(deps: CompatDeps) {
     api: {
       check: check, install: install, list: list, checkUpdate: checkUpdate, update: update, uninstall: uninstall,
       isVendetta: function (id: string) { return defs.has(id) || sessionInstalls.has(id); },
+      forceLoading: forceLoadingOn,
+      setForceLoading: setForceLoading,
     },
     restart: deps.restart,
     toast: function (t: string) { deps.toast(t); },
@@ -598,6 +704,8 @@ export function createCompat(deps: CompatDeps) {
     },
     screens: screens,
     setSharedPatcher: setSharedPatcher,
+    /** Calls fn once no Vendetta plugin is starting, or after maxMs (index.ts: boot.ok). */
+    afterStarts: afterStarts,
     flushCache: eager.flushCache,
   };
 }

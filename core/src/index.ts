@@ -38,6 +38,8 @@ declare const __FUSHICHO_VERSION__: string;
 
 const VERSION = typeof __FUSHICHO_VERSION__ === "string" ? __FUSHICHO_VERSION__ : "0.0.0-dev";
 const BOOT_OK_DELAY_MS = 10000;
+/** How much longer boot.ok waits for Vendetta plugins that are still starting. */
+const BOOT_OK_EXTRA_WAIT_MS = 20000;
 /** native.safeModeReason when the loader could not read config.json (contract section 5). */
 const CONFIG_UNREADABLE = "config-unreadable";
 // Fallback ready path (see startMetroProbe): how often to look for Metro and
@@ -414,6 +416,7 @@ function main(): void {
     getKit: function () { return kitFrom ? kitFrom.getKit() : null; },
     restart: function () { restart(); },
     appInfo: function () { return appInfo(); },
+    prefs: createStorage(config, "_vendetta"),
   });
   compat.setSharedPatcher(patcherCore.create("vendetta"));
   Object.keys(compat.pluginApi).forEach(function (k) {
@@ -552,10 +555,15 @@ function main(): void {
     }
     settings.reportLater();
     later(function () {
-      bridge.call("boot.ok").then(
-        function () { log.info("boot.ok sent"); },
-        function (e: unknown) { log.warn("boot.ok failed:", e); },
-      );
+      // A Vendetta plugin still starting (its finders may be loading modules)
+      // is waited for, a bounded time, so a crash it causes counts towards
+      // crash-loop protection.
+      compat.afterStarts(function () {
+        bridge.call("boot.ok").then(
+          function () { log.info("boot.ok sent"); },
+          function (e: unknown) { log.warn("boot.ok failed:", e); },
+        );
+      }, BOOT_OK_EXTRA_WAIT_MS);
     }, BOOT_OK_DELAY_MS);
   }
 

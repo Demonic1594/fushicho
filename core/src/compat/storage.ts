@@ -185,6 +185,8 @@ export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: ()
 export interface StoredProxy {
   proxy: any;
   flush(): Promise<unknown>;
+  /** Drops a pending save and stops saving for good (uninstall: the file is about to be deleted). */
+  close(): void;
 }
 
 /** Loads a backend's data into a storage proxy that saves itself (debounced) after each change. */
@@ -193,12 +195,14 @@ export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy>
     const made = createProxy(data && typeof data === "object" ? data : {}, log);
     let timer: (() => void) | null = null;
     let pending = false;
+    let closed = false;
     function save(): Promise<unknown> {
       pending = false;
       if (timer) {
         timer();
         timer = null;
       }
+      if (closed) return Promise.resolve();
       try {
         return Promise.resolve(backend.set(made.proxy)).then(undefined, function (e) {
           log.warn("vendetta: saving storage failed:", e);
@@ -209,7 +213,7 @@ export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy>
       }
     }
     const changed = function () {
-      if (pending) return;
+      if (pending || closed) return;
       pending = true;
       timer = later(function () {
         timer = null;
@@ -221,6 +225,14 @@ export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy>
     return {
       proxy: made.proxy,
       flush: function () { return pending ? save() : Promise.resolve(); },
+      close: function () {
+        closed = true;
+        pending = false;
+        if (timer) {
+          timer();
+          timer = null;
+        }
+      },
     };
   });
 }
