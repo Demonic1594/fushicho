@@ -509,13 +509,18 @@ export function createTweaks(deps: TweaksDeps): TweaksInternals {
     }
   }
 
-  // The one summary line per start, after every tweak's own deadline.
+  // The one summary line per start, after every tweak's own deadline. Each
+  // deadline timer is armed by a ready callback, and ready callbacks run one
+  // after another (with real time passing between them), so the summary's timer
+  // is armed from a zero-delay timer, which runs only after all of them.
   deps.onReady(function () {
     later(function () {
-      if (summaryLogged) return;
-      summaryLogged = true;
-      log.info(summary());
-    }, TARGET_DEADLINE_MS + 1);
+      later(function () {
+        if (summaryLogged) return;
+        summaryLogged = true;
+        log.info(summary());
+      }, TARGET_DEADLINE_MS + 1);
+    }, 0);
   });
 
   return {
@@ -556,8 +561,9 @@ export function createTweaks(deps: TweaksDeps): TweaksInternals {
           return false;
         }
         config.setTweak(id, !!on);
-        // Switching it on again by hand is a new try after tweakGuard turned it off.
-        if (on) entry.guardTripped = null;
+        // Switching it by hand after tweakGuard turned it off: on is a new try, off is
+        // the user's choice (no longer "turned off after errors, tries again next start").
+        entry.guardTripped = null;
         if (entry.def.native) return true; // the loader applies it at the next start
         if (deps.isSafeMode()) return true; // applied when safe mode is turned off
         if (on) activate(entry);

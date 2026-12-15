@@ -104,6 +104,20 @@ test("report: waiting before the deadline, then found/missing and a state per tw
   assert.equal(w.fushicho.tweaks.list().length, 10);
 });
 
+test("report: the summary waits for every tweak's deadline, even when ready callbacks take time", () => {
+  // Reading the global XMLHttpRequest at ready (noTrack's onReady) takes 5 ms here, so noTrack's
+  // deadline timer is armed 5 ms after the first ready callbacks ran.
+  const w = createWorld({ native: nativeWith() }).loadCore().boot({
+    mainExtra: "(function () { var X = globalThis.XMLHttpRequest; Object.defineProperty(globalThis, 'XMLHttpRequest', { configurable: true," +
+      " get: function () { __test.now += 5; return X; }, set: function (v) { X = v; } }); })();",
+  });
+  w.tick(DEADLINE + 20);
+  const summary = w.logs().filter((t) => /\] tweaks: /.test(t));
+  assert.equal(summary.length, 1);
+  assert.match(summary[0], /\] tweaks: noTrack=partial /, "not noTrack=waiting");
+  assert.ok(!/=waiting/.test(summary[0]), summary[0]);
+});
+
 test("report: every target present makes the tweaks active", () => {
   const w = present({ crashRecover: true, quietStartup: true });
   w.run("__r(307).dispatch({ type: 'CONNECTION_OPEN' })");
@@ -221,6 +235,19 @@ test("tweakGuard: a tweak whose hooks throw 3 times is turned off for this start
   // switching it on by hand is a new try
   w.fushicho.tweaks.setEnabled("noTrack", true);
   assert.equal(tweak(w, "noTrack").active, true);
+});
+
+test("tweakGuard: a tweak it turned off and the user then switches off shows as off", () => {
+  const w = present();
+  w.run("__test.hostile = 0;");
+  const h = w.run("__r(300)").AnalyticsActionHandlers;
+  for (let i = 0; i < 3; i++) h.handleTrack(w.run(THROWING_ACTION));
+  assert.equal(tweak(w, "noTrack").state, "disabledByGuard");
+  w.fushicho.tweaks.setEnabled("noTrack", false);
+  const n = tweak(w, "noTrack");
+  assert.equal(n.state, "off", "not \"tries again next start\": the switch is off now");
+  assert.equal(n.stateText, "Off");
+  assert.equal(tweak(w, "tweakGuard").status, "");
 });
 
 test("tweakGuard off: errors are only logged, the tweak stays on", () => {
