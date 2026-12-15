@@ -120,6 +120,7 @@ class MainActivity : ScreenActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         awaitingInstallPermission = savedInstanceState?.getBoolean(KEY_AWAITING_PERMISSION) ?: false
+        installWhenBack = savedInstanceState?.getBoolean(KEY_INSTALL_WHEN_BACK) ?: false
         showLog = savedInstanceState?.getBoolean(KEY_SHOW_LOG) ?: false
         buildUi()
         State.addListener(stateListener)
@@ -137,8 +138,14 @@ class MainActivity : ScreenActivity() {
         super.onDestroy()
     }
 
+    override fun onPause() {
+        inFront = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        inFront = true
         Notifications.cancelResult(this)
         refreshStatus()
         startTicker()
@@ -151,11 +158,18 @@ class MainActivity : ScreenActivity() {
                 busy = State.busy,
             )
             if (resume) continueInstall()
+        } else if (installWhenBack) {
+            // Patching ended while another manager screen was on top: offer the install now.
+            installWhenBack = false
+            if (!State.busy && Pending.load(this) != null) continueInstall()
         }
     }
 
-    /** Never while patching or installing: a recreated screen would lose the run's callbacks. */
-    override fun canRecreate(): Boolean = !State.busy && !awaitingInstallPermission
+    /**
+     * Never while patching or installing: a recreated screen would lose the run's callbacks. Nor
+     * when onResume is about to continue an install (its dialogs belong to this instance).
+     */
+    override fun canRecreate(): Boolean = !State.busy && !awaitingInstallPermission && !installWhenBack
 
     /** configChanges includes uiMode (see the manifest): follow the system's dark theme by hand. */
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -168,6 +182,7 @@ class MainActivity : ScreenActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_AWAITING_PERMISSION, awaitingInstallPermission)
         outState.putBoolean(KEY_SHOW_LOG, showLog)
+        outState.putBoolean(KEY_INSTALL_WHEN_BACK, installWhenBack)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -331,7 +346,12 @@ class MainActivity : ScreenActivity() {
                     // In the background, the result notification offers the install instead: Android
                     // doesn't let a background app open the installer's dialog.
                     // Not on a destroyed activity (recreated meanwhile): its dialogs would crash.
-                    main.post { if (State.appVisible && !isFinishing && !isDestroyed) continueInstall() }
+                    // With another manager screen (a tab, Help) on top, Home's dialogs wouldn't be
+                    // seen: the install is offered when Home is back in front (onResume).
+                    main.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (inFront) continueInstall() else if (State.appVisible) installWhenBack = true
+                    }
                 } catch (e: UserFacingException) {
                     val message = e.message ?: "Failed"
                     steps.failRunning(message)
@@ -507,7 +527,10 @@ class MainActivity : ScreenActivity() {
             setIntent(Intent(this, MainActivity::class.java))
             // Only this app's PendingIntents reach the non-exported alias.
             if (intent.component?.className != Notifications.OPEN_ALIAS) return true
-            if (action == Notifications.ACTION_INSTALL_PENDING && !State.busy) main.post { continueInstall() }
+            if (action == Notifications.ACTION_INSTALL_PENDING && !State.busy) {
+                installWhenBack = false // this continues it; don't offer it twice from onResume
+                main.post { continueInstall() }
+            }
             return true
         }
         return handleResult(intent)
@@ -704,6 +727,12 @@ class MainActivity : ScreenActivity() {
 
     /** Set while the user is on Android's "install unknown apps" screen for this manager. */
     private var awaitingInstallPermission = false
+
+    /** Home is resumed (not covered by another screen of the manager or another app). */
+    private var inFront = false
+
+    /** Patching ended while another manager screen covered Home: continue with the install on return. */
+    private var installWhenBack = false
 
     /** The Play Protect note was shown in this process (it is shown again later until dismissed for good). */
     private var playProtectShown = false
@@ -1117,6 +1146,7 @@ class MainActivity : ScreenActivity() {
         private const val REQUEST_OPTIONS_FILES = 5
         private const val KEY_AWAITING_PERMISSION = "awaitingInstallPermission"
         private const val KEY_SHOW_LOG = "showLog"
+        private const val KEY_INSTALL_WHEN_BACK = "installWhenBack"
         private const val TAG_BUSY_SENSITIVE = "busySensitive"
         private val EXECUTOR = Executors.newSingleThreadExecutor()
         private val STATUS_EXECUTOR = Executors.newSingleThreadExecutor()
