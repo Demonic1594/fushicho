@@ -61,8 +61,9 @@ Replace `com.discord` if you use another Discord package. These commands have
 not been tried on a device yet. Installing from inside the app (through the
 core's settings and bridge) may come later.
 
-To remove a plugin, delete its file and restart Discord. To keep it installed
-but off, add its id to `plugins.disabled` in `files/fushicho/config.json`.
+To remove a plugin, delete its file and reload Discord (Settings > Fushicho >
+About > Reload Discord). To keep it installed but off, add its id to
+`plugins.disabled` in `files/fushicho/config.json`.
 
 ## Tests
 

@@ -135,9 +135,36 @@ Methods (all paths relative to `home`; reject absolute paths and `..`):
 | `config.get` | – | config object |
 | `config.set` | `config object` | true (writes config.json atomically); an error while config.json can't be read (section 3) |
 | `boot.ok` | – | true (resets the crash-loop counter, see 5) |
-| `app.restart` | – | true (restarts Discord's process) |
+| `app.restart` | – or `{ ifCannotReopen: "fail" \| "close" }` | `"reopening"` or `"closing"` (ends Discord's process; see "Reload and restart" below). Without arguments (older cores) it behaves like `"close"`. With `"fail"`, an error when Discord can't reopen by itself, and Discord keeps running |
+| `app.reload` | – | how React Native's reload was started (Discord's JavaScript runs again in the same process; an error when React Native's reload isn't found) |
 | `app.info` | – | `{ versionName, versionCode, safeMode, safeModeReason }` |
 | `log.write` | `text` | true (adds the core's log lines to `logs/loader.log`, each as `core | <line>`; at most 64 000 characters per call) |
+
+### Reload and restart
+
+Two levels, chosen by what changed:
+
+- **Reload** (plugin installs, updates and switches, Vendetta plugins, JavaScript tweaks): Discord's
+  JavaScript runs again in the same process and the app stays open. The core first calls Discord's
+  own `BundleUpdaterManager.reload()` (what Discord's updater and the Vendetta family use), then the
+  loader's `app.reload`, which calls `ReactHost.reload(reason)` on the bridgeless host (found through
+  `Application.getReactHost()`, or in the fields of the React instance the injector saw last) on the
+  main thread, or `ReactInstanceManager.recreateReactContextInBackground()` on older React Native.
+  Either way React Native makes a new React instance; the script injector's hooks see it load
+  Discord's bundle and inject again (once per instance), so `native.js` is written again, plugins
+  are listed again and the boot guard counts it like a start (the core's `boot.ok` resets it).
+- **Restart** (native tweaks): the loader asks Android for Discord's launcher activity in a new
+  task (`FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK`) and ends the process in the same
+  main-thread step, before the old activity has paused. Android still holds the new activity, which
+  never ran in the dead process, and starts a fresh process for it. Ending the process later (the
+  old loader waited 300 ms) lets the new activity start inside the dying process, and Discord just
+  closes. Android only lets an app start an activity while it is in the foreground (background
+  activity launch rules, stricter from Android 14), and a separate restart process can't be added
+  to a patched Discord, so the loader relaunches only when Discord's importance is visible or
+  better. Otherwise `ifCannotReopen` decides: `"fail"` leaves Discord running (the core then
+  reloads, for JavaScript-only changes, with a toast saying so), `"close"` ends the process after
+  1.5 s and the core's toast asks the user to open Discord again. Each step is logged with the
+  prefix `Restart:`; the reload's with `Reload:` (loader) and `reload:` (core).
 
 ## 5. Crash-loop protection
 
@@ -212,7 +239,8 @@ Clarifications (v1, as implemented):
   code, including the user's login token. Scoping only tracks what to undo on stop.
 - Extra global API: `plugins.count`, `storage.remove/keys/flush`, `bridge.available`, `ui.openSettings(page?)`
   (page: `"plugins"`, `"tweaks"`, `"tweak:<id>"`, `"logs"`, `"about"`, `"plugin:<id>"` or `"plugin:<id>:<sub/page>"`),
-  `app { safeMode, safeModeReason, setSafeMode(bool), restart(), info() }`; `app.info()` is a function
+  `app { safeMode, safeModeReason, setSafeMode(bool), reload(), restart(), info() }` (`reload()` keeps
+  Discord open, `restart()` ends its process; see "Reload and restart"); `app.info()` is a function
   that returns the loader and Discord versions and Fushicho's paths. Global `fushicho.storage`
   uses the `_shared` namespace.
 - Logs: `[Fushicho]` / `[Fushicho:<pluginId>]` prefix, logcat tag `ReactNativeJS` (JS) and `Fushicho` (loader). Also written to `home/logs/`: `loader.log` (+ `loader.previous.log`, 512 KB cap, no debug lines), `core.log` (last 400 core lines, rewritten 2 s after new lines while the bridge is up) and `crash-*.txt` (uncaught Java exceptions, newest 5).
@@ -274,7 +302,7 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   differs; `update(id, expectedHash?)` writes only that checked result, only when called (the
   settings page calls it after a confirmation, with the hash it showed, so a newer check with other
   code is refused). `install(candidate)` downloads again and writes only when the hash equals the
-  candidate's. Installs and updates apply after a restart.
+  candidate's. Installs and updates apply after a reload (the settings pages offer Reload Discord).
 - **Compile check.** `compileCheck` compiles `return <code>` with `Function("vendetta", …)`. It
   also probes once whether this engine parses a body on its own, as the language requires (V8
   does; Discord's Hermes is unverified): a body that closes the function early must not compile. When the engine has no runtime
@@ -298,7 +326,32 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `discord` is the version name and code, so another Discord version (or format) replaces the file.
   A cached id is used only if Metro defined it and the filter still matches it; otherwise the walk
   runs again. Saved 2 s after a change. The research names no module that must never be forced,
-  so there is no deny list beyond the failed-module list.
+  so there is no deny list beyond the failed-module list. Catch-all exports (React Native's
+  bridgeless NativeModules proxy, which claims every property) are skipped like in Fushicho's own
+  finders.
+- **Text styles and fonts** (`typography.ts`): a module a plugin's finder returns with a
+  `TextStyleSheet` or `Fonts` object is handed over as a view (the same view each time; reads of
+  other properties, writes and patches go to Discord's module, which is never changed). A missing
+  variant such as `text-xs/semibold` resolves to the same size with the closest weight (heavier on a
+  tie), or, with no variant of that size, to `{ fontSize, lineHeight, fontFamily }` from the size
+  name and the font of the entry with the closest weight; a missing font such as `PRIMARY_SEMIBOLD`
+  to the same family's closest weight, else the first font. The real keys (first 40) are logged once
+  per sheet and each substitution once (`vendetta: TextStyleSheet has no "…"; using "…"`).
+  `common.constants` gets the same view.
+- **Links** (`links.ts`, `common.url`): Discord's link handler is looked up as props
+  `openURL`+`openDeeplink`, then `openDeeplink`, `openDeepLink`, `handleDeepLink`,
+  `handleDeeplink`, `handleSupportedURL` alone, then a module at a `modules/` path naming linking
+  or deep links; the match is logged, or once the keys of the modules at such paths when none
+  matched. A handler with other names gets `openURL`/`openDeeplink` added. Without one, Fushicho's
+  fallback opens `discord.com`, `discordapp.com`, `ptb.` and `canary.`
+  `/channels/<guild|@me>/<channel>[/<message>]` links inside Discord: `transitionToGuild(guild,
+  channel, message)` first for a server link, `transitionTo(path)` first for a DM link, then
+  `jumpToMessage({ channelId, messageId, flash })` (the one used is logged once); every other link,
+  and a Discord link when none of them is found, goes to React Native's `Linking.openURL`.
+- **Commands** (`commands.ts`): what `execute` returns is sent with Discord's `sendMessage` only
+  when it has text `content` (or embeds), with `tts`, `invalidEmojis` and
+  `validNonShortcutEmojis` filled in; a message Discord already made (what `sendBotMessage` returns
+  for a private Clyde-style reply, with an `id` and an `author`) is not sent again.
 - **Files** (home-relative): `plugins/vd-<slug>.js`, `vendetta/storage/<slug>.json` (plugin storage),
   `vendetta/metro-cache.json`, `vendetta/mmkv/<name>.json` and `vendetta/files/<name>` (storage
   backends). Uninstall closes the plugin's storage (a pending save is dropped), stops it, and

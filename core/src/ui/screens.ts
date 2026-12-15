@@ -40,7 +40,10 @@ export interface ScreenDeps {
   setTweak(id: string, on: boolean): void;
   setTweakOption?(id: string, key: string, on: boolean): void;
   setPlugin(id: string, on: boolean): void;
+  /** Ends Discord's process and has Android start it again (native tweaks). */
   restart(): void;
+  /** Runs Discord's JavaScript again with Fushicho; the app stays open (plugins, JavaScript tweaks). */
+  reload?(): void;
   shareLog?(which: "loader" | "core"): void;
   /** A plugin's settings page definition (unchecked), or undefined. */
   pluginSettings?(id: string): unknown;
@@ -266,8 +269,9 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         ]),
         k.group("about", "About", [
           k.row({ key: "about", label: "About", subLabel: "Versions and what Fushicho found in this Discord", icon: k.icon("CircleInformationIcon"), arrow: true, onPress: function () { nav.open("about"); } }),
-          k.row({ key: "restart", label: "Restart Discord", icon: k.icon("RetryIcon"), onPress: deps.restart }),
-        ]),
+          deps.reload ? k.row({ key: "reload", label: "Reload Discord", subLabel: "Applies plugin and JavaScript tweak changes; Discord stays open", icon: k.icon("RetryIcon"), onPress: deps.reload }) : null,
+          k.row({ key: "restart", label: "Restart Discord", subLabel: "Closes and reopens Discord; needed for native tweaks", icon: k.icon("RetryIcon"), onPress: deps.restart }),
+        ].filter(Boolean)),
       ].filter(Boolean), header(s));
     }
 
@@ -301,7 +305,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       } else {
         parts.push(k.group("list", "Installed", [k.row({
           key: "none", label: "No plugins yet",
-          subLabel: "Put .js files in " + (s.pluginsPath || "Discord's files/fushicho/plugins folder") + " and restart Discord.",
+          subLabel: "Put .js files in " + (s.pluginsPath || "Discord's files/fushicho/plugins folder") + " and reload Discord.",
         })]));
       }
       const ext = deps.extensions;
@@ -315,7 +319,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       const s = deps.snapshot();
       const info = pluginInfo(id);
       if (!info) {
-        return k.page([backRow(nav), k.group("missing", undefined, [k.row({ key: "missing", label: "Plugin \"" + id + "\" is not installed", subLabel: "It may have been removed. Restart Discord after adding it again." })])].filter(Boolean));
+        return k.page([backRow(nav), k.group("missing", undefined, [k.row({ key: "missing", label: "Plugin \"" + id + "\" is not installed", subLabel: "It may have been removed. Reload Discord after adding it again." })])].filter(Boolean));
       }
       const root = pluginPage(id, info);
       const storage = deps.pluginStorage ? deps.pluginStorage(id) : null;
@@ -449,6 +453,12 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       if (t.found.length) rows.push(k.row({ key: "found", label: "Found in Discord", subLabel: t.found.join(", ") }));
       if (t.missing.length) rows.push(k.row({ key: "missing", label: "Not found", subLabel: t.missing.join(", ") }));
       if (t.note && t.state !== "partial" && t.state !== "error") rows.push(k.row({ key: "note", label: "Note", subLabel: t.note }));
+      if (t.state === "restartNeeded") {
+        // Native tweaks are applied by the loader as the process starts; JavaScript tweaks on each load.
+        rows.push(t.native || !deps.reload
+          ? k.row({ key: "apply", label: "Restart Discord", subLabel: "Closes and reopens Discord to apply this change", icon: k.icon("RetryIcon"), onPress: deps.restart })
+          : k.row({ key: "apply", label: "Reload Discord", subLabel: "Applies this change; Discord stays open", icon: k.icon("RetryIcon"), onPress: deps.reload }));
+      }
       const parts: any[] = [
         backRow(nav),
         k.block("head", [k.text(t.name, "title", "n"), k.text(t.description, "body", "d"), k.text("ID: " + t.id + (t.native ? " · native" : ""), "muted", "id")]),

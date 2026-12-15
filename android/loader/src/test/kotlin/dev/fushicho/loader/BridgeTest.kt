@@ -1,6 +1,7 @@
 package dev.fushicho.loader
 
 import dev.fushicho.loader.bridge.AppHost
+import dev.fushicho.loader.logic.RestartPlan
 import dev.fushicho.loader.bridge.BridgeMethods
 import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
@@ -29,6 +30,9 @@ class BridgeTest {
     private lateinit var bridge: BridgeMethods
     private var restarts = 0
     private var restartFails = false
+    private var lastIfCannotReopen: RestartPlan.IfCannotReopen? = null
+    private var reloads = 0
+    private var reloadFails = false
 
     @Before fun setUp() {
         home = tmp.newFolder("home")
@@ -37,9 +41,16 @@ class BridgeTest {
         val host = object : AppHost {
             override fun versionName() = "300.0 - Stable"
             override fun versionCode() = 300000L
-            override fun restart() {
+            override fun restart(ifCannotReopen: RestartPlan.IfCannotReopen): String {
                 if (restartFails) throw IllegalStateException("no application context yet")
                 restarts++
+                lastIfCannotReopen = ifCannotReopen
+                return RestartPlan.REOPENING
+            }
+            override fun reload(): String {
+                if (reloadFails) throw IllegalStateException("React Native's reload was not found in this Discord version")
+                reloads++
+                return "ReactHost.reload"
             }
         }
         bridge = BridgeMethods(HomeFs(home), ConfigStore(File(home, "config.json")), boot, host)
@@ -196,7 +207,8 @@ class BridgeTest {
         val host = object : AppHost {
             override fun versionName() = null
             override fun versionCode() = null
-            override fun restart() {}
+            override fun restart(ifCannotReopen: RestartPlan.IfCannotReopen) = RestartPlan.REOPENING
+            override fun reload() = "reloaded"
         }
         val b = BridgeMethods(HomeFs(home), store, boot, host)
         fun send(method: String, vararg args: Any?): Map<String, Any?> =
@@ -255,10 +267,27 @@ class BridgeTest {
     }
 
     @Test fun restart() {
-        assertEquals(true, result("app.restart"))
+        // A core from before reload existed sends no arguments: Discord closes even if it can't reopen.
+        assertEquals("reopening", result("app.restart"))
         assertEquals(1, restarts)
+        assertEquals(RestartPlan.IfCannotReopen.CLOSE, lastIfCannotReopen)
+        assertEquals("reopening", result("app.restart", mapOf("ifCannotReopen" to "fail")))
+        assertEquals(RestartPlan.IfCannotReopen.FAIL, lastIfCannotReopen)
+        assertEquals("reopening", result("app.restart", mapOf("ifCannotReopen" to "close")))
+        assertEquals(RestartPlan.IfCannotReopen.CLOSE, lastIfCannotReopen)
+        assertEquals("ifCannotReopen must be \"fail\" or \"close\", got later", error("app.restart", mapOf("ifCannotReopen" to "later")))
+        assertEquals("app.restart expects an object", error("app.restart", "now"))
+        assertEquals(3, restarts)
         restartFails = true
         assertEquals("no application context yet", error("app.restart"))
+    }
+
+    @Test fun reload() {
+        assertEquals("ReactHost.reload", result("app.reload"))
+        assertEquals(1, reloads)
+        assertEquals("app.reload expects no arguments, got 1", error("app.reload", 1))
+        reloadFails = true
+        assertEquals("React Native's reload was not found in this Discord version", error("app.reload"))
     }
 
     @Test fun homeThatDoesNotExistYet() {

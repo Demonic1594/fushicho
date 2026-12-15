@@ -1,6 +1,7 @@
 package dev.fushicho.loader
 
 import dev.fushicho.loader.bridge.AppHost
+import dev.fushicho.loader.logic.RestartPlan
 import dev.fushicho.loader.bridge.BridgeInvoker
 import dev.fushicho.loader.bridge.BridgeMethods
 import dev.fushicho.loader.io.BootGuard
@@ -64,7 +65,8 @@ class BridgeInvokerTest {
         val host = object : AppHost {
             override fun versionName() = "1"
             override fun versionCode() = 1L
-            override fun restart() {}
+            override fun restart(ifCannotReopen: RestartPlan.IfCannotReopen) = RestartPlan.REOPENING
+            override fun reload() = "reloaded"
         }
         val methods = BridgeMethods(HomeFs(home), ConfigStore(File(home, "config.json")), BootGuard(File(home, "boot-count")), host)
         invoker = BridgeInvoker(FakeReadableMap::class.java, FakePromise::class.java, FakeArguments::class.java, methods)

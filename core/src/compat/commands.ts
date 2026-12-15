@@ -6,7 +6,10 @@ import type { Eager } from "./eager";
  * `vendetta.commands.registerCommand`: a client-side slash command, added to
  * what Discord's `getBuiltInCommands` returns through the plugin's own patch,
  * so it disappears when the plugin stops. When `execute` returns a message
- * (an object with `content`), it is sent to the channel the command ran in.
+ * (an object with `content`), it is sent to the channel the command ran in;
+ * a plugin that answers privately calls Discord's `sendBotMessage` itself
+ * (found with `findByProps("sendBotMessage")`), and what that returns is not
+ * sent again.
  *
  * UNVERIFIED ON A DEVICE: Discord's command fields (type 1 = chat input,
  * inputType 0 = built in) follow what the Vendetta family sets.
@@ -22,6 +25,27 @@ export function createCommands(eager: Eager, patcher: Patcher, log: Logger) {
   }
   function messages(): any {
     return eager.find(eager.filters.byProps("sendMessage", "receiveMessage"));
+  }
+
+  /**
+   * The message to send for what `execute` returned: an object with text in
+   * `content` (or embeds), with the fields Discord's sendMessage reads filled
+   * in. A message Discord already made (sendBotMessage returns one, with an
+   * id and an author) and anything else is not sent.
+   */
+  function outgoing(ret: any): any {
+    if (!ret || typeof ret !== "object" || Array.isArray(ret)) return null;
+    if (ret.id !== undefined || ret.author !== undefined || ret.channel_id !== undefined) return null;
+    const hasText = typeof ret.content === "string" && ret.content.length > 0;
+    const hasEmbeds = Array.isArray(ret.embeds) && ret.embeds.length > 0;
+    if (!hasText && !hasEmbeds) return null;
+    const msg: any = {};
+    Object.keys(ret).forEach(function (k) { msg[k] = ret[k]; });
+    if (typeof msg.content !== "string") msg.content = "";
+    if (msg.tts === undefined) msg.tts = false;
+    if (!Array.isArray(msg.invalidEmojis)) msg.invalidEmojis = [];
+    if (!Array.isArray(msg.validNonShortcutEmojis)) msg.validNonShortcutEmojis = [];
+    return msg;
   }
 
   function registerCommand(command: any): Unpatch {
@@ -57,10 +81,19 @@ export function createCommands(eager: Eager, patcher: Patcher, log: Logger) {
         return undefined;
       }
       Promise.resolve(result).then(function (ret: any) {
-        if (!ret || typeof ret !== "object") return;
+        const msg = outgoing(ret);
+        if (!msg) return;
         const channelId = ctx && ctx.channel && ctx.channel.id;
         const m = messages();
-        if (channelId && m && typeof m.sendMessage === "function") m.sendMessage(channelId, ret);
+        if (!channelId) {
+          log.warn("vendetta: command /" + command.name + " returned a message but Discord gave no channel to send it to");
+          return;
+        }
+        if (!m || typeof m.sendMessage !== "function") {
+          log.warn("vendetta: command /" + command.name + " returned a message but Discord's sendMessage was not found");
+          return;
+        }
+        m.sendMessage(channelId, msg);
       }).then(undefined, function (e: unknown) {
         log.error("vendetta: command /" + command.name + " failed:", e);
       });

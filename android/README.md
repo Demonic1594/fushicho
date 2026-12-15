@@ -107,5 +107,7 @@ tested (paths, config, crash-loop counter, payload, script order, bridge methods
 
 Only a real device can confirm: that Discord's current build still has the hooked React Native
 classes and methods, that the bridge round-trip works through TurboModules, that
-`CrashReporting.isDisabled()` exists and the tweak is harmless, and that `app.restart` relaunches
-Discord cleanly.
+`CrashReporting.isDisabled()` exists and the tweak is harmless, that `app.restart` relaunches
+Discord cleanly (Android 14 and later: the launcher activity is requested and the process ended in
+the same main-thread step; see docs/architecture.md, "Reload and restart"), and that `app.reload`
+finds React Native's `ReactHost.reload`.

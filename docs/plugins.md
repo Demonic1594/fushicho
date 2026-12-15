@@ -52,7 +52,7 @@ Fushicho is alpha: the API may still change.
 ```
 
 Copy the file into `files/fushicho/plugins/` in Discord's data folder and
-restart Discord; see [`plugins/README.md`](../plugins/README.md#installing-a-plugin).
+reload Discord (Settings > Fushicho > About > Reload Discord); see [`plugins/README.md`](../plugins/README.md#installing-a-plugin).
 [`plugins/template.js`](../plugins/template.js) is a commented starter.
 
 **Language:** plain JavaScript, ES2016 syntax, no `import`/`require`, no build
@@ -167,8 +167,8 @@ one goes. A hook that throws is logged and skipped; it does not break Discord.
 | `api.version` | Core version string. |
 | `api.plugins` | `register`, `start(id)`, `stop(id)`, `setEnabled(id, on)`, `list()`. |
 | `api.tweaks` | `list()`, `setEnabled(id, on)` for the built-in tweaks. |
-| `api.bridge.call(method, ...args)` | Low-level call into the loader: read, write and delete files under Fushicho's folder (including other plugins and `config.json`), change the config, restart Discord. Returns a Promise. Plugins should rarely need it; prefer `storage`. |
-| `api.app` | `safeMode`, `safeModeReason`, `setSafeMode(on)`, `restart()`, and `info()`, a function that returns the loader and Discord versions and Fushicho's paths. |
+| `api.bridge.call(method, ...args)` | Low-level call into the loader: read, write and delete files under Fushicho's folder (including other plugins and `config.json`), change the config, reload or restart Discord. Returns a Promise. Plugins should rarely need it; prefer `storage`. |
+| `api.app` | `safeMode`, `safeModeReason`, `setSafeMode(on)`, `reload()` (runs Discord's JavaScript again with Fushicho; the app stays open), `restart()` (closes Discord and has Android open it again; only native tweaks need it), and `info()`, a function that returns the loader and Discord versions and Fushicho's paths. |
 
 ## Finding Discord's modules
 
@@ -391,8 +391,11 @@ Tips:
 - If Discord fails to finish starting twice in a row, the third start is in
   safe mode, with plugins off for that start. Fix or remove the plugin file
   before Discord starts normally again.
-- Restart Discord after replacing a plugin file:
-  `adb shell am force-stop com.discord`.
+- Reload Discord after replacing a plugin file (Settings > Fushicho > About >
+  Reload Discord, or `fushicho.app.reload()` in the console). A reload runs
+  Discord's JavaScript again with the plugin files as they are now; the app
+  stays open. Only native tweaks need **Restart Discord**, which closes Discord
+  and has Android open it again.
 
 ## Rules
 
@@ -433,8 +436,9 @@ page and Discord keeps running.
    the plugin's name, authors, description, where it comes from and how big it
    is, with a warning that a plugin runs with your Discord account. Nothing is
    installed yet.
-4. Tap **Install**, then **Restart Discord**. The plugin starts after the
-   restart and shows in the Plugins list with a **Vendetta plugin** label.
+4. Tap **Install**, then **Reload Discord**. Discord's JavaScript runs again
+   with the plugin (the app stays open), and the plugin shows in the Plugins
+   list with a **Vendetta plugin** label.
    Install downloads the plugin once more and writes it only if the code is
    exactly what you were shown; if it changed in between, check it again.
 
@@ -452,7 +456,7 @@ installed version, with **Check for update**, **Update** and **Uninstall**.
   plugin again and compares it with what is installed; it changes nothing.
   When the code changed, an **Update to …** row shows the old and new version
   and size. Only a tap on it (and on the confirmation) writes the new code, and
-  it runs after a restart. What is written is the code that check downloaded;
+  it runs after a reload. What is written is the code that check downloaded;
   if a later check found different code, the update you looked at is refused.
 - **Uninstall** stops the plugin, then deletes its file and its saved settings
   (`vendetta/storage/<name>.json`, and the `.corrupt` copy kept if that file
@@ -475,13 +479,14 @@ Vendetta's, written for Fushicho:
 | Part | State |
 |---|---|
 | `metro`: `find`, `findAll`, `findByProps`, `findByName`, `findByDisplayName`, `findByTypeName`, `findByStoreName`, their `All` and `Lazy` forms, `filters`, `modules` | Works. While a Vendetta plugin is starting or running (and the switch above is on), finders run modules that haven't run yet, skip a module that throws (and never try it again), return the first match by module id and look in a default export first. Results are cached per Discord version in `vendetta/metro-cache.json`. At other times, and never for Fushicho's own plugins and tweaks, they only look at modules Discord has started. |
-| `metro.common`: `React`, `ReactNative`, `FluxDispatcher`, `Flux`, `constants`, `channels`, `i18n`, `url`, `toasts`, `stylesheet`, `clipboard`, `assets`, `invites`, `commands`, `navigation`, `navigationStack`, `NavigationNative`, `moment`, `chroma`, `lodash`, `util` | Looked up by shape when first used. `i18n` and `url` have small stand-ins when Discord's module isn't found. |
+| `metro.common`: `React`, `ReactNative`, `FluxDispatcher`, `Flux`, `constants`, `channels`, `i18n`, `url`, `toasts`, `stylesheet`, `clipboard`, `assets`, `invites`, `commands`, `navigation`, `navigationStack`, `NavigationNative`, `moment`, `chroma`, `lodash`, `util` | Looked up by shape when first used. `i18n` and `url` have small stand-ins when Discord's module isn't found: without Discord's link handler, `url.openDeeplink`/`openURL` open Discord message and channel links (`discord.com/channels/…`, also `discordapp.com`, `ptb.` and `canary.`) inside Discord and only other links in the browser. `constants.Fonts` fills in a missing font name like the text styles below. |
 | `patcher`: `before`, `after`, `instead` | Works, with Vendetta's argument order (`name, object, callback, oneTime`). Undone when the plugin stops. |
 | `storage`: `createProxy`, `useProxy`, `createStorage`, `wrapSync`, `awaitSyncWrapper`, `createMMKVBackend`, `createFileBackend`, `purgeStorage` | Works. Backends are JSON files under `vendetta/`. |
 | `plugin`: `id` (the source URL), `manifest`, `storage` | Works. `storage` is saved in `vendetta/storage/<name>.json`. |
+| Text styles: a module found with `TextStyleSheet` | A variant this Discord dropped (for example `text-xs/semibold`) gives the closest one of the same size, or a plain style of that size, so a plugin that reads it when it loads still starts. The log says once which variants Discord has and which one was used. |
 | `ui`: `components` (`Forms`, `General`, `Search`, `ErrorBoundary`, `Codeblock`, `Alert`, `Button`, `HelpMessage`, `SafeAreaView`, `Summary`), `toasts.showToast`, `alerts.showConfirmationAlert`, `alerts.showCustomAlert`, `assets`, `semanticColors`, `rawColors` | Works. When Discord has no `Forms` module, Fushicho draws its own form rows. A toast falls back to an Android toast. |
 | `utils`: `findInTree`, `findInReactTree`, `safeFetch`, `unfreeze`, `without`; `constants` (the URL patterns) | Works. |
-| `commands.registerCommand` | Works for simple commands added to Discord's built-in list; removed on stop. |
+| `commands.registerCommand` | Works for simple commands added to Discord's built-in list; removed on stop. A returned `{ content }` is sent as a message in that channel; a private reply made with Discord's `sendBotMessage` is not sent again. |
 | `logger`, `debug.getDebugInfo`, `loader.identity`, `version` | Works (`loader.identity.type` is `"fushicho"`). |
 | `settings` export of a plugin | Shown on the plugin's page in Fushicho's settings, inside an error boundary. |
 | `plugins.startPlugin`, `stopPlugin`, `getSettings`, `plugins` | Work on installed Vendetta plugins. |

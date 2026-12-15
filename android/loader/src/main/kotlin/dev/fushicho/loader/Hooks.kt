@@ -25,6 +25,14 @@ object Hooks {
         emptyArray()
     }
 
+    /** [cls]'s declared fields, or none when they can't be listed. */
+    fun declaredFields(cls: Class<*>): Array<java.lang.reflect.Field> = try {
+        cls.declaredFields
+    } catch (t: Throwable) {
+        Logger.w("Could not list the fields of ${cls.name}", t)
+        emptyArray()
+    }
+
     /** The declared method with exactly these parameter types, or null. */
     fun findMethod(cls: Class<*>, name: String, vararg params: Class<*>): Method? = try {
         cls.getDeclaredMethod(name, *params)

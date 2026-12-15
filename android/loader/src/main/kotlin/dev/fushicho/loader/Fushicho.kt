@@ -21,6 +21,7 @@ import dev.fushicho.loader.logic.TeeSink
 import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.PayloadBuilder
 import dev.fushicho.loader.logic.Repackaged
+import dev.fushicho.loader.logic.RestartPlan
 import dev.fushicho.loader.logic.SafeModePolicy
 import dev.fushicho.loader.logic.ScriptPlan
 import dev.fushicho.loader.logic.TweakReport
@@ -65,7 +66,8 @@ class Fushicho(
     private val host = object : AppHost {
         override fun versionName(): String? = DiscordInfo.versions(packageName)?.first
         override fun versionCode(): Long? = DiscordInfo.versions(packageName)?.second
-        override fun restart() = AppRestart.restart()
+        override fun restart(ifCannotReopen: RestartPlan.IfCannotReopen) = AppRestart.restart(ifCannotReopen)
+        override fun reload() = ReactReload.reload()
     }
 
     /** Whether the JS -> loader bridge is hooked; without it `boot.ok` can never arrive. */

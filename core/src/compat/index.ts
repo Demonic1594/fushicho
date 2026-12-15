@@ -18,6 +18,7 @@ import {
   awaitSyncWrapper, createProxy, fileBackend, loadStorage, makeUseProxy, safeName, wrapSync,
   type Backend, type FileIo, type StoredProxy,
 } from "./storage";
+import { createTypographyGuard } from "./typography";
 import { createUi } from "./ui";
 import { findInReactTree, findInTree, makeConstants, safeFetch, unfreeze, without } from "./utils";
 
@@ -57,6 +58,8 @@ export interface CompatDeps {
   toast(text: string): unknown;
   getKit(): Kit | null;
   restart(): void;
+  /** Runs Discord's JavaScript again with Fushicho (installs and updates apply; the app stays open). */
+  reload(): void;
   appInfo(): any;
   /** The compat layer's own settings; without it the switches keep their defaults for this session. */
   prefs?: CompatPrefs;
@@ -83,7 +86,7 @@ export interface VdPluginSummary {
   description: string;
   /** Its file ran this start (it is in the Plugins list). */
   loaded: boolean;
-  /** Installed, updated or removed since Discord started: a restart applies it. */
+  /** Installed, updated or removed since Discord started: a reload applies it. */
   restartNeeded: boolean;
   removed: boolean;
   update: VdUpdate | null;
@@ -182,7 +185,8 @@ export function createCompat(deps: CompatDeps) {
       io.write(METRO_CACHE_FILE, JSON.stringify(data)).then(undefined, function (e) { log.warn("vendetta: writing the module cache failed:", errorMessage(e)); });
     },
   }, canForce);
-  const commonParts = createCommon({ eager: eager, metro: deps.metro, log: log });
+  const typo = createTypographyGuard(log);
+  const commonParts = createCommon({ eager: eager, metro: deps.metro, log: log, guard: typo.guard });
   const uiParts = createUi({
     eager: eager,
     log: log,
@@ -201,24 +205,31 @@ export function createCompat(deps: CompatDeps) {
 
   // ------------------------------------------------------------ shared vendetta object
   const f = vdFilters;
+  // What plugins get from the finders: modules with Discord's text styles or
+  // fonts are handed over through typography.ts, so a variant this Discord
+  // dropped resolves to the nearest one instead of failing the plugin.
+  const g = typo.guard;
+  function one(filter: any): any { return g(eager.find(filter)); }
+  function all(filter: any): any[] { return eager.findAll(filter).map(g); }
+  function lazyOf(filter: any, what: string): any { return eager.lazy(function () { return g(eager.find(filter)); }, what); }
   const metroApi = Object.freeze({
-    find: function (filter: any) { return eager.find(filter); },
-    findAll: function (filter: any) { return eager.findAll(filter); },
-    findByProps: function (...props: any[]) { return eager.find(f.byProps.apply(null, props)); },
-    findByPropsAll: function (...props: any[]) { return eager.findAll(f.byProps.apply(null, props)); },
-    findByName: function (name: string, defaultExp?: boolean) { return eager.find(f.byName(name, defaultExp)); },
-    findByNameAll: function (name: string, defaultExp?: boolean) { return eager.findAll(f.byName(name, defaultExp)); },
-    findByDisplayName: function (name: string, defaultExp?: boolean) { return eager.find(f.byDisplayName(name, defaultExp)); },
-    findByDisplayNameAll: function (name: string, defaultExp?: boolean) { return eager.findAll(f.byDisplayName(name, defaultExp)); },
-    findByTypeName: function (name: string, defaultExp?: boolean) { return eager.find(f.byTypeName(name, defaultExp)); },
-    findByTypeNameAll: function (name: string, defaultExp?: boolean) { return eager.findAll(f.byTypeName(name, defaultExp)); },
-    findByStoreName: function (name: string) { return eager.find(f.byStoreName(name)); },
-    findLazy: function (filter: any) { return eager.lazy(function () { return eager.find(filter); }, "A module"); },
-    findByPropsLazy: function (...props: any[]) { return eager.lazy(function () { return eager.find(f.byProps.apply(null, props)); }, "A module with " + props.join(", ")); },
-    findByNameLazy: function (name: string, defaultExp?: boolean) { return eager.lazy(function () { return eager.find(f.byName(name, defaultExp)); }, "A module named " + name); },
-    findByDisplayNameLazy: function (name: string, defaultExp?: boolean) { return eager.lazy(function () { return eager.find(f.byDisplayName(name, defaultExp)); }, "A module named " + name); },
-    findByTypeNameLazy: function (name: string, defaultExp?: boolean) { return eager.lazy(function () { return eager.find(f.byTypeName(name, defaultExp)); }, "A module named " + name); },
-    findByStoreNameLazy: function (name: string) { return eager.lazy(function () { return eager.find(f.byStoreName(name)); }, "The store " + name); },
+    find: function (filter: any) { return one(filter); },
+    findAll: function (filter: any) { return all(filter); },
+    findByProps: function (...props: any[]) { return one(f.byProps.apply(null, props)); },
+    findByPropsAll: function (...props: any[]) { return all(f.byProps.apply(null, props)); },
+    findByName: function (name: string, defaultExp?: boolean) { return one(f.byName(name, defaultExp)); },
+    findByNameAll: function (name: string, defaultExp?: boolean) { return all(f.byName(name, defaultExp)); },
+    findByDisplayName: function (name: string, defaultExp?: boolean) { return one(f.byDisplayName(name, defaultExp)); },
+    findByDisplayNameAll: function (name: string, defaultExp?: boolean) { return all(f.byDisplayName(name, defaultExp)); },
+    findByTypeName: function (name: string, defaultExp?: boolean) { return one(f.byTypeName(name, defaultExp)); },
+    findByTypeNameAll: function (name: string, defaultExp?: boolean) { return all(f.byTypeName(name, defaultExp)); },
+    findByStoreName: function (name: string) { return one(f.byStoreName(name)); },
+    findLazy: function (filter: any) { return lazyOf(filter, "A module"); },
+    findByPropsLazy: function (...props: any[]) { return lazyOf(f.byProps.apply(null, props), "A module with " + props.join(", ")); },
+    findByNameLazy: function (name: string, defaultExp?: boolean) { return lazyOf(f.byName(name, defaultExp), "A module named " + name); },
+    findByDisplayNameLazy: function (name: string, defaultExp?: boolean) { return lazyOf(f.byDisplayName(name, defaultExp), "A module named " + name); },
+    findByTypeNameLazy: function (name: string, defaultExp?: boolean) { return lazyOf(f.byTypeName(name, defaultExp), "A module named " + name); },
+    findByStoreNameLazy: function (name: string) { return lazyOf(f.byStoreName(name), "The store " + name); },
     filters: vdFilters,
     modules: eager.modules,
     common: commonParts.common,
@@ -390,7 +401,7 @@ export function createCompat(deps: CompatDeps) {
   }
 
   function startPlugin(d: Defined, api: any): Promise<void> {
-    if (d.removed) return Promise.reject(new Error("uninstalled; restart Discord to remove it from the list"));
+    if (d.removed) return Promise.reject(new Error("uninstalled; reload Discord to remove it from the list"));
     let stopped = false;
     const id = d.meta.id;
     active.add(id);
@@ -591,7 +602,7 @@ export function createCompat(deps: CompatDeps) {
         } catch (_) {
           /* only clears an old "off" switch */
         }
-        log.info("vendetta: installed " + c.manifest.name + " from " + c.source + " (" + c.size + " bytes, sha256 " + c.hash.slice(0, 12) + "…) as " + c.file + "; it starts after a restart");
+        log.info("vendetta: installed " + c.manifest.name + " from " + c.source + " (" + c.size + " bytes, sha256 " + c.hash.slice(0, 12) + "…) as " + c.file + "; it starts after a reload");
         return summaryOf(c, defs.has(c.id));
       });
     });
@@ -622,7 +633,7 @@ export function createCompat(deps: CompatDeps) {
     return writeFile(c.file, c.wrapper).then(function () {
       pendingUpdates.delete(id);
       sessionInstalls.set(id, c);
-      log.info("vendetta: updated " + c.manifest.name + " to " + c.version + " (sha256 " + c.hash.slice(0, 12) + "…); it applies after a restart");
+      log.info("vendetta: updated " + c.manifest.name + " to " + c.version + " (sha256 " + c.hash.slice(0, 12) + "…); it applies after a reload");
       return summaryOf(c, defs.has(id));
     });
   }
@@ -686,7 +697,7 @@ export function createCompat(deps: CompatDeps) {
       forceLoading: forceLoadingOn,
       setForceLoading: setForceLoading,
     },
-    restart: deps.restart,
+    reload: deps.reload,
     toast: function (t: string) { deps.toast(t); },
     log: log,
   });

@@ -3,7 +3,8 @@
 // present and absent.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { collectElements, createWorld, DEFAULT_NATIVE } from "./helpers/harness.mjs";
+import { IDS } from "./helpers/bundle.mjs";
+import { byKey, collectElements, createWorld, DEFAULT_NATIVE, mount } from "./helpers/harness.mjs";
 
 const DEADLINE = 30000;
 
@@ -329,6 +330,19 @@ test("sentryOff: initSentry, breadcrumbs, the root profiler and navigation spans
   assert.match(s.stateText, /^Applies after a restart\. Sentry stays off until Discord restarts$/);
 });
 
+test("sentryOff switched off after start: its page offers Reload Discord, a JavaScript tweak needs no restart", async () => {
+  const w = present({}, "require(303).initSentry();");
+  w.fushicho.tweaks.setEnabled("sentryOff", false);
+  assert.equal(tweak(w, "sentryOff").state, "restartNeeded");
+  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`).FUSHICHO_SETTINGS.screen.getComponent();
+  const page = mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: "tweak:sentryOff" } } }), w.T);
+  const apply = byKey(page.tree, "apply", "TableRow");
+  assert.equal(apply.props.label, "Reload Discord");
+  apply.props.onPress();
+  await w.settle();
+  assert.deepEqual([w.T.reloads, w.T.restarts], [1, 0]);
+});
+
 test("sentryOff: switched on after start it is partial; without targets it is not found", () => {
   const w = present({ sentryOff: false });
   w.fushicho.tweaks.setEnabled("sentryOff", true);
@@ -498,6 +512,19 @@ test("crashRecover: Restart Discord calls the loader", async () => {
   collectElements(inst.render()).find((e) => e.props && e.props.key === "restart").props.onPress();
   await w.settle();
   assert.equal(w.T.restarts, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.T.restartArgs)), [{ ifCannotReopen: "fail" }], "a JavaScript crash: reload if Discord can't reopen");
+});
+
+test("crashRecover: when Discord can't reopen by itself, it reloads instead and says so", async () => {
+  const { w, EB } = recoverWorld();
+  w.T.restartBehavior = "refuse";
+  const inst = new EB({});
+  inst.state = { error: new Error("x") };
+  collectElements(inst.render()).find((e) => e.props && e.props.key === "restart").props.onPress();
+  await w.settle();
+  w.tick(10);
+  assert.deepEqual([w.T.restarts, w.T.reloads], [0, 1]);
+  assert.ok(w.T.toasts.some((t) => /can't restart by itself right now, so it reloads instead/.test(t)), w.T.toasts.join(" | "));
 });
 
 // ------------------------------------------------------------ startupTimings

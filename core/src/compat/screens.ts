@@ -30,7 +30,8 @@ interface VdApi {
 
 export interface VdScreenDeps {
   api: VdApi;
-  restart(): void;
+  /** Runs Discord's JavaScript again: installs, updates and removals apply and the app stays open. */
+  reload(): void;
   toast(text: string): void;
   log: Logger;
 }
@@ -114,12 +115,12 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
         installed
           ? k.row({ key: "already", label: "Already installed", subLabel: "Open it in the Plugins list to check for updates" })
           : k.row({
-            key: "install", label: stage.kind === "installing" ? "Installing…" : "Install", subLabel: "Starts after you restart Discord",
+            key: "install", label: stage.kind === "installing" ? "Installing…" : "Install", subLabel: "Starts after you reload Discord",
             icon: k.icon("DownloadIcon"), disabled: stage.kind === "installing",
             onPress: function () {
               setStage({ kind: "installing", candidate: c });
               api.install(c).then(function (s) {
-                deps.toast("Installed " + s.name + ". Restart Discord to start it.");
+                deps.toast("Installed " + s.name + ". Reload Discord to start it.");
                 setStage({ kind: "done", name: s.name });
               }, function (e: unknown) {
                 setStage({ kind: "enter", error: "Not installed: " + errorMessage(e) });
@@ -132,9 +133,9 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
     }
 
     return [
-      k.block("done", [k.text("Installed " + stage.name + ". It starts after Discord restarts.", "positive", "t")]),
+      k.block("done", [k.text("Installed " + stage.name + ". It starts after you reload Discord; the app stays open.", "positive", "t")]),
       k.group("next", undefined, [
-        k.row({ key: "restart", label: "Restart Discord", icon: k.icon("RetryIcon"), onPress: deps.restart }),
+        k.row({ key: "reload", label: "Reload Discord", subLabel: "Starts the plugin; Discord stays open", icon: k.icon("RetryIcon"), onPress: deps.reload }),
         k.row({ key: "another", label: "Add another plugin", onPress: function () { urlState[1](""); setStage({ kind: "enter" }); } }),
       ]),
     ];
@@ -151,17 +152,17 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
       key: "vd-add", label: "Add Vendetta plugin", subLabel: "Install a Vendetta, Bunny, Revenge or Kettu plugin from its URL",
       icon: k.icon("DownloadIcon"), arrow: true, onPress: function () { nav.open("compat:" + ADD_PAGE); },
     })];
-    let restart = false;
+    let reload = false;
     all.forEach(function (p) {
       if (!p.restartNeeded) return;
-      restart = true;
+      reload = true;
       rows.push(k.row({
         key: "vd-new:" + p.id, label: p.name,
-        subLabel: p.removed ? "Uninstalled: gone after a restart" : p.loaded ? "Updated: the new version runs after a restart" : "Installed: starts after a restart",
+        subLabel: p.removed ? "Uninstalled: gone after a reload" : p.loaded ? "Updated: the new version runs after a reload" : "Installed: starts after a reload",
         icon: k.icon("CircleInformationIcon"),
       }));
     });
-    if (restart) rows.push(k.row({ key: "vd-restart", label: "Restart Discord", icon: k.icon("RetryIcon"), onPress: deps.restart }));
+    if (reload) rows.push(k.row({ key: "vd-reload", label: "Reload Discord", subLabel: "Applies these changes; Discord stays open", icon: k.icon("RetryIcon"), onPress: deps.reload }));
     if (all.length) {
       rows.push(k.switchRow({
         key: "vd-force", label: "Load modules for Vendetta plugins",
@@ -169,7 +170,7 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
         value: api.forceLoading(),
         onValueChange: function (v: boolean) {
           api.setForceLoading(v);
-          deps.toast(v ? "Vendetta plugins can load modules again." : "Vendetta plugins now only see modules Discord has started. Restart Discord to apply it fully.");
+          deps.toast(v ? "Vendetta plugins can load modules again." : "Vendetta plugins now only see modules Discord has started. Reload Discord to apply it fully.");
           nav.rerender();
         },
       }));
@@ -212,15 +213,15 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
     if (u && !busy[id] && !p.removed) {
       rows.push(k.row({
         key: "update", label: "Update to " + u.newVersion,
-        subLabel: "From " + u.oldVersion + " to " + u.newVersion + " · " + kib(u.oldSize) + " → " + kib(u.newSize) + ". Applies after a restart.",
+        subLabel: "From " + u.oldVersion + " to " + u.newVersion + " · " + kib(u.oldSize) + " → " + kib(u.newSize) + ". Applies after a reload.",
         icon: k.icon("DownloadIcon"),
         onPress: function () {
           confirm(k, "Update " + p.name + "?", "Version " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ") from " + u.source + ".\n\n" + WARNING, "Update", false, function () {
             busy[id] = "Updating…";
             nav.rerender();
             api.update(id, u.newHash).then(function () {
-              notes[id] = { text: "Updated: restart Discord to run the new version", failed: false };
-              deps.toast(p.name + " updated. Restart Discord to run the new version.");
+              notes[id] = { text: "Updated: reload Discord to run the new version", failed: false };
+              deps.toast(p.name + " updated. Reload Discord to run the new version.");
             }, function (e: unknown) {
               notes[id] = { text: "Update failed: " + errorMessage(e), failed: true };
             }).then(function () {
@@ -231,7 +232,7 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
         },
       }));
     }
-    if (p.restartNeeded) rows.push(k.row({ key: "restart", label: "Restart Discord", subLabel: "Applies the change", icon: k.icon("RetryIcon"), onPress: deps.restart }));
+    if (p.restartNeeded) rows.push(k.row({ key: "reload", label: "Reload Discord", subLabel: "Applies the change; Discord stays open", icon: k.icon("RetryIcon"), onPress: deps.reload }));
     if (!p.removed && !busy[id]) {
       rows.push(k.row({
         key: "uninstall", label: "Uninstall", subLabel: "Stops it and deletes its file and its saved settings", danger: true, icon: k.icon("TrashIcon", "danger"),

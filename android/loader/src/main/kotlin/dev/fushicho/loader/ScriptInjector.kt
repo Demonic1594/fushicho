@@ -9,7 +9,9 @@ import dev.fushicho.loader.logic.ScriptPlan
 /**
  * Hooks React Native's script loading (docs/architecture.md section 1). Before Discord's bundle
  * loads into a React instance, the scripts from [prepare] run in that instance with the
- * original `loadScriptFromFile`, once per instance.
+ * original `loadScriptFromFile`, once per instance. A reload (bridge `app.reload`, or Discord's
+ * own BundleUpdaterManager.reload) makes a new React instance, which is injected the same way:
+ * native.js is written again and the boot guard counts it as a new start.
  */
 class ScriptInjector(private val prepare: () -> List<ScriptPlan.Script>) {
     companion object {
@@ -53,6 +55,7 @@ class ScriptInjector(private val prepare: () -> List<ScriptPlan.Script>) {
                 any = Hooks.before(target, "${cls.name.substringAfterLast('.')}.${target.name}") { param ->
                     val instance = param.thisObject ?: return@before
                     if (!tracker.claim(instance)) return@before
+                    ReactReload.remember(InjectionTracker.instanceKey(instance))
                     val sync = param.args.getOrNull(2) as? Boolean ?: true
                     runScripts { path -> XposedBridge.invokeOriginalMethod(fromFile, instance, arrayOf<Any?>(path, path, sync)) }
                 } || any
@@ -85,6 +88,7 @@ class ScriptInjector(private val prepare: () -> List<ScriptPlan.Script>) {
             any = Hooks.before(target, "ReactInstance.${target.name}") { param ->
                 val instance = param.thisObject ?: return@before
                 if (!tracker.claim(instance)) return@before
+                ReactReload.remember(instance)
                 Logger.i("Discord's bundle is loading (${target.name}); running Fushicho's scripts first")
                 runScripts { path -> XposedBridge.invokeOriginalMethod(fromFile, instance, arrayOf<Any?>(path, path)) }
             } || any

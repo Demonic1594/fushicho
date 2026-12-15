@@ -135,6 +135,19 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Char Counter and other Vendetta plugins that read a text style when they
+  load (such as `text-xs/semibold`) no longer fail to start on Discord 357:
+  a text style or font name this Discord dropped now gives the closest one it
+  has, and the log names the styles Discord has and the one used.
+- Links that plugins open (for example FirstMessage's jump to the first
+  message) open inside Discord instead of in the browser. Other links still
+  open in the browser. A message a plugin command returns is sent with the
+  fields Discord expects, and a private reply from Clyde is not sent twice.
+- Restart Discord reopens Discord by itself instead of just closing it. When
+  Android won't let it reopen, Discord says so and you open it again.
+- Installing, updating or removing a plugin, and JavaScript tweak changes, now
+  offer Reload Discord: Discord's JavaScript runs again with the change and
+  the app stays open. Restart Discord is offered for native tweaks.
 - noTrack no longer leaves Discord code that waits on an analytics call
   hanging, and also blocks `/beaker` and stops the metrics timer.
 - Block crash reporting also stops Sentry's own start, and says "partly active"

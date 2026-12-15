@@ -15,6 +15,7 @@ import { createLogger, logLineCount, logLinesAfter, onLogLine, recentLog } from 
 import { createMetro } from "./metro";
 import { createPatcherCore } from "./patcher";
 import { createPlugins } from "./plugins";
+import { createAppActions, type RestartKind } from "./restart";
 import { createScope } from "./scope";
 import { createStorage, SHARED_NAMESPACE } from "./storage";
 import { createCrashLog } from "./tweaks/crashLog";
@@ -211,7 +212,8 @@ function main(): void {
   tweaks.register(createSentryOff());
   tweaks.register(createTweakGuard(tweaks.tripped));
   tweaks.register(createCrashLog({ onModuleError: metroInternals.onModuleError, discordVersion: discordVersion }));
-  tweaks.register(createCrashRecover({ metro: metro, restart: function () { restart(); } }));
+  // A crash of Discord's JavaScript: a reload is enough when Discord can't reopen by itself.
+  tweaks.register(createCrashRecover({ metro: metro, restart: function () { restart("js"); } }));
   tweaks.register(createStartupTimings({
     loaderStartedAt: native.startedAt,
     coreStartedAt: coreStartedAt,
@@ -361,15 +363,29 @@ function main(): void {
     }
   }
 
-  function restart(): void {
-    config.flush().then(function (saved) {
-      if (!saved) log.warn("restarting although the config could not be saved");
-      return bridge.call("app.restart");
-    }).then(undefined, function (e: unknown) {
-      log.error("restart failed:", e);
-      toast("Fushicho could not restart Discord: " + String(e && (e as Error).message ? (e as Error).message : e));
-    });
+  // Reload (the app stays open) and restart (the process ends), restart.ts.
+  // Each injection counts towards crash-loop protection until boot.ok; a reload
+  // the user asks for in a run that booted (ready) first confirms that run, so
+  // a few quick reloads never add up to safe mode.
+  let bootOkSent = false;
+  const appActions = createAppActions({
+    bridge: bridge, metro: metro, log: createLogger("app"), toast: function (t) { toast(t); },
+    flush: function () { return config.flush(); },
+    beforeReload: function () {
+      if (bootOkSent || !ready) return Promise.resolve();
+      return bridge.call("boot.ok").then(function () {
+        bootOkSent = true;
+        log.info("boot.ok sent before the reload: this run booted");
+      }, function (e: unknown) { log.warn("boot.ok before the reload failed:", e); });
+    },
+  });
+  function restart(kind?: RestartKind): void {
+    appActions.restart(kind === "js" ? "js" : "native");
   }
+  function reload(): void {
+    appActions.reload();
+  }
+
 
   // Shares the end of a log file through Android's share sheet (React Native's Share), or
   // copies it when Share isn't there, so a log can be sent without a file manager.
@@ -415,6 +431,7 @@ function main(): void {
     toast: function (text) { onReady(function () { toast(text); }); },
     getKit: function () { return kitFrom ? kitFrom.getKit() : null; },
     restart: function () { restart(); },
+    reload: function () { reload(); },
     appInfo: function () { return appInfo(); },
     prefs: createStorage(config, "_vendetta"),
   });
@@ -447,7 +464,8 @@ function main(): void {
     setTweak: function (id, on) { tweaks.api.setEnabled(id, on); },
     setTweakOption: function (id, key, on) { tweaks.api.setOption(id, key, on); },
     setPlugin: function (id, on) { plugins.api.setEnabled(id, on); },
-    restart: restart,
+    restart: function () { restart(); },
+    reload: reload,
     shareLog: shareLog,
     pluginSettings: plugins.settingsOf,
     pluginStorage: function (id) { return createStorage(config, id); },
@@ -518,7 +536,10 @@ function main(): void {
       get safeMode() { return safeMode; },
       get safeModeReason() { return safeModeReason; },
       setSafeMode: setSafeMode,
-      restart: restart,
+      /** Ends Discord's process and has Android start it again (needed for native tweaks). */
+      restart: function () { restart(); },
+      /** Runs Discord's JavaScript again with Fushicho; the app stays open. */
+      reload: reload,
       info: appInfo,
     }),
   };
@@ -560,7 +581,7 @@ function main(): void {
       // crash-loop protection.
       compat.afterStarts(function () {
         bridge.call("boot.ok").then(
-          function () { log.info("boot.ok sent"); },
+          function () { bootOkSent = true; log.info("boot.ok sent"); },
           function (e: unknown) { log.warn("boot.ok failed:", e); },
         );
       }, BOOT_OK_EXTRA_WAIT_MS);

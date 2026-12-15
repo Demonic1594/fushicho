@@ -349,7 +349,7 @@ let probeInstall = null;
 /** A start with the probe plugin running (finders force modules only while a Vendetta plugin runs). */
 async function sharedMetro(options = {}) {
   if (!probeInstall) probeInstall = await installCounter(PROBE);
-  const w = await startWith({ [probeInstall.file]: probeInstall.text }, options.fs || {}, { errorUtils: true, native: options.native, guard: options.guard });
+  const w = await startWith({ [probeInstall.file]: probeInstall.text }, options.fs || {}, { errorUtils: true, native: options.native, guard: options.guard, extraModules: options.extraModules });
   assert.equal(w.fushicho.plugins.list().find((p) => p.kind === "vendetta").running, true);
   return { w, m: w.context.__vd.metro };
 }
@@ -680,9 +680,19 @@ test("Plugins page: an Add Vendetta plugin row; the add page checks the URL, sho
   await pump(w, 3);
   m.rerender();
   assert.equal(Object.keys(w.T.fs).filter((k) => k.startsWith("plugins/vd-")).length, 1);
-  assert.ok(labelsOf(m.tree).includes("Restart Discord"));
+  assert.ok(labelsOf(m.tree).includes("Reload Discord"));
+  assert.ok(!labelsOf(m.tree).includes("Restart Discord"), "an install needs a reload, not a restart");
+  assert.ok(w.T.toasts.some((t) => /Installed Counter\. Reload Discord to start it\./.test(t)), w.T.toasts.join(" | "));
   const after = openPage(w, "plugins");
-  assert.ok(labelsOf(after.tree).includes("Counter"), "listed until the restart");
+  assert.ok(labelsOf(after.tree).includes("Counter"), "listed until the reload");
+  // the Plugins page offers the same reload; it reloads Discord's JavaScript, the app stays open
+  byKey(after.tree, "vd-reload").props.onPress();
+  await pump(w, 2);
+  assert.equal(w.T.reloads, 1);
+  assert.equal(w.T.restarts, 0);
+  byKey(m.tree, "reload").props.onPress();
+  await pump(w, 2);
+  assert.equal(w.T.reloads, 2);
 });
 
 test("a Vendetta plugin's page: update needs a check and a confirmation; uninstall needs a confirmation", async () => {
@@ -709,7 +719,11 @@ test("a Vendetta plugin's page: update needs a check and a confirmation; uninsta
   await pump(w, 3);
   assert.ok(w.T.fs[file].includes("// @version 2.0.0"));
   m.rerender();
-  assert.ok(labelsOf(m.tree).includes("Restart Discord"));
+  assert.ok(labelsOf(m.tree).includes("Reload Discord"));
+  assert.ok(labelsOf(m.tree).includes("Updated: reload Discord to run the new version"));
+  byKey(m.tree, "reload").props.onPress();
+  await pump(w, 2);
+  assert.deepEqual([w.T.reloads, w.T.restarts], [1, 0]);
 
   byKey(m.tree, "uninstall").props.onPress();
   const un = w.T.alerts[w.T.alerts.length - 1];
@@ -808,7 +822,8 @@ test("commands: a plugin's slash command is added to Discord's built-in list and
   assert.equal(mine.applicationId, "-1");
   await mine.execute([], { channel: { id: "42" } });
   await w.settle();
-  assert.deepEqual(plain(w.T.sent), [["42", { content: "hello" }]]);
+  // the fields Discord's sendMessage reads are filled in
+  assert.deepEqual(plain(w.T.sent), [["42", { content: "hello", tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }]]);
   w.fushicho.plugins.setEnabled(w.fushicho.plugins.list()[0].id, false);
   await pump(w, 2);
   assert.equal(w.run(`__r(300)`).getBuiltInCommands([1], true, false).find((c) => c.name === "vdhello"), undefined);
@@ -821,4 +836,203 @@ test("the hash is checked over the code's UTF-8 bytes, also with characters outs
   assert.equal(result.size, Buffer.byteLength(code));
   const w = await startWith({ [file]: text });
   assert.equal(w.context.__vdText, "héllo 🔥 ✓");
+});
+
+// ---------------------------------------------------------------- text styles plugins read at load
+
+// React Native's bridgeless NativeModules proxy claims to have every property; it must never be what a finder returns.
+const CATCH_ALL = { id: 399, code: `module.exports = new Proxy({}, { get: function (t, p) { return typeof p === "string" ? { __catchAll: p } : undefined; } });` };
+const TEXT_STYLES = {
+  id: 401,
+  code: `module.exports = {
+    Text: function Text() { return null; },
+    TextStyleSheet: {
+      "text-xs/medium": { fontSize: 12, lineHeight: 16, fontFamily: "gg-medium" },
+      "text-xs/bold": { fontSize: 12, lineHeight: 16, fontFamily: "gg-bold" },
+      "text-sm/normal": { fontSize: 14, lineHeight: 18, fontFamily: "gg-normal" },
+      "heading-md/semibold": { fontSize: 16, lineHeight: 20, fontFamily: "gg-semibold" },
+    },
+  };`,
+};
+const CONSTANTS = { id: 402, code: `module.exports = { Fonts: { PRIMARY_NORMAL: "gg-normal", PRIMARY_BOLD: "gg-bold", CODE_NORMAL: "mono" }, Permissions: { VIEW_CHANNEL: 1 } };` };
+
+test("text styles: a variant this Discord dropped resolves to the nearest one, so a plugin reading it at load still starts", async () => {
+  // Our own plugin, shaped like one that reads text styles when its code runs.
+  const code = `(function (exports, metro, common) {
+    var sheet = metro.findByProps("TextStyleSheet").TextStyleSheet;
+    var fonts = common.constants.Fonts;
+    globalThis.__vdTypo = {
+      semibold: sheet["text-xs/semibold"].fontSize,
+      semiboldFont: sheet["text-xs/semibold"].fontFamily,
+      again: sheet["text-xs/semibold"],
+      real: sheet["text-sm/normal"],
+      none: sheet["heading-xxl/bold"],
+      notVariant: sheet.eyebrow,
+      font: fonts.PRIMARY_SEMIBOLD,
+      otherFamily: fonts.DISPLAY_EXTRABOLD,
+      realFont: fonts.CODE_NORMAL,
+      byProps: metro.findByProps("Fonts", "Permissions").Fonts.PRIMARY_MEDIUM,
+      keys: Object.keys(sheet),
+      same: metro.findByProps("TextStyleSheet") === metro.findByProps("TextStyleSheet"),
+      text: typeof metro.findByProps("TextStyleSheet").Text,
+    };
+    exports.default = { onLoad: function () {} };
+    return exports;
+  })({}, vendetta.metro, vendetta.metro.common);`;
+  const { file, text } = await installCounter(code);
+  const w = await startWith({ [file]: text }, {}, { extraModules: [CATCH_ALL, TEXT_STYLES, CONSTANTS] });
+  const info = w.fushicho.plugins.list()[0];
+  assert.equal(info.running, true, info.error);
+  const t = w.context.__vdTypo;
+  // text-xs/semibold sits between medium and bold: the heavier one wins the tie
+  assert.equal(t.semibold, 12);
+  assert.equal(t.semiboldFont, "gg-bold");
+  assert.equal(t.again, w.run(`__r(401)`).TextStyleSheet["text-xs/bold"], "Discord's own entry, not a copy");
+  assert.equal(t.real, w.run(`__r(401)`).TextStyleSheet["text-sm/normal"]);
+  // no heading-xxl at any weight: a plain style of that size with the font of the closest weight
+  assert.deepEqual(plain(t.none), { fontSize: 32, lineHeight: 40, fontFamily: "gg-bold" });
+  assert.equal(t.notVariant, undefined, "only variant-shaped names are filled in");
+  assert.equal(t.font, "gg-bold");
+  assert.equal(t.otherFamily, "gg-normal", "another family: the first font");
+  assert.equal(t.realFont, "mono");
+  assert.equal(t.byProps, "gg-normal", "medium is closer to normal than to bold");
+  assert.deepEqual(plain(t.keys), ["text-xs/medium", "text-xs/bold", "text-sm/normal", "heading-md/semibold"]);
+  assert.equal(t.same, true, "the same view each time");
+  assert.equal(t.text, "function");
+  // Discord's module is untouched
+  assert.equal(w.run(`__r(401)`).TextStyleSheet["text-xs/semibold"], undefined);
+  assert.equal(w.run(`__r(402)`).Fonts.PRIMARY_SEMIBOLD, undefined);
+  // logged once: the real keys and each substitution
+  assert.equal(w.logs().filter((l) => /TextStyleSheet in this Discord is an object with 4 entries: text-xs\/medium, text-xs\/bold, text-sm\/normal, heading-md\/semibold/.test(l)).length, 1);
+  assert.equal(w.logs().filter((l) => /TextStyleSheet has no "text-xs\/semibold"; using "text-xs\/bold"/.test(l)).length, 1);
+  assert.ok(w.hasLog(/TextStyleSheet has no "heading-xxl\/bold" at any weight/));
+  assert.ok(w.hasLog(/Fonts has no "PRIMARY_SEMIBOLD"; using "PRIMARY_BOLD"/));
+});
+
+test("text styles: writes and patches through the plugin's view reach Discord's module", async () => {
+  const { w, m } = await sharedMetro({ extraModules: [CATCH_ALL, TEXT_STYLES] });
+  const mod = m.findByProps("TextStyleSheet");
+  assert.notEqual(mod.TextStyleSheet.__catchAll, "TextStyleSheet", "the catch-all proxy was skipped");
+  const off = w.context.__vd.patcher.after("Text", mod, () => "patched");
+  assert.equal(w.run(`__r(401)`).Text(), "patched");
+  off();
+  assert.equal(w.run(`__r(401)`).Text(), null);
+  mod.extra = 1;
+  assert.equal(w.run(`__r(401)`).extra, 1);
+  assert.equal("Text" in mod, true);
+  assert.equal(m.findByPropsLazy("TextStyleSheet").TextStyleSheet["text-xs/semibold"].fontFamily, "gg-bold", "lazy finders too");
+});
+
+// ---------------------------------------------------------------- links opened by plugins
+
+const ROUTER = { id: 410, code: `module.exports = {
+  transitionToGuild: function (g, c, m) { (__test.nav = __test.nav || []).push(["guild", g, c, m]); },
+  transitionTo: function (path) { (__test.nav = __test.nav || []).push(["path", path]); },
+};` };
+const JUMP = { id: 411, code: `module.exports = { jumpToMessage: function (o) { (__test.nav = __test.nav || []).push(["jump", o.channelId, o.messageId, o.flash]); } };` };
+
+test("links: without Discord's link handler, Discord message links open inside Discord and other links go to Android", async () => {
+  const { w, m } = await sharedMetro({ extraModules: [CATCH_ALL, ROUTER] });
+  const url = m.common.url;
+  assert.equal(url.fushichoFallback, true);
+  await url.openDeeplink("https://discord.com/channels/111/222/333");
+  await url.openURL("https://canary.discordapp.com/channels/@me/5/6");
+  await url.openDeeplink("https://ptb.discord.com/channels/111/222");
+  await url.openURL("https://example.org/page");
+  await url.openDeeplink("https://discord.com.evil.example/channels/1/2/3");
+  assert.deepEqual(plain(w.T.nav), [["guild", "111", "222", "333"], ["path", "/channels/@me/5/6"], ["guild", "111", "222", null]]);
+  assert.deepEqual(plain(w.T.opened), ["https://example.org/page", "https://discord.com.evil.example/channels/1/2/3"]);
+  assert.equal(w.logs().filter((l) => /Discord's link handler was not found/.test(l)).length, 1, "said once");
+  assert.ok(w.hasLog(/opened a Discord link inside Discord with transitionToGuild\(guild, channel, message\) \(\/channels\/111\/222\/333\)/));
+  assert.ok(w.hasLog(/opened a Discord link inside Discord with transitionTo\(path\)/));
+});
+
+test("links: with only jumpToMessage, a message link jumps to the message; with nothing, the link goes to Android", async () => {
+  const jump = await sharedMetro({ extraModules: [JUMP] });
+  await jump.m.common.url.openDeeplink("https://discord.com/channels/@me/5/6");
+  assert.deepEqual(plain(jump.w.T.nav), [["jump", "5", "6", true]]);
+  assert.equal(jump.w.T.opened, undefined);
+
+  const none = await sharedMetro();
+  await none.m.common.url.openDeeplink("https://discord.com/channels/1/2/3");
+  assert.deepEqual(plain(none.w.T.opened), ["https://discord.com/channels/1/2/3"]);
+  assert.ok(none.w.hasLog(/no navigation function found to open \/channels\/1\/2\/3/));
+});
+
+test("links: Discord's own handler is used when found, also under a newer name", async () => {
+  const classic = { id: 412, code: `module.exports = { openURL: function (u) { (__test.real = __test.real || []).push(["url", u]); }, openDeeplink: function (u) { (__test.real = __test.real || []).push(["deep", u]); } };` };
+  const a = await sharedMetro({ extraModules: [CATCH_ALL, classic, ROUTER] });
+  assert.equal(a.m.common.url, a.w.run(`__r(412)`), "Discord's module itself");
+  a.m.common.url.openDeeplink("https://discord.com/channels/1/2/3");
+  assert.deepEqual(plain(a.w.T.real), [["deep", "https://discord.com/channels/1/2/3"]]);
+  assert.equal(a.w.T.nav, undefined);
+  assert.ok(a.w.hasLog(/common.url uses Discord's link handler \(props openURL\+openDeeplink/));
+
+  const renamed = { id: 413, code: `module.exports = { handleDeepLink: function (u) { (__test.real = __test.real || []).push(["handle", u]); return true; } };` };
+  const b = await sharedMetro({ extraModules: [renamed, ROUTER] });
+  const url = b.m.common.url;
+  url.openDeeplink("https://discord.com/channels/1/2/3");
+  await url.openURL("https://example.org/");
+  assert.deepEqual(plain(b.w.T.real), [["handle", "https://discord.com/channels/1/2/3"]]);
+  assert.deepEqual(plain(b.w.T.opened), ["https://example.org/"]);
+  assert.equal(url.handleDeepLink, b.w.run(`__r(413)`).handleDeepLink, "its other parts are Discord's");
+  assert.ok(b.w.hasLog(/common.url uses Discord's link handler \(props handleDeepLink/));
+});
+
+// A plugin shaped like a "jump to the first message" command: Discord's HTTP client, a private
+// bot reply in DMs, a link sent as a message, or the link opened inside Discord.
+const FIRST_MESSAGE = `(function (exports, commands, metro, common) {
+  var bot = metro.findByProps("sendBotMessage").sendBotMessage;
+  var http = metro.findByProps("getAPIBaseURL", "get");
+  var off;
+  exports.default = {
+    onLoad: function () {
+      off = commands.registerCommand({
+        name: "vdfirst", description: "First message", inputType: 1, applicationId: "-1",
+        options: [{ name: "send", description: "Send the link", type: 5, required: false }],
+        execute: function (args, ctx) {
+          var send = args.filter(function (a) { return a.name === "send"; })[0];
+          if (!ctx.guild) return bot(ctx.channel.id, "This only works in servers");
+          return http.get({ url: "/guilds/" + ctx.guild.id + "/messages/search", query: "sort_order=asc" }).then(function (res) {
+            var first = res.body.messages[0][0];
+            var link = "https://discord.com/channels/" + ctx.guild.id + "/" + first.channel_id + "/" + first.id;
+            return send && send.value ? { content: link } : common.url.openDeeplink(link);
+          });
+        },
+      });
+    },
+    onUnload: function () { off(); },
+  };
+  return exports;
+})({}, vendetta.commands, vendetta.metro, vendetta.metro.common);`;
+
+test("commands: a jump-to-message command finds Discord's HTTP client, opens the link inside Discord, sends it on request and replies privately", async () => {
+  const { file, text } = await installCounter(FIRST_MESSAGE);
+  const cmds = { id: 300, code: `module.exports = { getBuiltInCommands: function () { return []; } };` };
+  const send = { id: 301, code: `module.exports = { sendMessage: function (ch, msg) { (__test.sent = __test.sent || []).push([ch, msg]); }, receiveMessage: function () {} };` };
+  const bot = { id: 420, code: `module.exports = { sendBotMessage: function (ch, text) { (__test.bot = __test.bot || []).push([ch, text]); return { id: "77", channel_id: ch, author: { id: "1", bot: true }, content: text }; } };` };
+  const http = { id: 421, code: `Object.defineProperty(exports, "__esModule", { value: true }); exports.default = {
+    getAPIBaseURL: function () { return "https://discord.com/api/v9"; },
+    get: function (o) { (__test.http = __test.http || []).push(o.url); return Promise.resolve({ body: { messages: [[{ id: "999", channel_id: "222" }]] } }); },
+  };` };
+  const w = await startWith({ [file]: text }, {}, { extraModules: [CATCH_ALL, cmds, send, bot, http, ROUTER] });
+  assert.equal(w.fushicho.plugins.list()[0].running, true, w.fushicho.plugins.list()[0].error);
+  const cmd = w.run(`__r(300)`).getBuiltInCommands([1], true, false).find((c) => c.name === "vdfirst");
+  assert.ok(cmd);
+
+  cmd.execute([], { guild: { id: "111" }, channel: { id: "222", type: 0 } });
+  await pump(w, 2);
+  assert.deepEqual(plain(w.T.http), ["/guilds/111/messages/search"]);
+  assert.deepEqual(plain(w.T.nav), [["guild", "111", "222", "999"]], "opened inside Discord");
+  assert.equal(w.T.opened, undefined, "not handed to Android");
+  assert.equal(w.T.sent, undefined);
+
+  cmd.execute([{ name: "send", value: true }], { guild: { id: "111" }, channel: { id: "222", type: 0 } });
+  await pump(w, 2);
+  assert.deepEqual(plain(w.T.sent), [["222", { content: "https://discord.com/channels/111/222/999", tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }]]);
+
+  cmd.execute([], { channel: { id: "5", type: 1 } });
+  await pump(w, 2);
+  assert.deepEqual(plain(w.T.bot), [["5", "This only works in servers"]]);
+  assert.equal(w.T.sent.length, 1, "the private reply Discord made is not sent again as a message");
 });

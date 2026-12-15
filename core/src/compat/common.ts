@@ -1,13 +1,15 @@
 import type { Logger } from "../logger";
 import type { Metro } from "../metro";
 import { keyed, type Eager, type VdFilter } from "./eager";
+import { createLinks } from "./links";
 
 /**
  * `vendetta.metro.common`: Discord's commonly used modules, each looked up by
  * shape the first time it is read (through the eager finders, so the result
  * lands in the module cache). Where a module may be gone from newer Discord
  * builds there is a fallback of Fushicho's own: `i18n` (Discord moved to a
- * new intl system), `url` (React Native's Linking) and the `stylesheet`
+ * new intl system), `url` (links.ts: Discord links open inside Discord, others
+ * through React Native's Linking) and the `stylesheet`
  * helper, which Discord removed long ago.
  */
 
@@ -27,6 +29,8 @@ export interface CommonDeps {
   eager: Eager;
   metro: Metro;
   log: Logger;
+  /** What plugins get for a module (typography.ts); identity when left out. */
+  guard?: <T>(value: T) => T;
 }
 
 export function createCommon(deps: CommonDeps) {
@@ -121,17 +125,9 @@ export function createCommon(deps: CommonDeps) {
     return i18nStub;
   }
 
+  const links = createLinks({ eager: eager, metro: deps.metro, log: deps.log, ReactNative: ReactNative });
   function url(): any {
-    const real = first("url", [props("openURL", "openDeeplink")]);
-    if (real) return real;
-    const RN = ReactNative();
-    const Linking = RN && RN.Linking;
-    if (!Linking || typeof Linking.openURL !== "function") return undefined;
-    return {
-      openURL: function (u: string) { return Linking.openURL(u); },
-      openDeeplink: function (u: string) { return Linking.openURL(u); },
-      fushichoFallback: true,
-    };
+    return links.url();
   }
 
   function toasts(): any {
@@ -159,7 +155,7 @@ export function createCommon(deps: CommonDeps) {
     ReactNative: ReactNative,
     FluxDispatcher: function () { return first("FluxDispatcher", [props("_interceptors", "dispatch"), props("_currentDispatchActionType"), props("dispatch", "subscribe", "unsubscribe", "register")]); },
     Flux: function () { return first("Flux", [props("connectStores")]); },
-    constants: function () { return first("constants", [props("Fonts", "Permissions")]); },
+    constants: function () { const c = first("constants", [props("Fonts", "Permissions")]); return deps.guard ? deps.guard(c) : c; },
     channels: function () { return first("channels", [props("getVoiceChannelId")]); },
     i18n: i18n,
     url: url,

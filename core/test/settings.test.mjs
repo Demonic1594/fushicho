@@ -56,10 +56,29 @@ test("the main page groups plugins, tweaks, logs and about; safe mode and restar
   // safe mode switch
   byKey(m.tree, "safe", "TableSwitchRow").props.onValueChange(true);
   assert.equal(w.fushicho.app.safeMode, true);
-  // restart row
+  // restart row: the full restart, for native tweaks
   byKey(m.tree, "restart", "TableRow").props.onPress();
   await w.settle();
   assert.equal(w.T.restarts, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.T.restartArgs)), [{ ifCannotReopen: "close" }]);
+  // reload row: Discord's JavaScript again, the app stays open
+  assert.ok(labels.includes("Reload Discord"));
+  byKey(m.tree, "reload", "TableRow").props.onPress();
+  await w.settle();
+  assert.deepEqual([w.T.restarts, w.T.reloads], [1, 1]);
+});
+
+test("a native tweak switched since start offers Restart Discord on its page", async () => {
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, nativeTweaks: { blockAttribution: { state: "active", found: [], missing: [], note: null } } } }).loadCore().boot();
+  w.fushicho.tweaks.setEnabled("blockAttribution", false);
+  const page = openPage(w, "tweak:blockAttribution");
+  const apply = byKey(page.tree, "apply", "TableRow");
+  assert.equal(apply.props.label, "Restart Discord");
+  apply.props.onPress();
+  await w.settle();
+  assert.deepEqual([w.T.restarts, w.T.reloads], [1, 0]);
+  w.fushicho.tweaks.setEnabled("blockAttribution", true);
+  assert.equal(byKey(openPage(w, "tweak:blockAttribution").tree, "apply", "TableRow"), undefined, "nothing to apply");
 });
 
 test("the tweaks page groups tweaks with a switch and a state line each; switches work", () => {

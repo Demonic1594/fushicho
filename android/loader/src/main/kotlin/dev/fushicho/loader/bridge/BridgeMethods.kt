@@ -7,6 +7,7 @@ import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.logic.BridgeProtocol
 import dev.fushicho.loader.logic.JsonValues
 import dev.fushicho.loader.logic.Logger
+import dev.fushicho.loader.logic.RestartPlan
 
 /** What the bridge needs from the running app (kept as an interface so it can be tested on the JVM). */
 interface AppHost {
@@ -16,8 +17,14 @@ interface AppHost {
     /** Discord's versionCode, or null if unknown. */
     fun versionCode(): Long?
 
-    /** Relaunches Discord. Throws if that is not possible right now. */
-    fun restart()
+    /**
+     * Ends Discord's process and has Android start it again; returns "reopening" or, when it
+     * can't reopen and [ifCannotReopen] says so, "closing". Throws when Discord is left running.
+     */
+    fun restart(ifCannotReopen: RestartPlan.IfCannotReopen): String
+
+    /** Runs Discord's JavaScript again in this process; returns how. Throws if that isn't possible. */
+    fun reload(): String
 }
 
 /**
@@ -34,7 +41,7 @@ class BridgeMethods(
 
     val methodNames: List<String> = listOf(
         "bridge.info", "fs.read", "fs.write", "fs.delete", "fs.exists", "fs.list",
-        "config.get", "config.set", "boot.ok", "app.restart", "app.info", "log.write",
+        "config.get", "config.set", "boot.ok", "app.restart", "app.reload", "app.info", "log.write",
     )
 
     @Volatile private var firstCallSeen = false
@@ -105,9 +112,17 @@ class BridgeMethods(
             true
         }
         "app.restart" -> {
+            // No arguments (older cores): as before, Discord closes even when it can't reopen.
+            val ifCannotReopen = try {
+                RestartPlan.options(args)
+            } catch (e: IllegalArgumentException) {
+                throw BridgeException(e.message ?: "bad arguments")
+            }
+            host.restart(ifCannotReopen)
+        }
+        "app.reload" -> {
             expectArgs(method, args, 0)
-            host.restart()
-            true
+            host.reload()
         }
         "app.info" -> {
             expectArgs(method, args, 0)

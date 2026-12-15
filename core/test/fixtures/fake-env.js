@@ -24,6 +24,13 @@
     bridgeCalls: [],
     loaderLog: [],
     restarts: 0,
+    restartArgs: [],
+    // What the fake loader's app.restart does: "reopening", "closing", "refuse"
+    // (Discord can't reopen and the core said fail) or "old" (a loader from
+    // before app.reload: no arguments allowed).
+    restartBehavior: "reopening",
+    reloads: 0,
+    reloadBehavior: "ok", // "ok", "missing" (old loader) or "fails"
     bootOk: 0,
     fs: {},
   });
@@ -131,7 +138,24 @@
     "config.get": function () { return JSON.parse(T.fs["config.json"] || "{}"); },
     "config.set": function (c) { T.fs["config.json"] = JSON.stringify(c); return true; },
     "boot.ok": function () { T.bootOk++; return true; },
-    "app.restart": function () { T.restarts++; return true; },
+    "app.restart": function (opts) {
+      if (T.restartBehavior === "old") {
+        if (arguments.length) throw new Error("app.restart expects no arguments, got " + arguments.length);
+        T.restarts++;
+        return true;
+      }
+      T.restartArgs.push(opts === undefined ? null : opts);
+      var close = !opts || opts.ifCannotReopen !== "fail";
+      if (T.restartBehavior === "refuse" || (T.restartBehavior === "closing" && !close)) throw new Error("Discord can't reopen by itself: Discord is not in the foreground (importance 400)");
+      T.restarts++;
+      return T.restartBehavior === "closing" ? "closing" : "reopening";
+    },
+    "app.reload": function () {
+      if (T.reloadBehavior === "missing") throw new Error("unknown method: app.reload");
+      if (T.reloadBehavior === "fails") throw new Error("React Native's reload was not found in this Discord version");
+      T.reloads++;
+      return "ReactHost.reload via Application.getReactHost";
+    },
     "app.info": function () { return { versionName: info.versionName, versionCode: info.versionCode, safeMode: false, safeModeReason: null }; },
     "log.write": function (text) {
       if (T.options.noLogWrite) throw new Error("unknown method log.write");

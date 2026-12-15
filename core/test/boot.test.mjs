@@ -94,6 +94,55 @@ test("restart flushes config first, then asks the loader", async () => {
   assert.equal(w.T.restarts, 1);
 });
 
+test("restart asks the loader to close Discord when it can't reopen, and says so", async () => {
+  const w = createWorld().loadCore().boot();
+  w.fushicho.app.restart();
+  await w.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(w.T.restartArgs)), [{ ifCannotReopen: "close" }]);
+  assert.ok(w.hasLog(/restart: Discord is reopening/));
+  w.T.restartBehavior = "closing";
+  w.fushicho.app.restart();
+  await w.settle();
+  w.tick(10);
+  assert.ok(w.T.toasts.some((t) => /Discord closes now and can't reopen by itself: open it again\./.test(t)), w.T.toasts.join(" | "));
+});
+
+test("restart with a loader from before reload existed: called again without options", async () => {
+  const w = createWorld().loadCore().boot();
+  w.T.restartBehavior = "old";
+  w.fushicho.app.restart();
+  await w.settle();
+  assert.equal(w.T.restarts, 1);
+  assert.deepEqual([...w.T.bridgeCalls].filter((c) => c.method === "app.restart").map((c) => (c.args || []).length), [1, 0]);
+});
+
+test("reload flushes config, then uses Discord's BundleUpdaterManager; without it, the loader's app.reload", async () => {
+  const w = createWorld().loadCore().boot();
+  w.fushicho.storage.set("x", 1);
+  w.run(`globalThis.nativeModuleProxy = { BundleUpdaterManager: { reload: function () { __test.buReloads = (__test.buReloads || 0) + 1; } } };`);
+  w.fushicho.app.reload();
+  await w.settle();
+  assert.equal(w.T.buReloads, 1);
+  assert.equal(w.T.reloads, 0);
+  assert.equal(w.T.restarts, 0);
+  assert.deepEqual([...w.T.bridgeCalls].map((c) => c.method).slice(-2), ["config.set", "boot.ok"], "saved, and this run confirmed as booted, before the reload");
+  assert.equal(w.T.bootOk, 1, "quick reloads don't add up to crash-loop safe mode");
+  assert.ok(w.hasLog(/reload: using Discord's BundleUpdaterManager\.reload/));
+
+  w.run(`globalThis.nativeModuleProxy = { BundleUpdaterManager: null };`);
+  w.fushicho.app.reload();
+  await w.settle();
+  assert.equal(w.T.reloads, 1);
+  assert.equal(w.T.bootOk, 1, "boot.ok once per run");
+  assert.ok(w.hasLog(/reload: the loader started it \(ReactHost\.reload via Application\.getReactHost\)/));
+
+  w.T.reloadBehavior = "fails";
+  w.fushicho.app.reload();
+  await w.settle();
+  w.tick(10);
+  assert.ok(w.T.toasts.some((t) => /could not reload Discord\. Close Discord and open it again/.test(t)), w.T.toasts.join(" | "));
+});
+
 test("restart failure shows a toast instead of throwing", async () => {
   const w = createWorld({ options: { bridgeMode: "unhooked" } }).loadCore().boot();
   assert.doesNotThrow(() => w.fushicho.app.restart());

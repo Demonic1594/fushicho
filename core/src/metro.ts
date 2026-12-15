@@ -153,6 +153,8 @@ export interface Metro {
    */
   findByPath(path: string): any;
   waitForPath(path: string, callback: (exports: any) => void): Cancel;
+  /** Source paths reported so far (modules that finished loading) for which `test` is true. */
+  pathsMatching(test: (path: string) => boolean): string[];
   readonly moduleCount: number;
   /** How many modules reported their source path. */
   readonly pathCount: number;
@@ -697,6 +699,19 @@ export function createMetro(log: Logger): MetroInternals {
         w.done = true;
         pathWaiters = pathWaiters.filter(function (x) { return x !== w; });
       };
+    },
+    pathsMatching: function (test: (path: string) => boolean): string[] {
+      const out: string[] = [];
+      pathIds.forEach(function (_id, path) {
+        let ok = false;
+        try {
+          ok = !!test(path);
+        } catch (_) {
+          ok = false;
+        }
+        if (ok) out.push(path);
+      });
+      return out;
     },
     get moduleCount() { return modules.size; },
     get pathCount() { return pathIds.size; },
