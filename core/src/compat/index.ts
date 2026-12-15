@@ -170,6 +170,10 @@ export function createCompat(deps: CompatDeps) {
     wrapSync: wrapSync,
     awaitSyncWrapper: awaitSyncWrapper,
     createMMKVBackend: function (name: string) { return fileBackend(io, "vendetta/mmkv/" + safeName(name) + ".json", log); },
+    purgeStorage: function (name: string) {
+      if (!bridge.available) return Promise.resolve();
+      return bridge.call("fs.delete", "vendetta/mmkv/" + safeName(name) + ".json").then(function () {});
+    },
     createFileBackend: function (path: string) { return fileBackend(io, "vendetta/files/" + safeName(path), log); },
   });
 

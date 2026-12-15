@@ -571,6 +571,13 @@ test("ui, utils, storage and the other parts of the vendetta object, with fallba
   assert.equal(synced.ready, undefined, "not loaded yet");
   await w.settle();
   assert.equal(synced.ready, true);
+  const mmkv = vd.storage.createMMKVBackend("vd-test");
+  mmkv.set({ n: 1 });
+  await w.settle();
+  assert.deepEqual(JSON.parse(w.T.fs["vendetta/mmkv/vd-test.json"]), { n: 1 });
+  vd.storage.purgeStorage("vd-test");
+  await w.settle();
+  assert.equal(w.T.fs["vendetta/mmkv/vd-test.json"], undefined);
 
   // what Fushicho doesn't do
   let themeError;

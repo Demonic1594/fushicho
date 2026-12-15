@@ -23,6 +23,7 @@ Fushicho is alpha: the API may still change.
 - [Settings pages](#settings-pages)
 - [Debugging](#debugging)
 - [Rules](#rules)
+- [Vendetta plugins](#vendetta-plugins)
 
 ## Quick start
 
@@ -407,3 +408,84 @@ Tips:
 6. **Respect people.** Don't build plugins that collect other users' data,
    automate your account (self-bots) or spam. Client mods already break
    Discord's Terms of Service; don't make it worse for anyone else.
+
+## Vendetta plugins
+
+Fushicho can also run plugins written for Vendetta and the mods that grew from
+it (Bunny, Revenge, Kettu). They come as a folder on the web with a
+`manifest.json` and the plugin's code (`index.js`), the format those mods
+install from.
+
+### Adding one
+
+1. Open Discord's **Settings > Fushicho > Plugins** and tap
+   **Add Vendetta plugin**.
+2. Paste the plugin's URL: the folder, or its `manifest.json` or `index.js`.
+   It must start with `https://`.
+3. Tap **Check plugin**. Fushicho downloads the manifest and the code and shows
+   the plugin's name, authors, description, where it comes from and how big it
+   is, with a warning that a plugin runs with your Discord account. Nothing is
+   installed yet.
+4. Tap **Install**, then **Restart Discord**. The plugin starts after the
+   restart and shows in the Plugins list with a **Vendetta plugin** label.
+
+From a script or the console the same steps are
+`fushicho.plugins.installVendetta(url)`, `checkVendetta(url)` (checks only),
+`listVendetta()`, `checkVendettaUpdate(id)`, `updateVendetta(id)` and
+`uninstallVendetta(id)`. All of them return promises.
+
+### Updates and removing
+
+A Vendetta plugin's page in the Plugins list shows where it came from and the
+installed version, with **Check for update**, **Update** and **Uninstall**.
+
+- **Fushicho never updates a plugin by itself.** Check for update downloads the
+  plugin again and compares it with what is installed; it changes nothing.
+  When the code changed, an **Update to …** row shows the old and new version
+  and size. Only a tap on it (and on the confirmation) writes the new code, and
+  it runs after a restart.
+- **Uninstall** stops the plugin, then deletes its file and its saved settings.
+- Turning a plugin off, restarting it and its errors work like any other
+  plugin's.
+
+### What works
+
+Each plugin gets its own `vendetta` object, with the same names and shapes as
+Vendetta's, written for Fushicho:
+
+| Part | State |
+|---|---|
+| `metro`: `find`, `findAll`, `findByProps`, `findByName`, `findByDisplayName`, `findByTypeName`, `findByStoreName`, their `All` and `Lazy` forms, `filters`, `modules` | Works. Finders run modules that haven't run yet, skip a module that throws (and never try it again), return the first match by module id and look in a default export first. Results are cached per Discord version in `vendetta/metro-cache.json`. |
+| `metro.common`: `React`, `ReactNative`, `FluxDispatcher`, `Flux`, `constants`, `channels`, `i18n`, `url`, `toasts`, `stylesheet`, `clipboard`, `assets`, `invites`, `commands`, `navigation`, `navigationStack`, `NavigationNative`, `moment`, `chroma`, `lodash`, `util` | Looked up by shape when first used. `i18n` and `url` have small stand-ins when Discord's module isn't found. |
+| `patcher`: `before`, `after`, `instead` | Works, with Vendetta's argument order (`name, object, callback, oneTime`). Undone when the plugin stops. |
+| `storage`: `createProxy`, `useProxy`, `createStorage`, `wrapSync`, `awaitSyncWrapper`, `createMMKVBackend`, `createFileBackend`, `purgeStorage` | Works. Backends are JSON files under `vendetta/`. |
+| `plugin`: `id` (the source URL), `manifest`, `storage` | Works. `storage` is saved in `vendetta/storage/<name>.json`. |
+| `ui`: `components` (`Forms`, `General`, `Search`, `ErrorBoundary`, `Codeblock`, `Alert`, `Button`, `HelpMessage`, `SafeAreaView`, `Summary`), `toasts.showToast`, `alerts.showConfirmationAlert`, `alerts.showCustomAlert`, `assets`, `semanticColors`, `rawColors` | Works. When Discord has no `Forms` module, Fushicho draws its own form rows. A toast falls back to an Android toast. |
+| `utils`: `findInTree`, `findInReactTree`, `safeFetch`, `unfreeze`, `without`; `constants` (the URL patterns) | Works. |
+| `commands.registerCommand` | Works for simple commands added to Discord's built-in list; removed on stop. |
+| `logger`, `debug.getDebugInfo`, `loader.identity`, `version` | Works (`loader.identity.type` is `"fushicho"`). |
+| `settings` export of a plugin | Shown on the plugin's page in Fushicho's settings, inside an error boundary. |
+| `plugins.startPlugin`, `stopPlugin`, `getSettings`, `plugins` | Work on installed Vendetta plugins. |
+| `plugins.installPlugin`, `fetchPlugin`, `removePlugin`; `themes`; `alerts.showInputAlert`; `debug.connectToDebugger` | Not supported: they reject or throw with a message that says so. Install and remove plugins in Fushicho's settings. |
+
+Plugins that reach into a particular mod's internals (Bunny's or Revenge's own
+APIs, `window.bunny`, their settings screens) won't work, and a plugin that
+needs a Discord module that moved in your Discord version fails like it would
+in any mod. Its error shows on its page and in the log; Discord keeps running.
+
+### Safety model
+
+- **A Vendetta plugin is not sandboxed**, like any Fushicho plugin: it can read
+  your messages and your login token and act as you. Install only plugins from
+  people you trust; the confirmation screen says so before every install and
+  update.
+- Only `https://` URLs on a named host are accepted, without a user name,
+  query or `#`. The manifest is limited to 64 KiB and the code to 2 MiB.
+- When the manifest has a `hash`, the downloaded code must match it.
+  Fushicho also compiles the code, without running it, inside the function it
+  is wrapped in, so code that would break out of that function is refused.
+- The plugin is saved as an ordinary file in `plugins/` (`vd-<name>-<id>.js`),
+  with its source URL, manifest and the SHA-256 of its code. That hash is what
+  Check for update compares with. Nothing is downloaded at start-up: what runs
+  is always the code you installed or updated with a tap.
+- Safe mode turns Vendetta plugins off with the others.
