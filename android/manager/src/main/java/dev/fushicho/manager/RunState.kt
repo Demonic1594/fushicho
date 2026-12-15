@@ -306,7 +306,13 @@ object SignerStore {
 }
 
 /** The patched APKs waiting to be installed; survives process death (stored in SharedPreferences). */
-data class Pending(val packageName: String, val outputs: List<File>, val signerConfirmed: Boolean) {
+data class Pending(
+    val packageName: String,
+    val outputs: List<File>,
+    val signerConfirmed: Boolean,
+    /** Keep the APKs after a successful install ([PatchJob.keepInstalledApks]). */
+    val keepApks: Boolean = false,
+) {
     companion object {
         private const val PREFS = "pending"
 
@@ -317,6 +323,7 @@ data class Pending(val packageName: String, val outputs: List<File>, val signerC
                 .putString("package", result.packageName)
                 .putString("outputs", result.outputs.joinToString("\n") { it.path })
                 .putBoolean("signerConfirmed", result.signerConfirmed)
+                .putBoolean("keepApks", result.keepApks)
                 .commit()
         }
 
@@ -325,7 +332,7 @@ data class Pending(val packageName: String, val outputs: List<File>, val signerC
             val pkg = prefs.getString("package", null) ?: return null
             val files = prefs.getString("outputs", null)?.split("\n")?.filter { it.isNotEmpty() }?.map(::File).orEmpty()
             if (files.isEmpty() || files.any { !it.isFile }) return null
-            return Pending(pkg, files, prefs.getBoolean("signerConfirmed", false))
+            return Pending(pkg, files, prefs.getBoolean("signerConfirmed", false), prefs.getBoolean("keepApks", false))
         }
 
         fun clear(context: Context) {

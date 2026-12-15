@@ -39,8 +39,9 @@ import dev.fushicho.manager.core.Fushicho
 import dev.fushicho.manager.core.InstallLogFormat
 import dev.fushicho.manager.core.InstallLogStore
 import dev.fushicho.manager.core.InstallPlans
+import dev.fushicho.manager.core.PatchChoiceKeys
+import dev.fushicho.manager.core.PatchChoices
 import dev.fushicho.manager.core.InstallStatus
-import dev.fushicho.manager.core.LSPatchLayout
 import dev.fushicho.manager.core.LoaderUpdate
 import dev.fushicho.manager.core.LogEntry
 import dev.fushicho.manager.core.ResumeInstall
@@ -916,10 +917,20 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- helpers
 
-    private fun options() = PatchOptions(
-        sigBypassLevel = if (sigBypass.isChecked) LSPatchLayout.DEFAULT_SIG_BYPASS else 0,
-        filesAccess = filesAccess.isChecked,
-    )
+    private fun options() = PatchOptions.from(patchChoices())
+
+    /** What the user chose, from the check boxes and the saved choices ([PatchChoiceKeys]). */
+    private fun patchChoices(): PatchChoices {
+        val saved = getSharedPreferences(PatchChoiceKeys.PREFS, MODE_PRIVATE)
+        return PatchChoices(
+            sigBypass = sigBypass.isChecked,
+            filesAccess = filesAccess.isChecked,
+            appName = saved.getString(PatchChoiceKeys.APP_NAME, null),
+            besideOfficial = saved.getBoolean(PatchChoiceKeys.BESIDE_OFFICIAL, false),
+            separatePackage = saved.getString(PatchChoiceKeys.SEPARATE_PACKAGE, null) ?: PatchChoices.DEFAULT_SEPARATE_PACKAGE,
+            keepPatchedApks = saved.getBoolean(PatchChoiceKeys.KEEP_PATCHED_APKS, false),
+        )
+    }
 
     private fun currentKeySha(): String? = PatchJob.existingKeySha(workspace)
 

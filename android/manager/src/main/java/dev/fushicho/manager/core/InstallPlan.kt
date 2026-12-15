@@ -12,6 +12,12 @@ data class InstalledDiscord(
     val embeddedLoaderVersion: String?,
     /** Lower-case hex SHA-256 of every signing certificate Android reports (current and past). */
     val signerSha256: Set<String>,
+    /**
+     * For a separate copy ("install beside the official Discord"): the Discord package it was made
+     * from, read from the meta-data the manager adds ([ManifestRewriter.ORIGINAL_PACKAGE_META]).
+     * Null for Discord's own packages.
+     */
+    val originalPackage: String? = null,
 )
 
 enum class DiscordState {
@@ -74,6 +80,44 @@ object InstallPlans {
     }
 
     /**
+     * Plans "install beside the official Discord" from the apps on the phone. The source is the
+     * newer of the official Discord ([official], any of Discord's packages, patched or not) and the
+     * separate copy ([copy], whose originals are stored inside it); on a tie the official app wins.
+     * The target is always the separate copy: the official app is never uninstalled. The copy is
+     * updated in place when it is ours, and has to be uninstalled first when it is signed with
+     * another key. [InstallPlan.state] is the state of the source; [SeparatePlan.target] says what
+     * happens to the copy.
+     */
+    fun forSeparateFromInstalled(
+        official: InstalledDiscord?,
+        copy: InstalledDiscord?,
+        ourSignerSha256: String?,
+    ): Planned<SeparatePlan> {
+        val target = forSeparateTarget(copy, ourSignerSha256)
+        val useCopy = copy != null && copy.isLSPatched && (official == null || copy.versionCode > official.versionCode)
+        val source = when {
+            useCopy -> copy!!
+            official != null -> official
+            else -> return Planned.Error(
+                "Discord isn't installed. Install it from the Play Store first, or choose \"Use APK files\"."
+            )
+        }
+        val state = state(source, ourSignerSha256)
+        return Planned.Ok(SeparatePlan(source, useCopy, InstallPlan(state, target.needsUninstall, repatchFromInstalled = source.isLSPatched), target))
+    }
+
+    /**
+     * What installing APK files as the separate copy does to [copy] (the app installed under the
+     * separate package, or null): nothing to remove when it isn't installed or is ours; otherwise
+     * it has to be uninstalled first (only that copy, never the official Discord).
+     */
+    fun forSeparateTarget(copy: InstalledDiscord?, ourSignerSha256: String?): InstallPlan {
+        val state = state(copy, ourSignerSha256)
+        val needsUninstall = state != DiscordState.NOT_INSTALLED && state != DiscordState.FUSHICHO_OURS
+        return InstallPlan(state, needsUninstall, repatchFromInstalled = false)
+    }
+
+    /**
      * Android refuses to install an older versionCode over a newer one. Returns a message when the
      * files the user picked are older than the installed (patched) Discord that would be kept.
      */
@@ -84,6 +128,18 @@ object InstallPlans {
             "Android can't install an older version over a newer one without uninstalling first."
     }
 }
+
+/**
+ * A plan for "install beside the official Discord" from the phone. [source] is the app whose APKs
+ * are patched ([fromCopy]: the separate copy itself, re-patched from the originals inside it);
+ * [plan] is the plan for that source; [target] is what happens to the separate copy.
+ */
+data class SeparatePlan(
+    val source: InstalledDiscord,
+    val fromCopy: Boolean,
+    val plan: InstallPlan,
+    val target: InstallPlan,
+)
 
 /** Mirrors android.content.pm.PackageInstaller status codes (checked by a unit test). */
 object InstallStatus {
@@ -113,6 +169,12 @@ object InstallStatus {
                 "The installed Discord is newer than these files. Uninstall it first or pick newer files."
             "INSTALL_FAILED_INSUFFICIENT_STORAGE" in raw ->
                 "Not enough storage to install. Free up space and try again."
+            "INSTALL_FAILED_CONFLICTING_PROVIDER" in raw ->
+                "Another installed app already uses one of this app's content providers. For a separate copy, " +
+                    "choose another package name; otherwise report it with the log."
+            "INSTALL_FAILED_DUPLICATE_PERMISSION" in raw ->
+                "Another installed app already declares one of this app's permissions. For a separate copy, " +
+                    "choose another package name; otherwise report it with the log."
             "INSTALL_FAILED_OLDER_SDK" in raw ->
                 "This Discord version needs a newer Android version than this phone has."
             "INSTALL_PARSE_FAILED" in raw || "INSTALL_FAILED_INVALID_APK" in raw ->

@@ -38,6 +38,13 @@ class SigningKey(val keystore: File, val password: String, val alias: String) {
     /** Lower-case hex SHA-256 of the certificate's DER bytes (= PackageManager's Signature bytes). */
     fun certificateSha256(): String = Checksums.sha256(certificate().encoded)
 
+    /** The key and certificate chain, for signing APKs again after the manifest is changed ([ApkRewriter]). */
+    fun apkSigner(): ApkSigningKey {
+        val entry = load().getEntry(alias, KeyStore.PasswordProtection(password.toCharArray())) as? KeyStore.PrivateKeyEntry
+            ?: throw IOException("Keystore has no private key named '$alias'")
+        return ApkSigningKey(entry.privateKey, entry.certificateChain.map { it as X509Certificate })
+    }
+
     private fun load(): KeyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
         keystore.inputStream().use { load(it, password.toCharArray()) }
     }

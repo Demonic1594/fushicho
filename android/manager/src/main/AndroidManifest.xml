@@ -14,11 +14,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Android 11+ package visibility: only the Discord packages, no QUERY_ALL_PACKAGES. -->
+    <!--
+      Android 11+ package visibility: only the Discord packages and the default name of the
+      separate copy ("install beside the official Discord", PatchChoices.DEFAULT_SEPARATE_PACKAGE),
+      no QUERY_ALL_PACKAGES. A separate copy under another name is invisible to the manager.
+    -->
     <queries>
         <package android:name="com.discord" />
         <package android:name="com.discord.beta" />
         <package android:name="com.discord.alpha" />
+        <package android:name="dev.fushicho.discord" />
         <!-- The system package installer, to check install/uninstall confirmations before starting them. -->
         <intent>
             <action android:name="android.intent.action.INSTALL_PACKAGE" />

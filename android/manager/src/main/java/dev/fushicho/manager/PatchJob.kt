@@ -15,9 +15,13 @@ import dev.fushicho.manager.core.FileNames
 import dev.fushicho.manager.core.Fushicho
 import dev.fushicho.manager.core.InstallPlan
 import dev.fushicho.manager.core.InstallPlans
+import dev.fushicho.manager.core.KeptApks
 import dev.fushicho.manager.core.KnownSigners
+import dev.fushicho.manager.core.ManifestRewriteException
+import dev.fushicho.manager.core.PatchChoices
 import dev.fushicho.manager.core.PlannedApk
 import dev.fushicho.manager.core.Planned
+import dev.fushicho.manager.core.PostPatch
 import dev.fushicho.manager.core.RunSteps
 import dev.fushicho.manager.core.SignerChecks
 import dev.fushicho.manager.core.SignerVerdict
@@ -37,10 +41,13 @@ class UserFacingException(message: String) : Exception(message)
  * certificate Discord is known to use on this phone (or came from the Play Store app itself).
  */
 data class PatchResult(
+    /** The package the outputs install as: Discord's own, or the separate copy's. */
     val packageName: String,
     val outputs: List<File>,
     val needsUninstall: Boolean,
     val signerConfirmed: Boolean,
+    /** Keep the outputs after a successful install ([PatchJob.keepInstalledApks]). */
+    val keepApks: Boolean = false,
 )
 
 /**
@@ -74,22 +81,37 @@ class PatchJob(
         onStep()
     }
 
-    /** "Install Fushicho" / "Update loader": the source is the Discord installed on the phone. */
+    /** The installed app whose APKs are patched, and what happens to the target. */
+    private class Source(
+        val found: FoundDiscord,
+        /** Discord's own package name of what is patched (the original of a separate copy). */
+        val discordPackage: String,
+        val plan: InstallPlan,
+        val targetPackage: String,
+    )
+
+    /**
+     * "Install Fushicho" / "Update loader": the source is the Discord installed on the phone. With
+     * [PatchOptions.separatePackage] the target is the separate copy, and the source is the newer of
+     * the official Discord and that copy (see [InstallPlans.forSeparateFromInstalled]).
+     */
     fun fromInstalled(options: PatchOptions): PatchResult {
-        val (found, plan) = step(StepId.CHECK_DISCORD) {
-            val found = DiscordInfo.find(pm, work.scratch)
-            val plan = when (val p = InstallPlans.forInstalledSource(found?.summary, existingKeySha(work))) {
-                is Planned.Error -> throw UserFacingException(p.message)
-                is Planned.Ok -> p.value
-            }
-            checkNotNull(found) // forInstalledSource returns an error when Discord is missing
-            val d = found.summary
-            log("Found ${d.packageName} ${d.versionName} (${d.versionCode}), state: ${plan.state}")
-            learnFromInstalled(found, plan.state)
-            steps.succeed(StepId.CHECK_DISCORD, "${d.versionName} (${d.versionCode}), ${plan.state.name.lowercase().replace('_', ' ')}")
-            found to plan
+        val separate = separatePackage(options)
+        val source = step(StepId.CHECK_DISCORD) {
+            val source = if (separate == null) installedSource() else separateSource(separate)
+            val d = source.found.summary
+            log("Found ${d.packageName} ${d.versionName} (${d.versionCode}), state: ${source.plan.state}")
+            if (source.found.summary.originalPackage == null) learnFromInstalled(source.found, source.plan.state)
+            steps.succeed(
+                StepId.CHECK_DISCORD,
+                (if (separate != null && d.packageName == separate) "Separate copy " else "") +
+                    "${d.versionName} (${d.versionCode}), ${source.plan.state.name.lowercase().replace('_', ' ')}",
+            )
+            source
         }
-        val pkg = found.summary.packageName
+        val found = source.found
+        val plan = source.plan
+        val pkg = source.discordPackage
         val set = step(StepId.COLLECT_FILES) {
             val set = when (val s = ApkSets.fromInstalled(found.appInfo.sourceDir, found.appInfo.splitSourceDirs)) {
                 is Planned.Error -> throw UserFacingException(s.message)
@@ -99,18 +121,19 @@ class PatchJob(
             set
         }
         val inputBytes = set.totalBytes()
+        val rewriteBytes = rewriteSpace(options, set.apks.map { it.source })
         // Re-patching unpacks the originals stored inside the patched APKs (about half their size).
-        step(StepId.CHECK_SPACE) { checkStorage(inputBytes, if (plan.repatchFromInstalled) inputBytes / 2 else 0) }
+        step(StepId.CHECK_SPACE) { checkStorage(inputBytes, (if (plan.repatchFromInstalled) inputBytes / 2 else 0) + rewriteBytes) }
         if (plan.repatchFromInstalled) {
             val recovered = step(StepId.RECOVER_ORIGINALS) {
-                log("Discord is already patched: recovering the original APKs stored inside it")
+                log("${found.summary.packageName} is already patched: recovering the original APKs stored inside it")
                 recoverOriginals(set)
             }
             val confirmed = step(StepId.CHECK_FILES) {
-                val mayLearn = KnownSigners.mayLearnFromRecovered(plan.state, SignerStore.lastPatchConfirmed(context, pkg))
+                val mayLearn = KnownSigners.mayLearnFromRecovered(plan.state, SignerStore.lastPatchConfirmed(context, found.summary.packageName))
                 checkSigner(pkg, recovered, learn = mayLearn, pickedFiles = false)
             }
-            return patch(pkg, recovered, null, plan, options, confirmed)
+            return patch(source.targetPackage, recovered, null, plan, options, confirmed)
         }
         skip(StepId.RECOVER_ORIGINALS, "Discord isn't patched yet")
         val confirmed = step(StepId.CHECK_FILES) {
@@ -127,12 +150,57 @@ class PatchJob(
                 }
             }
         }
-        return patch(pkg, null, set, plan, options, confirmed)
+        return patch(source.targetPackage, null, set, plan, options, confirmed)
     }
+
+    private fun installedSource(): Source {
+        val found = DiscordInfo.find(pm, work.scratch)
+        val plan = when (val p = InstallPlans.forInstalledSource(found?.summary, existingKeySha(work))) {
+            is Planned.Error -> throw UserFacingException(p.message)
+            is Planned.Ok -> p.value
+        }
+        checkNotNull(found) // forInstalledSource returns an error when Discord is missing
+        return Source(found, found.summary.packageName, plan, found.summary.packageName)
+    }
+
+    private fun separateSource(separate: String): Source {
+        val official = DiscordInfo.find(pm, work.scratch)
+        val copy = separateCopy(separate)
+        val planned = when (val p = InstallPlans.forSeparateFromInstalled(official?.summary, copy?.summary, existingKeySha(work))) {
+            is Planned.Error -> throw UserFacingException(p.message)
+            is Planned.Ok -> p.value
+        }
+        val found = if (planned.fromCopy) copy!! else official!!
+        if (copy != null) log("Separate copy $separate: ${planned.target.state}")
+        log(if (planned.fromCopy) "Source: the separate copy (newer than the official Discord, or the only one)" else "Source: ${found.summary.packageName}")
+        return Source(found, found.summary.originalPackage ?: found.summary.packageName, planned.plan, separate)
+    }
+
+    /** The validated separate package of [options], or null when installing over Discord. */
+    private fun separatePackage(options: PatchOptions): String? {
+        val name = options.separatePackage ?: return null
+        PatchChoices.packageProblem(name)?.let { throw UserFacingException("Separate install: $it") }
+        log("Experimental: installing beside the official Discord as $name")
+        return name
+    }
+
+    /** The separate copy installed as [name], or null; an unrelated app with that name is an error. */
+    private fun separateCopy(name: String): FoundDiscord? {
+        val copy = DiscordInfo.findPackage(pm, name, work.scratch)
+        if (copy == null && DiscordInfo.isInstalled(pm, name)) {
+            throw UserFacingException("Another app is already installed as $name. Choose another package name for the separate copy.")
+        }
+        return copy
+    }
+
+    /** Extra space for writing the largest output again when its manifest changes. */
+    private fun rewriteSpace(options: PatchOptions, inputs: List<File>): Long =
+        if (PostPatch.needed(options.separatePackage, options.appName)) 2 * (inputs.maxOfOrNull { it.length() } ?: 0) else 0
 
     /** "Use APK files": the user picked APKs or one .apks/.xapk/.apkm bundle. */
     fun fromUris(uris: List<Uri>, options: PatchOptions): PatchResult {
         if (uris.isEmpty()) throw UserFacingException("No files were selected.")
+        val separate = separatePackage(options)
         val set = step(StepId.READ_FILES) {
             work.reset(work.picked)
             val copied = uris.map(::copyUri)
@@ -158,7 +226,8 @@ class PatchJob(
             set
         }
         val alreadyPatched = ApkZip.isLSPatched(set.base.source)
-        step(StepId.CHECK_SPACE) { checkStorage(set.totalBytes(), if (alreadyPatched) set.totalBytes() / 2 else 0) }
+        val rewriteBytes = rewriteSpace(options, set.apks.map { it.source })
+        step(StepId.CHECK_SPACE) { checkStorage(set.totalBytes(), (if (alreadyPatched) set.totalBytes() / 2 else 0) + rewriteBytes) }
         val inputs = if (alreadyPatched) {
             step(StepId.RECOVER_ORIGINALS) {
                 log("The selected files are already patched: recovering the original APKs inside them")
@@ -174,19 +243,21 @@ class PatchJob(
             if (pkg !in Fushicho.DISCORD_PACKAGES) throw UserFacingException("These files are not Discord (package $pkg).")
             Triple(pkg, versionCode, checkSigner(pkg, inputs, learn = false, pickedFiles = true))
         }
+        val target = separate ?: pkg
         val plan = step(StepId.CHECK_DISCORD) {
-            val found = DiscordInfo.findPackage(pm, pkg, work.scratch)
-            val plan = InstallPlans.forFileSource(found?.summary, existingKeySha(work))
+            val found = if (separate != null) separateCopy(separate) else DiscordInfo.findPackage(pm, pkg, work.scratch)
+            val plan = if (separate != null) InstallPlans.forSeparateTarget(found?.summary, existingKeySha(work))
+            else InstallPlans.forFileSource(found?.summary, existingKeySha(work))
             InstallPlans.downgradeProblem(found?.summary, plan, versionCode)?.let { throw UserFacingException(it) }
-            if (found != null) learnFromInstalled(found, plan.state)
+            if (found != null && separate == null) learnFromInstalled(found, plan.state)
             steps.succeed(
                 StepId.CHECK_DISCORD,
-                if (found == null) "$pkg isn't installed" else "${found.summary.versionName}, ${plan.state.name.lowercase().replace('_', ' ')}",
+                if (found == null) "$target isn't installed" else "${found.summary.versionName}, ${plan.state.name.lowercase().replace('_', ' ')}",
             )
             plan
         }
-        log("Selected $pkg ($versionCode), ${inputs.size} APK file(s)")
-        return patch(pkg, inputs, null, plan, options, confirmed)
+        log("Selected $pkg ($versionCode), ${inputs.size} APK file(s)" + if (separate != null) ", to install as $separate" else "")
+        return patch(target, inputs, null, plan, options, confirmed)
     }
 
     /**
@@ -261,13 +332,26 @@ class PatchJob(
                 progress(label, percent)
             }
             if (outputs.isEmpty()) throw UserFacingException("LSPatch produced no output.")
+            if (PostPatch.needed(options.separatePackage, options.appName)) {
+                val what = if (options.separatePackage != null) "Renaming to ${options.separatePackage}" else "Setting the app name"
+                val rewritten = try {
+                    Patcher.postProcess(outputs, key, options, log) { index, total ->
+                        val label = "$what: APK $index of $total"
+                        steps.note(StepId.PATCH_APKS, label)
+                        progress(label, -1)
+                    }
+                } catch (e: ManifestRewriteException) {
+                    throw UserFacingException(e.message ?: "Couldn't change the app's manifest.")
+                }
+                log("$what: $rewritten APK file(s) rewritten and signed again")
+            }
             steps.succeed(StepId.PATCH_APKS, "${Storage.mb(outputs.sumOf { it.length() })} written")
             outputs
         }
         work.reset(work.input)
         work.reset(work.picked)
         log("Patched: " + outputs.joinToString { it.name })
-        return PatchResult(pkg, outputs, plan.needsUninstall, confirmed)
+        return PatchResult(pkg, outputs, plan.needsUninstall, confirmed, options.keepApks)
     }
 
     /** The loader APK bundled in this manager, copied out of the assets. */
@@ -352,6 +436,37 @@ class PatchJob(
             dir.usableSpace
         }
 
+        /**
+         * The patched APKs kept after the last successful install with "keep patched APKs" on, base
+         * first; empty when none are kept. They live in no-backup app storage
+         * ([Workspace.kept]), outside the work files, so "Clear work files" keeps them; use
+         * [deleteKeptApks] to remove them. For "Export patched APKs".
+         */
+        fun keptApks(context: Context): List<File> = KeptApks.list(Workspace(context).kept)
+
+        /** The package the kept APKs install as, or null when none are kept. */
+        fun keptPackage(context: Context): String? = KeptApks.packageName(Workspace(context).kept)
+
+        fun deleteKeptApks(context: Context) {
+            Workspace(context).kept.deleteRecursively()
+        }
+
+        /**
+         * Call after [pending] was installed successfully, before the work files are cleared: keeps
+         * its APKs when the run asked for it ([PatchResult.keepApks]), replacing earlier kept ones;
+         * otherwise deletes kept APKs of an earlier run for the same package, which no longer match
+         * what is installed (kept APKs of the other app, Discord or the separate copy, stay).
+         * Moves the files (no copy). Returns the files kept now (empty when none).
+         */
+        fun keepInstalledApks(context: Context, pending: Pending): List<File> {
+            val dir = Workspace(context).kept
+            if (!pending.keepApks) {
+                if (KeptApks.packageName(dir) == pending.packageName) dir.deleteRecursively()
+                return emptyList()
+            }
+            return KeptApks.keep(pending.outputs, dir, pending.packageName)
+        }
+
         /** SHA-256 of this manager's signing certificate, or null before the first patch created the key. */
         fun existingKeySha(work: Workspace): String? = runCatching {
             val file = File(work.keys, "signing.keystore")
@@ -385,6 +500,8 @@ class PatchJob(
 class Workspace(context: Context) {
     val root = File(context.noBackupFilesDir, "work").apply { mkdirs() }
     val keys = File(context.noBackupFilesDir, "keys").apply { mkdirs() }
+    /** Patched APKs kept after an install ([PatchJob.keptApks]); not part of the work files. */
+    val kept = File(context.noBackupFilesDir, "kept-apks")
     val input = File(root, "input")
     val picked = File(root, "picked")
     val out = File(root, "out")
@@ -395,7 +512,7 @@ class Workspace(context: Context) {
         dir.mkdirs()
     }
 
-    /** Removes everything but the signing key. */
+    /** Removes everything but the signing key and the kept APKs. */
     fun clear() {
         root.deleteRecursively()
         scratch.deleteRecursively()

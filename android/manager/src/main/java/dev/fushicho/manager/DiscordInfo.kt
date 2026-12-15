@@ -9,6 +9,8 @@ import dev.fushicho.manager.core.Checksums
 import dev.fushicho.manager.core.Fushicho
 import dev.fushicho.manager.core.InstalledDiscord
 import dev.fushicho.manager.core.LSPatchLayout
+import dev.fushicho.manager.core.ManifestRewriter
+import dev.fushicho.manager.core.PatchChoices
 import java.io.File
 
 /** An installed Discord: what the planner needs, plus where its APK files are. */
@@ -22,18 +24,46 @@ object DiscordInfo {
         Fushicho.DISCORD_PACKAGES.asSequence().mapNotNull { findPackage(pm, it, scratchDir) }.firstOrNull()
 
     /**
+     * The app the next patch run installs to, for status, open and uninstall: the separate copy
+     * when [choices] install beside the official Discord (null while it isn't installed), otherwise
+     * the first installed Discord ([find]).
+     */
+    fun findTarget(pm: PackageManager, choices: PatchChoices, scratchDir: File): FoundDiscord? =
+        if (choices.besideOfficial) findPackage(pm, choices.separatePackage.trim(), scratchDir) else find(pm, scratchDir)
+
+    /**
+     * True if any app is installed as [packageName] and visible to the manager (the manager's
+     * manifest lists Discord's packages and [PatchChoices.DEFAULT_SEPARATE_PACKAGE] in <queries>;
+     * another name is invisible on Android 11+).
+     */
+    @Suppress("DEPRECATION")
+    fun isInstalled(pm: PackageManager, packageName: String): Boolean = try {
+        pm.getPackageInfo(packageName, 0)
+        true
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    /**
      * The installed Discord with exactly [packageName] (for example the package of the APKs being
-     * installed), or null if that package isn't installed or isn't one of Discord's packages.
+     * installed), or null if that package isn't installed or is neither one of Discord's packages
+     * nor a separate copy this manager made (an app whose manifest carries
+     * [ManifestRewriter.ORIGINAL_PACKAGE_META] naming one of Discord's packages).
      */
     @Suppress("DEPRECATION") // int-flag overloads are deprecated on API 33+ but work on every version we support.
     fun findPackage(pm: PackageManager, packageName: String, scratchDir: File): FoundDiscord? {
-        if (packageName !in Fushicho.DISCORD_PACKAGES) return null
+        val isDiscord = packageName in Fushicho.DISCORD_PACKAGES
+        if (!isDiscord && PatchChoices.packageProblem(packageName) != null) return null
         val info = try {
             pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_META_DATA)
         } catch (e: PackageManager.NameNotFoundException) {
             return null
         }
         val app = info.applicationInfo ?: return null
+        val original = if (isDiscord) null else {
+            app.metaData?.getString(ManifestRewriter.ORIGINAL_PACKAGE_META)?.takeIf { it in Fushicho.DISCORD_PACKAGES }
+                ?: return null
+        }
         val base = app.sourceDir?.let(::File)
         val patched = app.metaData?.containsKey(LSPatchLayout.MANIFEST_META_KEY) == true ||
             (base != null && ApkZip.isLSPatched(base))
@@ -52,6 +82,7 @@ object DiscordInfo {
                 isLSPatched = patched,
                 embeddedLoaderVersion = loaderVersion,
                 signerSha256 = signers.map { Checksums.sha256(it.toByteArray()) }.toSet(),
+                originalPackage = original,
             ),
             app,
         )
