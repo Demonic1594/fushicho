@@ -59,6 +59,20 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - Manager: Help screen with common fixes.
 - Loader: runs in a separate copy of Discord and fixes resource lookups and
   shared-file links there.
+- Vendetta plugins (also Bunny, Revenge and Kettu plugins): add one from its URL
+  in Settings > Fushicho > Plugins > Add Vendetta plugin, after a confirmation
+  that shows what you're installing. They update only when you tap Update after
+  Check for update; Uninstall deletes the plugin and its settings. Untested with
+  real plugins on a phone so far.
+- A "Load modules for Vendetta plugins" switch (on by default) for the forced
+  module loading those plugins expect; it only runs while such a plugin is on.
+- Tweaks report what they found (active, partly active, not found) on the
+  Tweaks page and in one `tweaks:` log line; each tweak has its own page.
+- New tweaks: Sentry off in Discord's JavaScript, tweak guard (turns off a
+  tweak that keeps failing), crash logging, start-up timings (all on); Try again
+  on Discord's crash screen and quiet start-up (off).
+- New native tweak Block install tracking (on): stops AppsFlyer and Adjust from
+  starting or sending.
 - `loader.log` now has the core's own log lines too (bridge method `log.write`),
   and the loader notes the core's first bridge call. If the core can't reach
   the loader, a toast says why, and the start notice names a broken link.
@@ -121,6 +135,10 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- noTrack no longer leaves Discord code that waits on an analytics call
+  hanging, and also blocks `/beaker` and stops the metrics timer.
+- Block crash reporting also stops Sentry's own start, and says "partly active"
+  on Discord 357, where Discord's own method was renamed.
 - Settings entry on Discord 357.17: React Native's bridgeless NativeModules
   proxy claims to have every property, so it was taken for Discord's settings
   config and refused the change. Module finders now skip such catch-all
