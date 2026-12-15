@@ -72,14 +72,19 @@ it was re-signed or patched. The root method does not change the APK.
 1. Install the official Discord from the Play Store if it isn't installed, and update it.
 2. Install `fushicho-manager.apk`. Android asks you to allow installing apps from your browser or
    file manager. Allow it once.
-3. Open **Fushicho Manager**. It shows the Discord it found and the loader version it carries.
-4. Leave **Signature spoofing** on. Leave **Show Discord's files in the Files app** off unless
-   you need it (see [Files access](#files-access-optional)).
-5. Tap **Install Fushicho** and confirm. On Android 13 and newer the manager asks once whether it
-   may show notifications (it works without them). Patching takes a minute or two and needs free
+3. Open **Fushicho Manager**. The first time, it shows a **Permissions** checklist (see
+   [The manager's screens](#the-managers-screens)); allow installing apps, the rest is optional.
+   The home screen then shows a card for each Discord it found (Discord, Discord Beta, Discord
+   Alpha), with its version, whether Fushicho is in it, and the loader version the manager carries.
+4. Tap **Install Fushicho** on Discord's card. The **Patch options** appear: leave
+   **Signature spoofing** on, and leave **Show Discord's files in the Files app** off unless you
+   need it (see [Files access](#files-access-optional)). Tap **Continue** and confirm.
+5. On Android 13 and newer the manager asks whether it may show notifications (it works without
+   them; after two refusals it offers Android's settings instead). Patching takes a minute or two and needs free
    storage: about five times the size of Discord, plus 200 MB. The manager checks this first and
-   tells you how much to free up. The steps are listed as they run (**Prepare**, **Patch**,
-   **Install**), each with its time; a step that fails shows why.
+   tells you how much to free up. The home screen lists the steps as they run (**Prepare**,
+   **Patch**, **Install**), each with its time; a step that fails shows why. **Show log** shows
+   the full log as it's written.
 
    You can switch to another app while it works: a notification shows the progress, and when the
    manager is in the background it tells you when Discord is patched (tap it to install). Back
@@ -92,7 +97,7 @@ it was re-signed or patched. The root method does not change the APK.
    lets an app be replaced by one signed with the same key, and only Discord has Discord's key.
    Uninstalling deletes Discord's data on this phone (you're signed out; messages and servers
    are kept by Discord).
-8. Confirm Android's install dialog. Open Discord and sign in.
+8. Confirm Android's install dialog. Open Discord (the card's **Open** button) and sign in.
 9. Turn off auto-update for Discord in the Play Store: open Discord's page in the Play Store
    → **⋮** → untick **Enable auto update**. The Play Store can't install its update over the
    patched app, so leaving this on only causes failed updates.
@@ -114,6 +119,42 @@ carries on but writes a warning with the files' certificate fingerprint into the
 Discord's APKs from a source you trust. The split APKs must be signed like the base APK; when the
 base APK is confirmed, a split whose signature is missing or broken stops the manager too.
 
+### The manager's screens
+
+- **Home.** One card per installed Discord (and the [separate app](#beside-the-official-discord-experimental)
+  when it's installed): version, a badge (**Fushicho**, **Update available** or **Other mod**),
+  and **Open**, **Install Fushicho** / **Update loader** / **Patch again**, and **Uninstall**. A
+  banner appears when a required permission is missing. While a run is going, the card at the
+  bottom shows its steps and progress.
+- **Patch options** appear before every run: the app name on the home screen (empty keeps
+  Discord's own), installing beside the official Discord, signature spoofing, files access and
+  keeping the patched APKs. They're remembered for the next run.
+- **Plugins** (menu): see [Plugins in the manager](#plugins-in-the-manager).
+- **Settings** (menu): theme (system, light or dark; on Android 12 and newer it uses your
+  wallpaper colours), **Keep patched APKs**, **Export patched APKs** (copies them into a folder
+  you pick), **Clear work files and cache** (with their size), the installer, **Show the Play
+  Protect hint again**, **Permissions**, **Install logs**, **Share a Fushicho log from Discord**,
+  help and about.
+- **Permissions**: installing apps (required, unless you use the root installer), notifications
+  (Android 13+, recommended: they show progress while the manager is in the background) and
+  battery optimisation (optional: it opens Android's list, where you can set the manager to
+  *Not optimised* so long runs aren't stopped). Each row shows its state and a button.
+- **Help** (menu): the common problems from [Troubleshooting](#troubleshooting) in short.
+
+**Root installer.** If your phone is rooted (`su` is present), Settings › **Installer** can use
+root instead of Android's installer: the manager installs with `pm` through `su`, without
+Android's install dialog and without needing to be allowed to install apps. Your root manager
+asks once whether to grant the manager root. Uninstalling the official Discord still asks first.
+It doesn't turn off Android's package verification, so Play Protect can still scan the app.
+
+### Beside the official Discord (experimental)
+
+With **Install beside the official Discord** on in the patch options, the manager installs the
+patched Discord as a separate app under another package name (`dev.fushicho.discord` unless you
+type another one), so the official Discord stays installed with its data. The separate app has
+its own sign-in, plugins and settings, and its own card on the home screen. **Push notifications
+and Google sign-in may not work there**: both are tied to Discord's own package name.
+
 ### Files access (optional)
 
 On a phone without root, Discord's private folder (where plugins and `config.json` live)
@@ -126,6 +167,24 @@ file picker. That includes Discord's login token, and anything written to
 `files/fushicho/plugins/` runs inside Discord with full access to your account. Turn the option
 on only when you need it, grant it only to a file manager you trust, and patch again without it
 afterwards. The change takes effect the next time Discord is patched (**Install Fushicho** or **Update loader**).
+
+### Plugins in the manager
+
+The **Plugins** screen manages a patched Discord's plugins through files access, so it works
+without root. If files access is off for that Discord, the screen says how to turn it on (patch
+again with **Show Discord's files in the Files app** on).
+
+1. Pick the Discord (when more than one is patched), then tap **Choose folder**. Android's file
+   picker opens at that Discord: tap **Use this folder**, then **Allow**. The manager keeps this
+   access until you tap **Remove folder access** or uninstall that Discord.
+2. The screen lists the `.js` files in `files/fushicho/plugins` with their name and version.
+   **Add plugin…** copies a `.js` file you pick into that folder (after a warning: a plugin runs
+   inside Discord with full access to your account; only add plugins you trust). **Delete**
+   removes one after you confirm.
+3. The **Safe mode** switch sets `safeMode` in `config.json` (shown when the file has that
+   field). The manager changes only that value and keeps the rest of the file as it was.
+
+Force-stop and reopen Discord (or use **Open Discord**) for changes to take effect.
 
 ## No root: from a computer
 
@@ -202,8 +261,8 @@ first (losing its data again). Update the manager by installing over it instead.
 force-stop Discord. Fushicho's own files stay in Discord's data folder until you clear
 Discord's storage. They do nothing without the loader.
 
-**No root.** In the manager tap **Uninstall Discord**, or uninstall it from Android's settings.
-Then tap **Get official Discord** (or open the Play Store) and install it again. Turn Play Store
+**No root.** In the manager tap **Uninstall** on Discord's card, or uninstall it from Android's
+settings. Then tap **Get Discord** (or open the Play Store) and install it again. Turn Play Store
 auto-update back on.
 
 ## Safe mode
@@ -239,7 +298,8 @@ Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core sti
   exit
   ```
 
-  Without root, edit the file through [files access](#files-access-optional).
+  Without root, use the **Safe mode** switch on the manager's [Plugins](#plugins-in-the-manager)
+  screen, or edit the file through [files access](#files-access-optional).
 
 If nothing else works, remove Fushicho as described in [Uninstall and restore](#uninstall-and-restore).
 On a rooted phone, turning the module off is enough.
@@ -251,7 +311,7 @@ read them on the phone. The quickest way to send one:
 
 - In Discord: **Settings › Fushicho › Logs › Share loader log** (or **Share core log**).
   This opens Android's share sheet with the newest part of the file.
-- In the manager: **Share a Fushicho log from Discord…** opens the system file picker
+- In the manager: **Settings › Share a Fushicho log from Discord** opens the system file picker
   (this needs [files access](#files-access-optional)); choose **Discord** in its side menu,
   then `files › fushicho › logs`.
 
@@ -281,15 +341,16 @@ adb logcat -d -s Fushicho ReactNativeJS FushichoManager > fushicho.log
 ### Install logs (manager)
 
 The manager saves a log of every patch and install attempt (the newest 20). **Install logs**
-lists them with their date and outcome; open one to read, **Share** or **Copy** it, or
+(home screen, or Settings) lists them with their date and outcome; open one to read, **Share** or **Copy** it, or
 **Delete all**. Each starts with the manager and bundled loader versions, Discord's package,
 version and state, the phone model, Android version, processor (Android 12+), free storage and
 the patch options, then the steps with their times, the error and the full log. If the manager
 was restarted while Android's install dialog was open, the install result is added to the same
 log. Please attach the newest one when you report a problem with the manager.
 
-**Clear work files** (shown when there are any) deletes the copies of Discord's APKs the manager
-keeps between patching and installing. It keeps the signing key and the install logs.
+**Settings › Clear work files and cache** deletes the copies of Discord's APKs the manager
+keeps between patching and installing, and any patched APKs it kept. It keeps the signing key and
+the install logs.
 
 Logs can contain your user ID, server names and file paths. Read them before posting
 them publicly. On a rooted phone with LSPosed, the module log in the LSPosed manager also
@@ -299,7 +360,7 @@ shows whether the module was loaded into Discord.
 
 | Message | What to do |
 |---|---|
-| *Not enough free storage* | Free the amount shown and try again. **Clear work files** in the manager frees space left over from earlier attempts. |
+| *Not enough free storage* | Free the amount shown and try again. **Settings › Clear work files and cache** in the manager frees space left over from earlier attempts. |
 | *not signed by Discord* | The picked APK files are signed by someone else than the Discord this phone has seen. Get the files from a trustworthy source, or install Discord from the Play Store and use **Install Fushicho**. |
 | Play Protect blocks the install | Tap **More details**, then **Install anyway**. |
 | No progress notification | Allow the manager's notifications in Android's app settings. The work runs either way. |
