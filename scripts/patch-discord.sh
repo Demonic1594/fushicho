@@ -236,9 +236,10 @@ main() {
     major="$(java_major "$(java -version 2>&1)")"
     (( major >= JAVA_MIN )) || die "Java $JAVA_MIN or newer is required (found $major)"
 
-    local work
-    work="$(mktemp -d "${TMPDIR:-/tmp}/fushicho.XXXXXX")"
-    trap 'rm -rf -- "$work"' EXIT
+    # Global, so the EXIT trap can still see it after this function returns (set -u).
+    FUSHICHO_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fushicho.XXXXXX")"
+    trap 'rm -rf -- "${FUSHICHO_WORK_DIR:-}"' EXIT
+    local work="$FUSHICHO_WORK_DIR"
 
     if (( from_device )); then
         command -v adb >/dev/null 2>&1 || die "adb not found (Android platform-tools)"
