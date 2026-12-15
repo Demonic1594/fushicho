@@ -153,7 +153,7 @@ fushicho.log: { debug, info, warn, error }
 fushicho.metro: { filters: { byProps, byName, byStoreName }, find, findAll, findByProps, findByName, findByStoreName, waitFor(filter, cb) => cancel, findByPath(path), waitForPath(path, cb) => cancel, moduleCount, pathCount }
 fushicho.patcher: { before(obj, name, fn(args) => args?), after(obj, name, fn(args, result) => result?), instead(obj, name, fn(args, original)) } // each returns unpatch()
 fushicho.plugins: { register(def), start(id), stop(id), setEnabled(id, bool), list() }
-fushicho.tweaks: { list(), setEnabled(id, bool) }
+fushicho.tweaks: { list(), setEnabled(id, bool), setOption(id, key, bool) } // list(): state, found, missing… (section 7)
 fushicho.storage: { get(key), set(key, value) } // per plugin under config.plugins.settings, persisted via the bridge
 fushicho.bridge: { call(method, ...args) => Promise }
 fushicho.ui: { toast(text), openSettings(page?) }
@@ -188,7 +188,7 @@ Clarifications (v1, as implemented):
 - Plugins are **not sandboxed**: they run in Discord's JS engine with the same access as Discord's own
   code, including the user's login token. Scoping only tracks what to undo on stop.
 - Extra global API: `plugins.count`, `storage.remove/keys/flush`, `bridge.available`, `ui.openSettings(page?)`
-  (page: `"plugins"`, `"tweaks"`, `"logs"`, `"about"`, `"plugin:<id>"` or `"plugin:<id>:<sub/page>"`),
+  (page: `"plugins"`, `"tweaks"`, `"tweak:<id>"`, `"logs"`, `"about"`, `"plugin:<id>"` or `"plugin:<id>:<sub/page>"`),
   `app { safeMode, safeModeReason, setSafeMode(bool), restart(), info() }`; `app.info()` is a function
   that returns the loader and Discord versions and Fushicho's paths. Global `fushicho.storage`
   uses the `_shared` namespace.
@@ -233,14 +233,69 @@ modules appear.
 
 ## 7. Tweaks
 
-Native (loader, Kotlin) – applied at process start, also in safe mode (a change needs a restart):
-- `blockCrashReporting` (default on): Discord's Sentry crash reporting off. The core shows it
-  as a row in Settings with no JS effect; the switch is stored in `config.json` like any tweak.
+Each tweak has an id, a default and its own switch, `config.tweaks[id]` (a sub-switch is
+`config.tweaks["<id>.<key>"]`). Speed gains are modest: a mod can't rewrite Discord, so these
+tweaks mean **less background work** (fewer requests, timers and objects), not a visibly faster
+app. `startupTimings` exists so this is measured, not claimed.
 
-JS (core) – applied when the core loads/boots, each can be switched off:
-- `noTrack` (default on): drop analytics requests (`/api/v*/science`, `/api/v*/metrics`, `/api/v*/track`) locally.
-- `startNotice` (default on): a toast "Fushicho <version> loaded." once Discord is ready.
-- others are added in `core/src/tweaks/` with an id, a default and apply/undo functions.
+Native (loader, Kotlin) – applied at process start, also in safe mode (a change needs a restart).
+The core lists them so they show in Settings and reads their state from the payload (below):
+- `blockCrashReporting` (default on): Discord's Sentry crash reporting off in the Android layer.
+  On Discord 357 only `SentryInitProvider` can be hooked (R8 renamed `CrashReporting`'s methods),
+  so expect `partial`; `sentryOff` covers Sentry's start from the JavaScript side.
+- `blockAttribution` (default on, "Block install tracking"): stops the AppsFlyer/Adjust
+  install-attribution SDKs from starting. Takes effect after a restart.
 
-Speed gains are modest: a mod can't rewrite Discord. Tweaks remove background work
-(tracking, crash reporting).
+JS (core) – applied when the core loads, each can be switched off live:
+
+| id | Default | What it does | Targets (how they are found) |
+|---|---|---|---|
+| `noTrack` | on | Answers analytics requests (`/api/v*/science`, `/metrics`, `/metrics/v2`, `/track`, `/beaker`) locally with 204; drops TRACK actions in Discord's analytics handler and calls their `resolve`, so code that awaits one doesn't hang; no-ops the metrics collector's `increment`/`distribution` and stops its flush timer (it stays stopped until a restart); no-ops `trackNetworkAction`. | `xhr` (required: React Native's `XMLHttpRequest` class by shape, then the global), `analyticsHandler` (`AnalyticsActionHandlers.handleTrack`), `metrics` (an object with `increment`, `distribution` and `_metrics` or `_intervalId`), `networkActions` (optional, `trackNetworkAction`) |
+| `sentryOff` | on | Sentry off in Discord's JavaScript: `initSentry` does nothing (so the JS and native SDKs don't start), the root component isn't wrapped in Sentry's React Profiler, breadcrumbs, tags and user do nothing, navigation spans aren't recorded, `submitLiveCrashReport` does nothing. Switched on after start it is `partial` (Sentry already started); switched off after a start where it was on, it is `restartNeeded` (Sentry stays off until a restart). | `initSentry` (prop, then path `modules/errors/native/SentryInitUtils.tsx`), `sentryUtils` (props `profiledRootComponent` + `addBreadcrumb`, then path `utils/SentryUtils.native.tsx`), `navigation` (`getReactNavigationIntegration`), `liveCrashReport` (optional) |
+| `tweakGuard` | on | A tweak whose hooks, module callbacks or guarded callbacks throw 3 times within 60 s is turned off for this start (its scope undoes every patch), reported as `disabledByGuard`, logged (`tweak <id> turned off after 3 errors: …`) and toasted once. `config.tweaks` is not changed: the next start tries again, and switching it on by hand retries at once. A plugin's hook errors are only counted (`plugins.list()[i].hookErrors`, shown in its row). | none |
+| `crashLog` | on | Log only: when Discord's crash screen holds an error, logs its message, stack (15 lines), component stack (30 lines) and Discord's version once per error; logs Discord modules whose factory throws during init (at most 10 per start). Never swallows anything. | `ErrorBoundary` (a class named `ErrorBoundary` with `prototype.render`, every match), `moduleErrors` (Fushicho's module wrapper) |
+| `crashRecover` | **off** | Fushicho's small screen in place of Discord's crash screen: Try again (closes action sheets and modals when `hideActionSheet`/`popAll` are found, then clears the error so the app remounts), Restart Discord, Show Discord's screen. A second crash within 1 s shows Discord's own screen. If Fushicho's screen can't be built, Discord's is shown. | `ErrorBoundary` (required, as above), `components` (React and React Native's `View`, `Text`, `Pressable`) |
+| `startupTimings` | on | Log only: one line per start, `startupTimings: loader +0 ms, core +… ms, bundle +… ms, main ran +… ms, ready +… ms, CONNECTION_OPEN +… ms; Fushicho module work … ms over … modules (… filter calls)`. The loader time comes from the payload's `startedAt` when present. Logged at the first `CONNECTION_OPEN`, else 30 s after ready. Adds a mark "Fushicho core loaded" to Discord's `AppStartPerformance` when found. | `moduleTimings` (Fushicho's module wrapper), `dispatcher` (an object with `dispatch`, `subscribe`, `unsubscribe` and `register`/`_actionHandlers`), `AppStartPerformance` (optional, props `mark` + `markAndLog`) |
+| `quietStartup` | **off** | GET requests for promotions, Quests (`quests/@me`, `quests/decision`), shop marketing (`users/@me/collectibles-marketing`), account-linking campaigns, the Orbs balance and the changelog (`cdn.discordapp.com/changelogs/…`) fail locally as a network error, as if offline. Exact paths, GET only, Discord's hosts only: messages, sign-in, the gateway, voice and media are never touched. Each group is a sub-switch on the tweak's page. Those sections may show as empty. | `xhr` (required) |
+| `startNotice` | on | A toast "Fushicho <version> loaded." once Discord is ready, with what Fushicho can see. | none |
+
+New tweaks go in `core/src/tweaks/` with an id, a default, their targets and apply/undo functions.
+
+### Tweak report
+
+Every tweak has a state:
+
+| State | Meaning | Tweaks page text |
+|---|---|---|
+| `off` | switch off, or safe mode (JS tweaks) | "Off" |
+| `waiting` | on; some targets not loaded yet | "Waiting for Discord…" |
+| `active` | on; every target found | "Active" |
+| `partial` | on; some targets missing, or only part can work now | "Partly active: 2 of 3 (missing: metrics)" |
+| `notFound` | on; no required target found 30 s after ready | "Not found in Discord 357.17: this tweak does nothing here" |
+| `error` | on; `apply` threw | "Error: …" |
+| `disabledByGuard` | turned off for this start by tweakGuard | "Turned off after errors (tries again next start)" |
+| `restartNeeded` | switched since Discord started (native tweaks; `sentryOff` switched off) | "Applies after a restart" |
+| `unknown` | native tweak the loader didn't report on | "State unknown: the loader didn't report it" |
+
+- A tweak declares its targets (`required`, plain, or `optional`: a missing optional target is
+  listed but doesn't make the tweak partial). Its `TweakContext` has `found(name, detail?)`,
+  `missing(name, why?)`, `partly(note)`, `waitForTarget(name, finders, cb)` (several finders,
+  the first match wins and is logged as how the target was found), `option(key)`, `guard(fn)` and
+  `atStart`. A target that was found but could not be patched counts as missing.
+- 30 s after Discord is ready (or after a later switch-on) targets not found count as missing,
+  and the tweak logs `tweak <id>: <state> (found …; missing …) on Discord <version>`. A target that
+  loads later flips it back ("found … after all").
+- One summary line per start, 30 s after ready, in `core.log` and `loader.log`:
+  `tweaks: noTrack=active sentryOff=partial tweakGuard=active … blockCrashReporting=partial blockAttribution=active`.
+- `fushicho.tweaks.list()` returns, per tweak: `id`, `name`, `description`, `default`, `enabled`,
+  `active`, `status` (a counter line), `error`, `group`, `native`, `state`, `stateText`, `found`,
+  `missing`, `note`, `options`. `fushicho.tweaks.setOption(id, key, on)` sets a sub-switch.
+- The Tweaks page groups tweaks (Privacy, Stability, Speed, Other), shows each one's state line
+  under its description, and opens a page per tweak (`tweak:<id>`) with its report and sub-switches.
+
+Native tweak reports: the loader adds `nativeTweaks` to the payload (section 2), an object keyed by
+tweak id: `{ "state": "active" | "partial" | "not found" | "off" | "error", "found": string[],
+"missing": string[], "note": string | null }`. The core validates it (unknown states, non-arrays
+and bad ids are dropped; names and notes are capped) and shows those states. A missing field or a
+missing id means `unknown`; a switch changed since the start means `restartNeeded`. An optional
+`startedAt` (`Date.now()` when the loader started in Discord's process) feeds `startupTimings`.
