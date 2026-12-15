@@ -69,7 +69,7 @@ Without these variables the five engine tests are reported as skipped.
 
 ## Tests
 
-`npm test` runs 166 tests with `node:test` against the built `dist/fushicho.js`. Each test loads the core into a fresh `vm` context with a fake native payload, an in-memory bridge, fake timers and a fake Metro bundle (`test/fixtures`, `test/helpers`). They cover, among others:
+`npm test` runs 169 tests with `node:test` against the built `dist/fushicho.js`. Each test loads the core into a fresh `vm` context with a fake native payload, an in-memory bridge, fake timers and a fake Metro bundle (`test/fixtures`, `test/helpers`). They cover, among others:
 
 - Metro: ready detection, empty and non-empty prefixes, Metro 0.88 globals, Hermes `var` semantics, segments, modules that throw, `null` or hostile exports, lazy modules, the core loading after the bundle, and loading twice.
 - Patcher: stacking, unpatch in any order, constructors, getters, read-only targets, failing hooks, third-party replacement.

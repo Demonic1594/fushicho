@@ -22,6 +22,7 @@
     navigations: [],
     requests: [],
     bridgeCalls: [],
+    loaderLog: [],
     restarts: 0,
     bootOk: 0,
     fs: {},
@@ -117,6 +118,11 @@
     "boot.ok": function () { T.bootOk++; return true; },
     "app.restart": function () { T.restarts++; return true; },
     "app.info": function () { return { versionName: info.versionName, versionCode: info.versionCode, safeMode: false, safeModeReason: null }; },
+    "log.write": function (text) {
+      if (T.options.noLogWrite) throw new Error("unknown method log.write");
+      String(text).split("\n").forEach(function (l) { T.loaderLog.push(l); });
+      return true;
+    },
   };
   // What the loader's hook on FileReaderModule.readAsDataURL does.
   T.fileReaderModule = {

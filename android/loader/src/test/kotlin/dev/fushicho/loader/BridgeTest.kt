@@ -6,6 +6,8 @@ import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.logic.BridgeProtocol
+import dev.fushicho.loader.logic.LogSink
+import dev.fushicho.loader.logic.Logger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -231,6 +233,25 @@ class BridgeTest {
         val info = result("app.info") as Map<String, Any?>
         assertEquals(true, info["safeMode"])
         assertEquals("user", info["safeModeReason"])
+    }
+
+    @Test fun logWriteGoesToTheLoaderLog() {
+        val lines = mutableListOf<String>()
+        val before = Logger.sink
+        Logger.sink = LogSink { level, message, _ -> lines += "$level $message" }
+        try {
+            assertEquals(true, result("log.write", "12:00:00.000 I first\n\n12:00:00.001 W second"))
+            assertEquals(true, result("log.write", "x".repeat(70_000)))
+        } finally {
+            Logger.sink = before
+        }
+        val core = lines.filter { it.startsWith("INFO core | ") }
+        assertEquals("INFO core | 12:00:00.000 I first", core[0])
+        assertEquals("INFO core | 12:00:00.001 W second", core[1])
+        assertEquals(64_000, core[2].removePrefix("INFO core | ").length)
+        assertEquals(3, core.size)
+        assertTrue(lines.any { it.startsWith("INFO Bridge: first call from the core") })
+        assertEquals("log.write needs text", error("log.write", 5))
     }
 
     @Test fun restart() {

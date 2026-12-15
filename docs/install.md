@@ -242,7 +242,8 @@ read them on the phone. The quickest way to send one:
 Some phones' own Files apps (Samsung's My Files, for example) don't list other apps'
 folders. The system picker the manager opens does. The files in `files/fushicho/logs`:
 
-- `loader.log`: this start of Discord, with the phone, Android and Discord versions.
+- `loader.log`: this start of Discord, with the phone, Android and Discord versions,
+  and the core's own lines (marked `core |`), so one file shows the whole start.
   `loader.previous.log` is the start before.
 - `core.log`: the Fushicho core and plugins.
 - `crash-*.txt`: a Java crash in Discord, with its stack trace (the newest five are kept).

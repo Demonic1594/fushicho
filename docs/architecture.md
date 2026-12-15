@@ -114,6 +114,7 @@ Methods (all paths relative to `home`; reject absolute paths and `..`):
 | `boot.ok` | – | true (resets the crash-loop counter, see 5) |
 | `app.restart` | – | true (restarts Discord's process) |
 | `app.info` | – | `{ versionName, versionCode, safeMode, safeModeReason }` |
+| `log.write` | `text` | true (adds the core's log lines to `logs/loader.log`, each as `core | <line>`; at most 64 000 characters per call) |
 
 ## 5. Crash-loop protection
 

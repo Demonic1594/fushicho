@@ -34,11 +34,17 @@ class BridgeMethods(
 
     val methodNames: List<String> = listOf(
         "bridge.info", "fs.read", "fs.write", "fs.delete", "fs.exists", "fs.list",
-        "config.get", "config.set", "boot.ok", "app.restart", "app.info",
+        "config.get", "config.set", "boot.ok", "app.restart", "app.info", "log.write",
     )
+
+    @Volatile private var firstCallSeen = false
 
     /** Handles a parsed request and returns the full response map (`{result}` or `{error}`). */
     fun handle(call: BridgeProtocol.Parsed.Call): Map<String, Any?> = try {
+        if (!firstCallSeen) {
+            firstCallSeen = true
+            Logger.i("Bridge: first call from the core (${call.method})")
+        }
         BridgeProtocol.result(JsonValues.toPlain(invoke(call.method, call.args)))
     } catch (t: Throwable) {
         Logger.w("Bridge call ${call.method} failed: ${BridgeProtocol.describe(t)}")
@@ -86,6 +92,13 @@ class BridgeMethods(
             config.save(JsonValues.toPlain(value) as Map<String, Any?>)
             true
         }
+        "log.write" -> {
+            expectArgs(method, args, 1, "text")
+            val text = args[0] as? String ?: throw BridgeException("log.write needs text")
+            // The core's own lines already carry its time and level; keep them as they are.
+            text.take(LOG_WRITE_MAX).lineSequence().filter { it.isNotBlank() }.forEach { Logger.i("core | $it") }
+            true
+        }
         "boot.ok" -> {
             expectArgs(method, args, 0)
             boot.markOk()
@@ -125,5 +138,10 @@ class BridgeMethods(
         if (args.size != count) {
             throw BridgeException("$method expects ${if (count == 0) "no arguments" else "($names)"}, got ${args.size}")
         }
+    }
+
+    private companion object {
+        /** Characters of one log.write accepted, so a runaway core can't fill the log file at once. */
+        const val LOG_WRITE_MAX = 64_000
     }
 }

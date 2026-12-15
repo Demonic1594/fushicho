@@ -288,3 +288,41 @@ test("core.log: nothing is scheduled without a bridge", () => {
   w.tick(5000);
   assert.equal(Object.keys(w.T.fs).length, 0);
 });
+
+test("loader.log: the core's lines are copied to the loader's log", async () => {
+  const w = createWorld().loadCore().boot();
+  await w.settle();
+  w.tick(500);
+  await w.settle();
+  assert.ok(w.T.loaderLog.some((l) => /^\d\d:\d\d:\d\d\.\d{3} I .*Discord finished booting; \d+ modules seen/.test(l)), w.T.loaderLog.join("\n"));
+  const count = w.T.loaderLog.length;
+  w.fushicho.log.info("after boot");
+  w.fushicho.log.debug("debug stays out");
+  w.tick(500);
+  await w.settle();
+  const added = w.T.loaderLog.slice(count);
+  assert.equal(added.filter((l) => /after boot/.test(l)).length, 1);
+  assert.ok(!added.some((l) => /debug stays out/.test(l)));
+  // nothing is sent twice
+  w.tick(5000);
+  await w.settle();
+  assert.equal(w.T.loaderLog.filter((l) => /after boot/.test(l)).length, 1);
+});
+
+test("loader.log: a loader without log.write gives one toast, then forwarding stops", async () => {
+  const w = createWorld({ options: { noLogWrite: true } }).loadCore().boot();
+  await w.settle();
+  w.tick(500);
+  await w.settle();
+  w.fushicho.log.info("more");
+  w.tick(5000);
+  await w.settle();
+  const toasts = w.T.toasts.filter((t) => /can't reach its loader/.test(t));
+  assert.equal(toasts.length, 1, w.T.toasts.join("|"));
+  assert.match(toasts[0], /unknown method log\.write/);
+});
+
+test("start notice: a broken link to the loader is named", () => {
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, tweaks: {} }, bridge: { version: 99 } } }).loadCore().boot();
+  assert.match(w.T.toasts[0], /Its link to the loader isn't working: the loader offers bridge version 99/);
+});

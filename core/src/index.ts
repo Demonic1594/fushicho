@@ -11,7 +11,7 @@
 import { createBridge } from "./bridge";
 import { createConfigStore } from "./config";
 import { G, readNativePayload } from "./env";
-import { createLogger, onLogLine, recentLog } from "./logger";
+import { createLogger, logLineCount, logLinesAfter, onLogLine, recentLog } from "./logger";
 import { createMetro } from "./metro";
 import { createPatcherCore } from "./patcher";
 import { createPlugins } from "./plugins";
@@ -73,6 +73,50 @@ function startLogFile(bridge: { call(method: string, ...args: unknown[]): Promis
   });
 }
 
+const LOADER_LOG_DELAY_MS = 300;
+
+/**
+ * Copies the core's log lines (not debug) into the loader's log, logs/loader.log,
+ * through the bridge's log.write, so one file shows both. The first failed
+ * write is reported once through onFail (a toast), then forwarding stops.
+ */
+function startLoaderLog(bridge: { call(method: string, ...args: unknown[]): Promise<any>; readonly available: boolean }, onFail: (why: string) => void): void {
+  let sent = 0;
+  let scheduled = false;
+  let stopped = false;
+  let waits = 0;
+  function flush(): void {
+    scheduled = false;
+    if (stopped) return;
+    if (!bridge.available) {
+      // The bridge may need Discord's modules first; give up after about 30 s.
+      if (++waits > 15) {
+        stopped = true;
+        onFail("its link to the loader is not available");
+        return;
+      }
+      later(flush, 2000);
+      scheduled = true;
+      return;
+    }
+    const lines = logLinesAfter(sent);
+    if (!lines.length) return;
+    sent = logLineCount();
+    bridge.call("log.write", lines.join("\n")).then(undefined, function (e: unknown) {
+      if (stopped) return;
+      stopped = true;
+      onFail(errorMessage(e));
+    });
+  }
+  onLogLine(function () {
+    if (scheduled || stopped) return;
+    scheduled = true;
+    later(flush, LOADER_LOG_DELAY_MS);
+  });
+  scheduled = true;
+  later(flush, 0);
+}
+
 function main(): void {
   const log = createLogger();
 
@@ -124,6 +168,10 @@ function main(): void {
   }
 
   const toast = createToast(metro, log, function () { return ready; }, onReady);
+  startLoaderLog(bridgeInternals.api, function (why) {
+    log.warn("could not write to the loader's log:", why);
+    onReady(function () { toast("Fushicho can't reach its loader: " + why); });
+  });
 
   function makeScope(owner: string) {
     return createScope(owner, patcherCore.create(owner), metro, log);
@@ -149,8 +197,12 @@ function main(): void {
   tweaks.register(createNoTrack());
   // The start notice says how much of Discord Fushicho can see, so a problem shows on the phone without logs.
   tweaks.register(createStartNotice(VERSION, toast, function () {
-    if (metro.moduleCount === 0) return "It can't see Discord's modules, so its settings and tracking blocking are off.";
-    return "(" + metro.moduleCount + " Discord modules)";
+    const parts: string[] = [];
+    if (metro.moduleCount === 0) parts.push("It can't see Discord's modules, so its settings and tracking blocking are off.");
+    else parts.push("(" + metro.moduleCount + " Discord modules)");
+    const problem = bridgeInternals.problem();
+    if (problem) parts.push("Its link to the loader isn't working: " + problem + ".");
+    return parts.join(" ");
   }));
   createNativeTweaks().forEach(function (def) { tweaks.register(def); });
 

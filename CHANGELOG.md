@@ -12,6 +12,9 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- `loader.log` now has the core's own log lines too (bridge method `log.write`),
+  and the loader notes the core's first bridge call. If the core can't reach
+  the loader, a toast says why, and the start notice names a broken link.
 - Modules can be found by the source path Discord reports for them
   (`metro.findByPath`, `metro.waitForPath`), through Discord's own
   `fileFinishedImporting` calls. Idea from Revenge Next / Valenced.

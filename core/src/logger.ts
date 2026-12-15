@@ -55,6 +55,7 @@ function twoDigits(n: number, width: number): string {
 }
 
 const RECENT_LINE_MAX = 2000;
+let totalLines = 0; // lines ever remembered, to find the new ones
 
 function remember(level: Level, text: string): void {
   // Debug lines stay in logcat only: they can carry full URLs and are too chatty for a file.
@@ -65,6 +66,7 @@ function remember(level: Level, text: string): void {
     const stamp = twoDigits(d.getHours(), 2) + ":" + twoDigits(d.getMinutes(), 2) + ":" +
       twoDigits(d.getSeconds(), 2) + "." + twoDigits(d.getMilliseconds(), 3);
     recent.push(stamp + " " + level.charAt(0).toUpperCase() + " " + text);
+    totalLines++;
     if (recent.length > RECENT_MAX) recent.splice(0, recent.length - RECENT_MAX);
     for (let i = 0; i < lineListeners.length; i++) {
       try {
@@ -81,6 +83,18 @@ function remember(level: Level, text: string): void {
 /** A copy of the most recent log lines, oldest first. */
 export function recentLog(): string[] {
   return recent.slice();
+}
+
+/** How many lines have been logged so far (debug lines aside). */
+export function logLineCount(): number {
+  return totalLines;
+}
+
+/** The lines logged after the first `count` lines, as far as the recent buffer still holds them. */
+export function logLinesAfter(count: number): string[] {
+  const missing = totalLines - count;
+  if (missing <= 0) return [];
+  return recent.slice(Math.max(0, recent.length - missing));
 }
 
 /** Calls fn after every new log line (used to save the log file). */
