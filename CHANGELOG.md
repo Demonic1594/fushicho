@@ -39,8 +39,27 @@ not yet confirmed working inside Discord.
   `clean-links`, with Node tests against a fake of the plugin API.
 - Documentation: README, install guide, plugin guide, architecture contract,
   credits.
+- Log files you can read without a computer, in Fushicho's folder inside
+  Discord's files: `logs/loader.log` (this start, with the phone, Android and
+  Discord versions), `logs/loader.previous.log` (the start before),
+  `logs/core.log` (the core and plugins) and `logs/crash-*.txt` (Java crashes,
+  newest five kept).
+- JavaScript tweak `startNotice`: a short "Fushicho <version> loaded." notice
+  once Discord has started, so you can see that the core runs.
+- Settings row for the native tweak `blockCrashReporting` (applies after a
+  restart; native tweaks also run in safe mode).
+- Loader diagnostics: logs which route Discord's analytics requests take
+  (React Native networking or OkHttp), so `noTrack` can be pointed at the
+  right one.
 
 ### Fixed
+
+- Loader: on Discord 357.17 Fushicho's scripts never reached Discord (no
+  `native.js` in its folder). It now hooks the bridgeless `ReactInstance`
+  at its native bundle-load methods, whose names can't be changed by app
+  shrinking, and uses the old hook points only as a fallback.
+- Loader: a hook check at start logs whether hooking works at all in this
+  process (for new Android versions).
 
 - Manager: coming back from Android's "install unknown apps" screen now
   continues the install by itself, and tapping **Install Fushicho** while a

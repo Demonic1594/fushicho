@@ -8,7 +8,13 @@ import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
 import dev.fushicho.loader.io.HomeFs
+import android.os.Build
+import dev.fushicho.loader.diagnostics.HookCheck
+import dev.fushicho.loader.diagnostics.NetworkProbe
 import dev.fushicho.loader.logic.ConfigModel
+import dev.fushicho.loader.logic.CrashFiles
+import dev.fushicho.loader.logic.LogFile
+import dev.fushicho.loader.logic.TeeSink
 import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.PayloadBuilder
 import dev.fushicho.loader.logic.SafeModePolicy
@@ -46,17 +52,51 @@ class Fushicho(
     private var bridgeInstalled = false
 
     fun start(classLoader: ClassLoader) {
-        Logger.i("Fushicho loader ${LoaderInfo.VERSION} starting in $packageName")
         if (!home.isDirectory && !home.mkdirs()) Logger.w("Could not create $home")
+        startLogFiles()
+        Logger.i("Fushicho loader ${LoaderInfo.VERSION} starting in $packageName")
         if (!pluginsDir.isDirectory) pluginsDir.mkdirs()
 
         val config = loadConfig()
 
+        step("hook check") { HookCheck.run() }
         step("native tweaks") { TweakRunner.applyAll(NativeTweaks.all, config, classLoader) }
         step("bridge") {
             bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host))
         }
         step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
+        step("network probe") { NetworkProbe.install(classLoader) }
+    }
+
+    private val logsDir = File(home, "logs")
+
+    /** What every log file and crash report starts with. */
+    private fun environment(): List<String> = listOf(
+        "Loader: ${LoaderInfo.VERSION}",
+        // Discord's version can't be read this early; it is logged when the bundle loads.
+        "App: $packageName",
+        "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}",
+        "ABI: ${Build.SUPPORTED_ABIS.joinToString()}",
+    )
+
+    /**
+     * Mirrors the log into files/fushicho/logs/loader.log and saves Java crashes there, so both can
+     * be read on the phone. A failure here only loses the files; logcat still has everything.
+     */
+    private fun startLogFiles() {
+        try {
+            val file = LogFile(logsDir)
+            file.start("Fushicho loader log\n" + environment().joinToString("\n"))
+            Logger.sink = TeeSink(Logger.sink, file)
+        } catch (t: Throwable) {
+            Logger.w("Could not start the log file", t)
+        }
+        try {
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler(CrashFiles.handler(logsDir, previous, ::environment))
+        } catch (t: Throwable) {
+            Logger.w("Could not install the crash saver", t)
+        }
     }
 
     private fun loadConfig(): MutableMap<String, Any?> = try {
@@ -92,6 +132,7 @@ class Fushicho(
         if (corePath == null) Logger.e("No core available; Discord loads without Fushicho")
 
         val versions = DiscordInfo.versions(packageName)
+        Logger.i("Discord ${versions?.first ?: "?"} (${versions?.second ?: "?"}), safe mode: ${decision.reason ?: "off"}")
         val payload = PayloadBuilder.build(
             loaderVersion = LoaderInfo.VERSION,
             bridgeVersion = LoaderInfo.BRIDGE_VERSION,

@@ -42,7 +42,54 @@ function describe(value: unknown): string {
   }
 }
 
+// The last lines this core logged, so they can be saved to a file on the
+// phone (logs/core.log). Shared by every logger.
+const RECENT_MAX = 400;
+const recent: string[] = [];
+const lineListeners: Array<() => void> = [];
+
+function twoDigits(n: number, width: number): string {
+  let s = String(n);
+  while (s.length < width) s = "0" + s;
+  return s;
+}
+
+const RECENT_LINE_MAX = 2000;
+
+function remember(level: Level, text: string): void {
+  // Debug lines stay in logcat only: they can carry full URLs and are too chatty for a file.
+  if (level === "debug") return;
+  try {
+    if (text.length > RECENT_LINE_MAX) text = text.slice(0, RECENT_LINE_MAX) + " [cut]";
+    const d = new Date();
+    const stamp = twoDigits(d.getHours(), 2) + ":" + twoDigits(d.getMinutes(), 2) + ":" +
+      twoDigits(d.getSeconds(), 2) + "." + twoDigits(d.getMilliseconds(), 3);
+    recent.push(stamp + " " + level.charAt(0).toUpperCase() + " " + text);
+    if (recent.length > RECENT_MAX) recent.splice(0, recent.length - RECENT_MAX);
+    for (let i = 0; i < lineListeners.length; i++) {
+      try {
+        lineListeners[i]();
+      } catch (_) {
+        /* a listener never breaks logging */
+      }
+    }
+  } catch (_) {
+    /* logging never throws */
+  }
+}
+
+/** A copy of the most recent log lines, oldest first. */
+export function recentLog(): string[] {
+  return recent.slice();
+}
+
+/** Calls fn after every new log line (used to save the log file). */
+export function onLogLine(fn: () => void): void {
+  lineListeners.push(fn);
+}
+
 function emit(level: Level, text: string): void {
+  remember(level, text);
   try {
     if (typeof G.nativeLoggingHook === "function") {
       G.nativeLoggingHook(text, LEVELS[level]);

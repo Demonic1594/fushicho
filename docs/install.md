@@ -232,7 +232,18 @@ On a rooted phone, turning the module off is enough.
 
 ## Logs
 
-When something goes wrong, collect a log before reporting it:
+Fushicho writes its own log files into its folder inside Discord's files, so you can
+read them on the phone. Without root, turn on [files access](#files-access-optional),
+then in the Files app open **Discord** in the side menu and go to `files/fushicho/logs`:
+
+- `loader.log`: this start of Discord, with the phone, Android and Discord versions.
+  `loader.previous.log` is the start before.
+- `core.log`: the Fushicho core and plugins.
+- `crash-*.txt`: a Java crash in Discord, with its stack trace (the newest five are kept).
+
+If `fushicho` has no `logs` folder after you open Discord, Fushicho didn't start.
+
+With a computer, you can also collect a log with adb:
 
 ```sh
 adb logcat -c                                   # clear old lines
@@ -257,7 +268,7 @@ shows whether the module was loaded into Discord.
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The installed Discord has another key. Uninstall it first. |
 | `INSTALL_FAILED_VERSION_DOWNGRADE` | The files are older than the installed Discord. Use newer files or uninstall first. |
 | `INSTALL_FAILED_NO_MATCHING_ABIS` | The files are for another processor type. Get the ones for your phone. |
-| Discord opens but Fushicho isn't there | Check that Phoenix is off (next row). Check the log for `Fushicho`. On root, check the module is on and Discord is in its scope. |
+| Discord opens but Fushicho isn't there | Check that Phoenix is off (next row). Check `files/fushicho/logs/loader.log` and `core.log` (see [Logs](#logs)). On root, check the module is on and Discord is in its scope. |
 | Discord runs Phoenix | Fushicho does nothing while Phoenix is on. In Discord's settings, search for *Phoenix* and choose **Switch Back**. If Phoenix replaces the current app for everyone, Fushicho stops working. |
 | Push notifications stop (no root) | A known risk of re-signed apps. Report it with a log. Root installs aren't affected. |
 

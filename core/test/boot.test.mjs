@@ -255,3 +255,35 @@ test("any non-null safeModeReason from the loader means safe mode", () => {
   assert.equal(w.fushicho.app.safeModeReason, "something-new");
   assert.match(w.T.toasts[0], /safe mode is on/);
 });
+
+test("start notice: on by default, one toast once Discord is ready", () => {
+  const native = { ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, tweaks: {} } };
+  const w = createWorld({ native }).loadCore();
+  assert.deepEqual([...w.T.toasts], []);
+  w.boot();
+  assert.deepEqual([...w.T.toasts], ["Fushicho " + w.fushicho.version + " loaded."]);
+  w.tick(60000);
+  assert.equal(w.T.toasts.length, 1);
+});
+
+test("core.log: recent log lines are written to logs/core.log after a short delay", async () => {
+  const w = createWorld().loadCore().boot(); // the bridge needs Discord's modules
+  await w.settle();
+  w.tick(2500);
+  await w.settle();
+  delete w.T.fs["logs/core.log"];
+  w.fushicho.log.info("hello from the test");
+  assert.equal(w.T.fs["logs/core.log"], undefined, "not written at once");
+  w.tick(2500);
+  await w.settle();
+  const text = w.T.fs["logs/core.log"];
+  assert.ok(typeof text === "string" && text.startsWith("Fushicho core " + w.fushicho.version + " log, Discord 300.0\n"));
+  assert.match(text, /\d\d:\d\d:\d\d\.\d{3} I .*hello from the test/);
+});
+
+test("core.log: nothing is scheduled without a bridge", () => {
+  const w = createWorld({ native: null }).loadCore();
+  w.tick(0);
+  w.tick(5000);
+  assert.equal(Object.keys(w.T.fs).length, 0);
+});

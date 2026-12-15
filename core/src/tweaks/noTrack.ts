@@ -39,7 +39,7 @@ export function isAnalyticsUrl(url: unknown): boolean {
   const path = m[3] || "";
   if (authority !== undefined) {
     if (scheme && !/^https?$/i.test(scheme)) return false;
-    let host = authority.replace(/^[^@]*@/, "").replace(/:\d*$/, "").toLowerCase();
+    let host = authority.replace(/^.*@/, "").replace(/:\d*$/, "").toLowerCase();
     if (host.slice(-1) === ".") host = host.slice(0, -1);
     if (!isDiscordHost(host)) return false;
   } else if (scheme) {
@@ -117,6 +117,7 @@ export function createNoTrack(): TweakDef {
           if (url === undefined) return original(args);
           pending.delete(this);
           blockedCount++;
+          if (blockedCount === 1) ctx.log.info("noTrack: blocked the first analytics request; later ones are counted in Settings");
           ctx.log.debug("noTrack: blocked", url);
           answerLocally(this, url, ctx.log);
           return undefined;

@@ -21,7 +21,8 @@ export function coreSource() {
 
 export const DEFAULT_NATIVE = {
   loaderVersion: "0.1.0",
-  config: { safeMode: false, devCore: false, tweaks: {}, plugins: { disabled: [], settings: {} } },
+  // startNotice is off here so toast tests see only their own toasts; it has its own test.
+  config: { safeMode: false, devCore: false, tweaks: { startNotice: false }, plugins: { disabled: [], settings: {} } },
   discord: { versionName: "300.0", versionCode: 300000 },
   paths: { home: "/data/user/0/com.discord/files/fushicho", plugins: "/data/user/0/com.discord/files/fushicho/plugins" },
   safeModeReason: null,

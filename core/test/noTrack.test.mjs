@@ -4,6 +4,7 @@ import { createWorld, DEFAULT_NATIVE } from "./helpers/harness.mjs";
 
 // Analytics URLs: must be answered locally and never reach the network.
 const BLOCKED = [
+  "https://x@evil.com@discord.com/api/v9/science", // user info ends at the last @, as in OkHttp
   "https://discord.com/api/v9/science",
   "https://discord.com/api/v10/science",
   "https://discord.com/api/v6/science",

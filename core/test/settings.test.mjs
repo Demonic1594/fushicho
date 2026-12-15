@@ -40,13 +40,13 @@ test("the screen renders plugins, tweaks, safe mode and restart; switches work",
   assert.equal(typeof Screen, "function");
   const tree = render(w.T.React.createElement(Screen, null));
   const texts = textsOf(tree);
-  for (const t of ["Fushicho", "Safe mode", "Block tracking", "Demo", "Restart Discord"]) {
+  for (const t of ["Fushicho", "Safe mode", "Block tracking", "Start notice", "Block crash reporting", "Demo", "Restart Discord"]) {
     assert.ok(texts.includes(t), "missing text " + t + " in " + texts.join(" | "));
   }
   const switches = collectElements(tree).filter((e) => e.type === "Switch");
-  assert.equal(switches.length, 3); // safe mode, noTrack, demo
+  assert.equal(switches.length, 5); // safe mode, noTrack, startNotice, blockCrashReporting, demo
   // turn the plugin off from its switch
-  switches[2].props.onValueChange(false);
+  switches[4].props.onValueChange(false);
   assert.equal(w.fushicho.plugins.list()[0].enabled, false);
   // turn noTrack off
   switches[1].props.onValueChange(false);

@@ -29,15 +29,19 @@ LSPatch (GPL-3.0) is used as a library only by the manager, which is therefore G
 
 ## 1. Load order (loader → core)
 
-The loader hooks React Native's script loading in Discord:
-`loadScriptFromAssets(AssetManager, String, boolean)` and
-`loadScriptFromFile(String, String, boolean)` on
-`com.facebook.react.runtime.ReactInstance$loadJSBundle$1`,
-`com.facebook.react.runtime.ReactInstance$1` (bridgeless) and
-`com.facebook.react.bridge.CatalystInstanceImpl` (legacy), whichever exist.
+The loader hooks React Native's script loading in Discord.
 
-In a *before* hook, once per React instance, it runs these with the original
-`loadScriptFromFile` (same `loadSynchronously` flag), then lets Discord's bundle load:
+- **Bridgeless (first choice):** the native methods
+  `ReactInstance.loadJSBundleFromFile(String, String)` and
+  `loadJSBundleFromAssets(AssetManager, String)` in `com.facebook.react.runtime`. Every bundle
+  load goes through them, and JNI registration fixes their names, so app shrinking can't rename
+  them. Scripts run with the original `loadJSBundleFromFile(path, path)`.
+- **Fallback:** if those can't be hooked, `loadScriptFromAssets(AssetManager, String, boolean)` and
+  `loadScriptFromFile(String, String, boolean)` on `ReactInstance$loadJSBundle$1` and
+  `ReactInstance$1` (anonymous classes, which a shrunk Discord build may rename).
+- **Legacy architecture:** the same two methods on `com.facebook.react.bridge.CatalystInstanceImpl`.
+
+In a *before* hook, once per React instance, it runs these scripts, then lets Discord's bundle load:
 
 1. `home/native.js` – generated payload (section 2)
 2. `home/fushicho.js` – the core, extracted from the loader APK asset `assets/fushicho.js`
@@ -182,7 +186,7 @@ Clarifications (v1, as implemented):
   `app { safeMode, safeModeReason, setSafeMode(bool), restart(), info() }`; `app.info()` is a function
   that returns the loader and Discord versions and Fushicho's paths. Global `fushicho.storage`
   uses the `_shared` namespace.
-- Logs: `[Fushicho]` / `[Fushicho:<pluginId>]` prefix, logcat tag `ReactNativeJS` (JS) and `Fushicho` (loader).
+- Logs: `[Fushicho]` / `[Fushicho:<pluginId>]` prefix, logcat tag `ReactNativeJS` (JS) and `Fushicho` (loader). Also written to `home/logs/`: `loader.log` (+ `loader.previous.log`, 512 KB cap, no debug lines), `core.log` (last 400 core lines, rewritten 2 s after new lines while the bridge is up) and `crash-*.txt` (uncaught Java exceptions, newest 5).
 - Plugins and the core are written to ES2016 (Hermes); the core build checks this.
 - Hermes note: a later script's top-level `var` replaces a global accessor without calling its setter,
   so the core traps `__d`/`__r` rather than relying on `__METRO_GLOBAL_PREFIX__` being observed.
@@ -214,11 +218,13 @@ modules appear.
 
 ## 7. Tweaks
 
-Native (loader, Kotlin) – applied at process start:
-- `blockCrashReporting` (default on): Discord's Sentry crash reporting off.
+Native (loader, Kotlin) – applied at process start, also in safe mode (a change needs a restart):
+- `blockCrashReporting` (default on): Discord's Sentry crash reporting off. The core shows it
+  as a row in Settings with no JS effect; the switch is stored in `config.json` like any tweak.
 
 JS (core) – applied when the core loads/boots, each can be switched off:
 - `noTrack` (default on): drop analytics requests (`/api/v*/science`, `/api/v*/metrics`, `/api/v*/track`) locally.
+- `startNotice` (default on): a toast "Fushicho <version> loaded." once Discord is ready.
 - others are added in `core/src/tweaks/` with an id, a default and apply/undo functions.
 
 Speed gains are modest: a mod can't rewrite Discord. Tweaks remove background work

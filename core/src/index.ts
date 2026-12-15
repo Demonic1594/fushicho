@@ -11,14 +11,16 @@
 import { createBridge } from "./bridge";
 import { createConfigStore } from "./config";
 import { G, readNativePayload } from "./env";
-import { createLogger } from "./logger";
+import { createLogger, onLogLine, recentLog } from "./logger";
 import { createMetro } from "./metro";
 import { createPatcherCore } from "./patcher";
 import { createPlugins } from "./plugins";
 import { createScope } from "./scope";
 import { createStorage, SHARED_NAMESPACE } from "./storage";
 import { createTweaks, type TweakContext } from "./tweaks/index";
+import { createNativeTweaks } from "./tweaks/native";
 import { createNoTrack } from "./tweaks/noTrack";
+import { createStartNotice } from "./tweaks/startNotice";
 import { createSettingsUi } from "./ui/settings";
 import { createToast } from "./ui/toast";
 import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
@@ -33,6 +35,41 @@ const CONFIG_UNREADABLE = "config-unreadable";
 // how long before starting without it.
 const METRO_PROBE_INTERVAL_MS = 250;
 const METRO_WAIT_MS = 15000;
+
+const LOG_FILE = "logs/core.log";
+const LOG_FILE_DELAY_MS = 2000;
+const LOG_FILE_MAX_FAILURES = 3;
+
+/**
+ * Saves the core's recent log lines to logs/core.log in Fushicho's folder a
+ * moment after each new line, so the log can be read on the phone (Files app)
+ * without a computer. Gives up quietly after a few failed writes.
+ */
+function startLogFile(bridge: { call(method: string, ...args: unknown[]): Promise<any>; readonly available: boolean }, discordVersion: string | null): void {
+  let scheduled = false;
+  let failures = 0;
+  function save(): void {
+    scheduled = false;
+    if (failures >= LOG_FILE_MAX_FAILURES || !bridge.available) return;
+    let text: string;
+    try {
+      text = "Fushicho core " + VERSION + " log" + (discordVersion ? ", Discord " + discordVersion : "") + "\n" + recentLog().join("\n") + "\n";
+      bridge.call("fs.write", LOG_FILE, text).then(
+        function () { failures = 0; },
+        function () { failures++; },
+      );
+    } catch (_) {
+      failures++;
+    }
+  }
+  onLogLine(function () {
+    // Only cheap checks here: this runs on every log line. bridge.available may scan
+    // Discord's modules, so save() checks it, at most once per delay.
+    if (scheduled || failures >= LOG_FILE_MAX_FAILURES) return;
+    scheduled = true;
+    later(save, LOG_FILE_DELAY_MS);
+  });
+}
 
 function main(): void {
   const log = createLogger();
@@ -56,6 +93,7 @@ function main(): void {
   // config.set then too). Safe mode for this boot, nothing persisted.
   const configUnreadable = native.safeModeReason === CONFIG_UNREADABLE;
   const config = createConfigStore(native.config, bridgeInternals, log, !configUnreadable);
+  startLogFile(bridgeInternals.api, native.discord.versionName);
 
   // ---------------------------------------------------------------- state
   let ready = false;
@@ -107,6 +145,8 @@ function main(): void {
     function () { return safeMode; },
   );
   tweaks.register(createNoTrack());
+  tweaks.register(createStartNotice(VERSION, toast));
+  createNativeTweaks().forEach(function (def) { tweaks.register(def); });
 
   // ---------------------------------------------------------------- plugins
   let api: any = null; // the public object, built below

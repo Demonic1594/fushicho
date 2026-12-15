@@ -225,6 +225,8 @@ test("no Metro at all: degraded ready after a bounded wait, plugins start, boot.
   w.tick(60000);
   await w.settle();
   assert.equal(w.T.bootOk, 1);
+  w.tick(2500); // lets the debounced core.log write run
+  await w.settle();
   assert.equal(w.T.timers.length, 0, "probing stopped");
 });
 
@@ -288,5 +290,7 @@ test("the probe started by both the timer path and the bridge answer runs once",
   w.tick(60000);
   await w.settle();
   assert.equal(w.T.bootOk, 1);
+  w.tick(2500); // lets the debounced core.log write run
+  await w.settle();
   assert.equal(w.T.timers.length, 0, "no second probe loop left running");
 });
