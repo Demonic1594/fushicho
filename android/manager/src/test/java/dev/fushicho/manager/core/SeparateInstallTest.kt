@@ -184,7 +184,11 @@ class SeparateInstallTest {
 
     @Test fun manifestQueriesTheDefaultSeparatePackage() {
         // Package visibility (Android 11+): the manager only sees packages listed in <queries>.
-        val manifest = File("../src/main/AndroidManifest.xml").readText()
+        // The real module runs tests from android/manager, compile-check from android/manager/compile-check.
+        val file = listOf("src/main/AndroidManifest.xml", "../src/main/AndroidManifest.xml")
+            .map { File(it) }.firstOrNull { it.isFile }
+        assertTrue("AndroidManifest.xml not found from ${File(".").absolutePath}", file != null)
+        val manifest = file!!.readText()
         assertTrue(manifest.contains("<package android:name=\"${PatchChoices.DEFAULT_SEPARATE_PACKAGE}\" />"))
     }
 }
