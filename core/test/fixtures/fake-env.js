@@ -102,10 +102,12 @@
       }
       if (!due) break;
       T.timers.splice(T.timers.indexOf(due), 1);
-      T.now = due.at;
+      // Time never goes back: a callback that took time (a test moved T.now on)
+      // delays the timers that were due meanwhile, as on a phone.
+      if (due.at > T.now) T.now = due.at;
       due.fn.apply(null, due.args);
     }
-    T.now = end;
+    if (end > T.now) T.now = end;
   };
 
   // ------------------------------------------------------------- bridge v1

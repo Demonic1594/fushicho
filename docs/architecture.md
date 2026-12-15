@@ -68,7 +68,8 @@ globalThis.__fushicho_native = {
     blockCrashReporting: { state: "partial", found: ["SentryInitProvider.onCreate"],
                            missing: ["CrashReporting.isDisabled"], note: "..." | null },
     blockAttribution:    { state: "active", found: ["AppsFlyerLib.getInstance"], missing: [], note: null }
-  }
+  },
+  startedAt: 1765000000123              // System.currentTimeMillis() when the loader started in this process
 };
 ```
 
@@ -80,6 +81,9 @@ globalThis.__fushicho_native = {
   was skipped for this start; `note` says why).
 - `found` / `missing`: target labels such as `"AppsFlyerLib.start ×3"` (×n = n overloads).
 - `note`: one line for the user, or null.
+
+`startedAt` is the time the loader started in Discord's process, in the same milliseconds as
+JavaScript's `Date.now()` (`startupTimings` measures from it; null or missing means unknown).
 
 The states describe the process that wrote `native.js`: a switch changed since then applies after
 a restart. A tweak that hooks more later (AppsFlyer, when Discord first uses it) shows it the next
@@ -285,11 +289,13 @@ is not blocked.
 The core shows each native tweak as a row in Settings with no JS effect, reading its state from
 `nativeTweaks`; the switch is stored in `config.json` like any tweak.
 
-Start guard: `home/native-pending` counts starts that applied native tweaks but never reached
-Discord's bundle; it goes back to 0 when `native.js` is written. After 2 such starts in a row, or
-when this start will be a crash-loop safe-mode start (section 5), native tweaks are skipped for
-that start and each enabled one reports `error` ("skipped for this start: ..."), so a tweak that
-breaks Discord's start can still be switched off from Discord.
+Start guard: `home/native-pending` counts starts that applied native tweaks and then stopped
+before Discord's bundle loaded. A start clears it when `native.js` is written, or once its process
+has kept running for 20 s (Discord's process also starts in the background, for a push
+notification or a sync job, without loading its bundle; those starts don't count). After 2 counted
+starts in a row, or when this start will be a crash-loop safe-mode start (section 5), native
+tweaks are skipped for that start and each enabled one reports `error` ("skipped for this start:
+..."), so a tweak that breaks Discord's start can still be switched off from Discord.
 
 Log lines (`loader.log`): one `Tweak <id>: <state> (<found>; missing: <missing>) - <note>` per
 tweak (again if it hooks more later) and one summary per start,

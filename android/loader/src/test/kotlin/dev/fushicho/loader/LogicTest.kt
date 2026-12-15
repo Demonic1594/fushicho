@@ -60,6 +60,7 @@ class LogicTest {
         homePath = "/data/user/0/com.discord/files/fushicho",
         pluginsPath = "/data/user/0/com.discord/files/fushicho/plugins",
         safeModeReason = reason,
+        startedAt = 1_765_000_000_123L,
     )
 
     private fun parsePayload(js: String): Map<String, Any?> {
@@ -74,7 +75,9 @@ class LogicTest {
 
     @Test fun payloadShapeMatchesTheContract() {
         val parsed = parsePayload(payload())
-        assertEquals(setOf("loaderVersion", "config", "discord", "paths", "safeModeReason", "bridge", "nativeTweaks"), parsed.keys)
+        assertEquals(setOf("loaderVersion", "config", "discord", "paths", "safeModeReason", "bridge", "nativeTweaks", "startedAt"), parsed.keys)
+        // When the loader started in Discord's process, as JS's Date.now() (startupTimings).
+        assertEquals(1_765_000_000_123L, (parsed["startedAt"] as Number).toLong())
         assertEquals(emptyMap<String, Any?>(), parsed["nativeTweaks"])
         assertEquals("0.1.0", parsed["loaderVersion"])
         assertEquals(mapOf("versionName" to "300.0 - Stable", "versionCode" to 300000), parsed["discord"])

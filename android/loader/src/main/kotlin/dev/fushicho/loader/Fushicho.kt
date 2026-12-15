@@ -9,6 +9,7 @@ import dev.fushicho.loader.io.CounterFile
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
 import dev.fushicho.loader.io.HomeFs
+import dev.fushicho.loader.io.NativeStartGuard
 import android.os.Build
 import dev.fushicho.loader.diagnostics.HookCheck
 import dev.fushicho.loader.diagnostics.NetworkProbe
@@ -47,8 +48,11 @@ class Fushicho(
     private val configStore = ConfigStore(File(home, "config.json"))
     private val bootGuard = BootGuard(File(home, "boot-count"))
 
-    /** Starts that applied native tweaks but never reached Discord's bundle (see [NativeTweakGuard]). */
-    private val nativePending = CounterFile(File(home, "native-pending"))
+    /** `System.currentTimeMillis()` when the loader started in this process (the payload's `startedAt`). */
+    private val startedAt = System.currentTimeMillis()
+
+    /** Starts that applied native tweaks and then died before Discord's bundle loaded (see [NativeTweakGuard]). */
+    private val nativeGuard = NativeStartGuard(CounterFile(File(home, "native-pending")))
 
     /** What the native tweaks did at start; refreshed (not replaced) each time native.js is built. */
     @Volatile
@@ -57,9 +61,6 @@ class Fushicho(
     @Volatile
     private var loggedSummary: String? = null
     private val loggedDetails = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    @Volatile
-    private var pendingCleared = false
 
     private val host = object : AppHost {
         override fun versionName(): String? = DiscordInfo.versions(packageName)?.first
@@ -96,12 +97,35 @@ class Fushicho(
      * reports "error" with the reason, and the user can switch the culprit off from Discord).
      */
     private fun applyNativeTweaks(config: Map<String, Any?>, classLoader: ClassLoader) {
-        val pending = nativePending.read()
-        val skip = NativeTweakGuard.skipReason(pending, bootGuard.readCount())
-        if (skip != null) Logger.w("Native tweaks $skip") else nativePending.write(pending + 1)
+        val skip = nativeGuard.begin(bootGuard.readCount())
+        if (skip != null) Logger.w("Native tweaks $skip")
+        confirmStartLater()
         nativeOutcomes = TweakRunner.applyAll(NativeTweaks.all, config, classLoader, skip)
         nativeOutcomes.forEach { loggedDetails[it.id] = TweakReport.detail(it) }
         logNativeSummary(nativeOutcomes)
+    }
+
+    /**
+     * Clears the start guard once this process has kept running for a while, also when it never
+     * loads Discord's bundle (a background start for a push notification or a sync job).
+     */
+    private fun confirmStartLater() {
+        try {
+            val thread = Thread({
+                try {
+                    Thread.sleep(NativeTweakGuard.CONFIRM_AFTER_MS)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                if (nativeGuard.confirm()) {
+                    Logger.i("Native tweaks: Discord kept running ${NativeTweakGuard.CONFIRM_AFTER_MS / 1000} s without loading its bundle yet; start guard cleared")
+                }
+            }, "fushicho-start-guard")
+            thread.isDaemon = true
+            thread.start()
+        } catch (t: Throwable) {
+            Logger.w("Could not start the start guard's timer", t)
+        }
     }
 
     /**
@@ -122,11 +146,8 @@ class Fushicho(
 
     /** The payload's `nativeTweaks`, with tweaks that hooked more since start brought up to date. */
     private fun nativeTweaksPayload(): Map<String, Any?> = try {
-        if (!pendingCleared) {
-            // Discord got as far as loading its bundle: the native tweaks didn't stop its start.
-            pendingCleared = true
-            nativePending.write(0)
-        }
+        // Discord got as far as loading its bundle: the native tweaks didn't stop its start.
+        nativeGuard.confirm()
         val outcomes = TweakRunner.refresh(NativeTweaks.all, nativeOutcomes)
         logNativeSummary(outcomes)
         TweakReport.payload(outcomes)
@@ -210,6 +231,7 @@ class Fushicho(
             pluginsPath = pluginsDir.absolutePath,
             safeModeReason = decision.reason,
             nativeTweaks = nativeTweaksPayload(),
+            startedAt = startedAt,
         )
         AtomicFiles.writeText(nativeFile, payload)
 
