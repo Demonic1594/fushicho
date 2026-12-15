@@ -350,7 +350,11 @@ class MainActivity : ScreenActivity() {
                     // seen: the install is offered when Home is back in front (onResume).
                     main.post {
                         if (isFinishing || isDestroyed) return@post
-                        if (inFront) continueInstall() else if (State.appVisible) installWhenBack = true
+                        when (BackgroundRules.afterPatch(inFront, State.appVisible)) {
+                            BackgroundRules.AfterPatch.INSTALL_NOW -> continueInstall()
+                            BackgroundRules.AfterPatch.INSTALL_ON_RETURN -> installWhenBack = true
+                            BackgroundRules.AfterPatch.NOTIFY -> Unit
+                        }
                     }
                 } catch (e: UserFacingException) {
                     val message = e.message ?: "Failed"

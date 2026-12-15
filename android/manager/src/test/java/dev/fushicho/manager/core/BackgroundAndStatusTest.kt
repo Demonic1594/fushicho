@@ -30,6 +30,14 @@ class BackgroundAndStatusTest {
         assertFalse(BackgroundRules.shouldShowPlayProtectNote(dismissed = false, shownThisProcess = true))
     }
 
+    @Test fun afterPatchInstallsOnlyWhereHomeCanBeSeen() {
+        assertEquals(BackgroundRules.AfterPatch.INSTALL_NOW, BackgroundRules.afterPatch(homeInFront = true, appVisible = true))
+        assertEquals(BackgroundRules.AfterPatch.INSTALL_ON_RETURN, BackgroundRules.afterPatch(homeInFront = false, appVisible = true))
+        assertEquals(BackgroundRules.AfterPatch.NOTIFY, BackgroundRules.afterPatch(homeInFront = false, appVisible = false))
+        // The notification is only posted when nothing of the manager is visible.
+        assertFalse(BackgroundRules.shouldPostResult(appVisible = true, notificationsAllowed = true))
+    }
+
     @Test fun throttle() {
         var now = 0L
         val t = ProgressThrottle(1000) { now }

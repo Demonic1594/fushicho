@@ -16,6 +16,26 @@ object BackgroundRules {
 
     fun shouldShowPlayProtectNote(dismissed: Boolean, shownThisProcess: Boolean): Boolean =
         !dismissed && !shownThisProcess
+
+    /** What happens when patching ends successfully (see [afterPatch]). */
+    enum class AfterPatch {
+        /** Home is in front: go on with the install now. */
+        INSTALL_NOW,
+        /** Another manager screen covers Home: go on when Home is back in front. */
+        INSTALL_ON_RETURN,
+        /** The manager isn't visible: the result notification offers the install. */
+        NOTIFY,
+    }
+
+    /**
+     * [homeInFront]: Home is resumed. [appVisible]: any manager screen is visible. Home's dialogs
+     * would not be seen under another manager screen, which also suppresses the notification.
+     */
+    fun afterPatch(homeInFront: Boolean, appVisible: Boolean): AfterPatch = when {
+        homeInFront -> AfterPatch.INSTALL_NOW
+        appVisible -> AfterPatch.INSTALL_ON_RETURN
+        else -> AfterPatch.NOTIFY
+    }
 }
 
 /**
