@@ -49,10 +49,11 @@ class SignersTest {
     }
 
     @Test fun whenToLearn() {
-        assertTrue(KnownSigners.mayLearnFromInstalled(DiscordState.OFFICIAL, fromPlayStore = true, knownEmpty = false))
-        assertTrue(KnownSigners.mayLearnFromInstalled(DiscordState.OFFICIAL, fromPlayStore = false, knownEmpty = true))
-        assertFalse(KnownSigners.mayLearnFromInstalled(DiscordState.OFFICIAL, fromPlayStore = false, knownEmpty = false))
-        for (s in DiscordState.entries - DiscordState.OFFICIAL) assertFalse(KnownSigners.mayLearnFromInstalled(s, true, true))
+        assertTrue(KnownSigners.mayLearnFromInstalled(DiscordState.OFFICIAL, fromPlayStore = true))
+        // No trust on first use: an unpatched Discord from elsewhere may be another mod's re-signed
+        // Discord or a fake, and would then reject genuine APK files for good.
+        assertFalse(KnownSigners.mayLearnFromInstalled(DiscordState.OFFICIAL, fromPlayStore = false))
+        for (s in DiscordState.entries - DiscordState.OFFICIAL) assertFalse(KnownSigners.mayLearnFromInstalled(s, true))
         assertTrue(KnownSigners.mayLearnFromRecovered(DiscordState.FUSHICHO_OURS, lastPatchConfirmed = true))
         assertFalse(KnownSigners.mayLearnFromRecovered(DiscordState.FUSHICHO_OURS, lastPatchConfirmed = false))
         assertFalse(KnownSigners.mayLearnFromRecovered(DiscordState.FUSHICHO_OTHER_KEY, lastPatchConfirmed = true))
@@ -67,5 +68,8 @@ class SignersTest {
         assertTrue(msg, "split_config.xxhdpi.apk" in msg && "arm64" !in msg)
         // Without a readable base signer there is nothing to compare with.
         assertEquals(null, SignerChecks.splitProblem(emptySet(), bad))
+        assertEquals(null, SignerChecks.unverifiedSplitsProblem(emptyList()))
+        val unverified = SignerChecks.unverifiedSplitsProblem(listOf("split_config.en.apk"))!!
+        assertTrue(unverified, "split_config.en.apk" in unverified)
     }
 }

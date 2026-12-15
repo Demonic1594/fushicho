@@ -143,3 +143,13 @@ object ResumeInstall {
     fun shouldContinue(awaitingPermission: Boolean, canInstall: Boolean, hasPending: Boolean, busy: Boolean): Boolean =
         awaitingPermission && canInstall && hasPending && !busy
 }
+
+/** Which of this app's own PackageInstaller sessions may be abandoned before a new install. */
+object InstallSessions {
+    /**
+     * Only sessions that were never committed: a committed one may be waiting in Android's install
+     * dialog. Android 9 can't tell (SessionInfo.isCommitted is Android 10+), so nothing is abandoned
+     * there; Android removes old sessions by itself.
+     */
+    fun isStale(sdk: Int, committed: Boolean): Boolean = sdk >= 29 && !committed
+}

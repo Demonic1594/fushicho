@@ -49,9 +49,10 @@ dependencies {
     // API 35 framework classes (compileSdk 35). Compile only: tests never load Android classes.
     compileOnly(libs.robolectric.android.all)
     testCompileOnly(libs.robolectric.android.all)
-    // Compile against the patcher; tests only read its compile-time constants.
+    // Compile against the patcher. Tests read its compile-time constants and run its apksig
+    // (signature checks of split APKs).
     compileOnly(files(lspatchJar))
-    testCompileOnly(files(lspatchJar))
+    testImplementation(files(lspatchJar))
     testImplementation(libs.junit)
 }
 

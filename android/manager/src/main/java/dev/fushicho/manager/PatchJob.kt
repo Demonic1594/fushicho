@@ -3,9 +3,11 @@ package dev.fushicho.manager
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import dev.fushicho.manager.core.ApkSet
+import dev.fushicho.manager.core.ApkSignatures
 import dev.fushicho.manager.core.ApkSets
 import dev.fushicho.manager.core.ApkZip
 import dev.fushicho.manager.core.DiscordState
@@ -106,7 +108,7 @@ class PatchJob(
             }
             val confirmed = step(StepId.CHECK_FILES) {
                 val mayLearn = KnownSigners.mayLearnFromRecovered(plan.state, SignerStore.lastPatchConfirmed(context, pkg))
-                checkSigner(pkg, recovered, learn = mayLearn)
+                checkSigner(pkg, recovered, learn = mayLearn, pickedFiles = false)
             }
             return patch(pkg, recovered, null, plan, options, confirmed)
         }
@@ -170,7 +172,7 @@ class PatchJob(
             val (pkg, versionCode) = DiscordInfo.archivePackage(pm, inputs.first())
                 ?: throw UserFacingException("Android can't read the base APK. Is it a complete, unmodified Discord APK?")
             if (pkg !in Fushicho.DISCORD_PACKAGES) throw UserFacingException("These files are not Discord (package $pkg).")
-            Triple(pkg, versionCode, checkSigner(pkg, inputs, learn = false))
+            Triple(pkg, versionCode, checkSigner(pkg, inputs, learn = false, pickedFiles = true))
         }
         val plan = step(StepId.CHECK_DISCORD) {
             val found = DiscordInfo.findPackage(pm, pkg, work.scratch)
@@ -190,15 +192,17 @@ class PatchJob(
     /**
      * Compares the signer of the base APK (first of [apks]) with Discord's signers known on this phone (see [SignerChecks]).
      * [learn]: the file is known to be Discord's original (recovered from our own patch of a
-     * confirmed source), so its signer is remembered instead of checked. Returns whether it is confirmed.
+     * confirmed source), so its signer is remembered instead of checked. [pickedFiles]: the files
+     * came from the user ("Use APK files"), so a split without a valid signature next to a confirmed
+     * base is refused. Returns whether it is confirmed.
      */
-    private fun checkSigner(pkg: String, apks: List<File>, learn: Boolean): Boolean {
+    private fun checkSigner(pkg: String, apks: List<File>, learn: Boolean, pickedFiles: Boolean): Boolean {
         val actual = DiscordInfo.archiveSigners(pm, apks.first())
-        val splits = apks.drop(1).associate { it.name to DiscordInfo.archiveSigners(pm, it) }
+        // PackageManager can't parse split APKs, so their signatures are read with apksig.
+        val splits = apks.drop(1).associate { it.name to ApkSignatures.verifiedSigners(it, Build.VERSION.SDK_INT) }
         SignerChecks.splitProblem(actual, splits)?.let { throw UserFacingException(it) }
-        SignerChecks.unreadable(splits).takeIf { it.isNotEmpty() }?.let {
-            log("Note: Android couldn't read the signature of ${it.joinToString()}")
-        }
+        val unreadable = SignerChecks.unreadable(splits)
+        if (unreadable.isNotEmpty()) log("Note: the signature of ${unreadable.joinToString()} couldn't be verified")
         if (learn && actual.isNotEmpty()) {
             SignerStore.learn(context, pkg, actual)
             steps.succeed(StepId.CHECK_FILES, "Original from the installed app, certificate ${short(actual.first())}")
@@ -207,6 +211,7 @@ class PatchJob(
         return when (val v = SignerChecks.check(SignerStore.known(context, pkg), actual)) {
             is SignerVerdict.Reject -> throw UserFacingException(v.message)
             is SignerVerdict.Match -> {
+                if (pickedFiles) SignerChecks.unverifiedSplitsProblem(unreadable)?.let { throw UserFacingException(it) }
                 log("Signed by Discord (certificate SHA-256 ${KnownSigners.pretty(v.fingerprint)})")
                 steps.succeed(StepId.CHECK_FILES, "Signed by Discord (${short(v.fingerprint)})")
                 true

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.fushicho.manager.core
 
+import com.android.apksig.ApkVerifier
+import java.io.File
+
 /**
  * Discord's real signing certificates (SHA-256, lower-case hex), as this phone has seen them. The
  * manager learns them from an official Discord installed from the Play Store, or from the original
  * APK recovered from inside a Discord it patched itself from such a source, and then checks APK
- * files the user picks against them.
+ * files the user picks against them. A Discord installed any other way never teaches a signer:
+ * Discord re-signed by another mod's manager, or a fake one, would otherwise be taken for Discord.
  *
  * Stored per package as one line of comma-separated fingerprints ([encode] / [decode]).
  */
@@ -43,12 +47,13 @@ object KnownSigners {
         state == DiscordState.FUSHICHO_OURS && lastPatchConfirmed
 
     /**
-     * Whether an installed, unpatched Discord can teach us its signer: when the Play Store installed
-     * it, or (trust on first use) when nothing is known yet. A sideloaded "official" app with another
-     * certificate never replaces what the Play Store taught us.
+     * Whether an installed, unpatched Discord can teach us its signer: only when the Play Store
+     * installed it. No trust on first use: "unpatched" only means "not patched by LSPatch", so a
+     * Discord re-signed by another mod's manager (or a fake com.discord) would be learned, kept
+     * among the known signers for good and then used to reject genuine APK files.
      */
-    fun mayLearnFromInstalled(state: DiscordState, fromPlayStore: Boolean, knownEmpty: Boolean): Boolean =
-        state == DiscordState.OFFICIAL && (fromPlayStore || knownEmpty)
+    fun mayLearnFromInstalled(state: DiscordState, fromPlayStore: Boolean): Boolean =
+        state == DiscordState.OFFICIAL && fromPlayStore
 
     /** The Play Store's package name, as reported as the installer of an app. */
     const val PLAY_STORE = "com.android.vending"
@@ -96,8 +101,8 @@ object SignerChecks {
 
     /**
      * Split APKs must come from the same signer as the base (Android requires that for an install,
-     * and the config splits carry native code). Splits whose signer can't be read are only listed
-     * (null result plus names in [unreadable]); a split signed by someone else is a problem.
+     * and the config splits carry native code). A split signed by someone else is a problem. Splits
+     * whose signature can't be verified are listed by [unreadable]; see [unverifiedSplitsProblem].
      */
     fun splitProblem(base: Set<String>, splits: Map<String, Set<String>>): String? {
         val baseN = base.mapNotNull(KnownSigners::normalize).toSet()
@@ -113,10 +118,44 @@ object SignerChecks {
 
     fun unreadable(splits: Map<String, Set<String>>): List<String> = splits.filterValues { it.isEmpty() }.keys.sorted()
 
+    /**
+     * Picked files whose base APK is confirmed as Discord's must not carry a split with a missing or
+     * broken signature: LSPatch re-signs every file, so a modified split (native code) would
+     * otherwise ride along with a genuine base. Null when there is nothing to object to.
+     */
+    fun unverifiedSplitsProblem(unreadable: List<String>): String? =
+        if (unreadable.isEmpty()) null
+        else "The signature of these split APKs is missing or doesn't match their content: ${unreadable.joinToString()}. " +
+            "They may be modified. Use the complete, unmodified split APKs that came with this Discord version."
+
     /** The warning logged when no signer is known yet. */
     fun unconfirmedWarning(fingerprint: String?): String =
         "WARNING: the manager hasn't seen an official Discord on this phone yet, so it can't confirm who " +
             "signed these files. Their certificate SHA-256 is " +
             (fingerprint?.let(KnownSigners::pretty) ?: "unreadable") +
             ". Only continue with files from a source you trust."
+}
+
+/**
+ * Reads APK signatures with apksig (the library LSPatch signs with). Unlike Android's
+ * `getPackageArchiveInfo`, which only parses base APKs ("Expected base APK, but found split"), this
+ * also reads split APKs.
+ */
+object ApkSignatures {
+    /**
+     * Lower-case SHA-256 of the certificates that validly sign [apk] on Android [platformSdk] and
+     * later (v1/v2/v3/v3.1; source stamps don't count), plus the earlier certificates of its key
+     * rotation lineage, like Android's signing certificate history. Empty when the APK is unsigned,
+     * its signature is broken, or its content doesn't match the signature.
+     */
+    fun verifiedSigners(apk: File, platformSdk: Int): Set<String> = try {
+        val result = ApkVerifier.Builder(apk).setMinCheckedPlatformVersion(platformSdk).build().verify()
+        if (!result.isVerified) emptySet()
+        else {
+            val certs = result.signerCertificates + result.signingCertificateLineage?.certificatesInLineage.orEmpty()
+            certs.map { Checksums.sha256(it.encoded) }.toCollection(LinkedHashSet())
+        }
+    } catch (e: Exception) {
+        emptySet()
+    }
 }

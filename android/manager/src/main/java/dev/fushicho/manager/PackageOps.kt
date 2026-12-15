@@ -11,6 +11,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import dev.fushicho.manager.core.InstallSessions
 import dev.fushicho.manager.core.ResultGuard
 import java.io.File
 
@@ -46,12 +47,17 @@ object PackageOps {
     /**
      * Abandons this app's own PackageInstaller sessions left over from earlier attempts (a crash or
      * a killed process can leave one open, holding a copy of Discord's APKs). getMySessions() only
-     * returns sessions this app created. Returns how many were abandoned.
+     * returns sessions this app created. Committed sessions are left alone: one of them may be the
+     * install the user is confirming in Android's dialog right now (for example after the manager's
+     * process was restarted), and Android itself cleans up committed sessions when they end. See
+     * [InstallSessions.isStale]. Returns how many were abandoned.
      */
     fun abandonStaleSessions(context: Context): Int {
         val installer = context.packageManager.packageInstaller
         var n = 0
         for (session in runCatching { installer.mySessions }.getOrDefault(emptyList())) {
+            val committed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && session.isCommitted
+            if (!InstallSessions.isStale(Build.VERSION.SDK_INT, committed)) continue
             if (runCatching { installer.abandonSession(session.sessionId) }.isSuccess) n++
         }
         return n
