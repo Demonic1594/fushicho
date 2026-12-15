@@ -12,6 +12,31 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- The Fushicho row in Discord's Settings has a fire icon in the style of
+  Discord's own icons (Discord's own fire icon when the app has one, otherwise
+  Fushicho's own flame drawing) and shows how many plugins are installed.
+- Fushicho's pages use Discord's own rows, switches and theme colours, and open
+  as real sub pages with back navigation (an in-screen page stack when Discord's
+  navigator can't take the route). The main page is grouped as Plugins, Tweaks,
+  Logs and About.
+- A Plugins page with search, status and an on/off switch per plugin, and a page
+  for each plugin with its details, Restart plugin, its settings and Reset settings.
+- Plugins can declare settings pages (`api.settings.define`): switch, text,
+  number, select, button, info, link, custom items and nested pages to any
+  depth (page, sub page, sub sub page…). Values are checked against the item and
+  stored in the plugin's own storage. `api.ui.openSettings(page)` opens a page.
+- clean-links 0.2.0 has a settings page with a sub page and a sub sub page.
+- Manager: patching and installing are shown as Prepare / Patch / Install steps
+  with each step's state, time and the reason a step failed.
+- Manager: every patch and install attempt is saved as an install log (newest 20)
+  with device and version details; view, share, copy or delete them under
+  **Install logs**.
+- Manager: keeps working in the background with a progress notification and
+  tells you when Discord is patched; Back no longer interrupts a running job.
+- Manager: **Use APK files** checks that the files, splits included, are signed
+  by Discord once a Play Store Discord has been seen on the phone.
+- Manager: a Play Protect hint before the first install, cleanup of unfinished
+  install sessions, and a **Clear work files** button.
 - `loader.log` now has the core's own log lines too (bridge method `log.write`),
   and the loader notes the core's first bridge call. If the core can't reach
   the loader, a toast says why, and the start notice names a broken link.
