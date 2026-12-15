@@ -1,14 +1,23 @@
 // Bundles src/index.ts into dist/fushicho.js: one IIFE, no runtime dependencies,
 // syntax limited to what Hermes in Discord's React Native can run.
 import { build } from "esbuild";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkHermesSyntax } from "./check-syntax.mjs";
+import { flameFile, withFlamePng } from "./flame-png.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const outfile = join(root, "dist", "fushicho.js");
+
+// The flame icon PNG is generated from its path; refresh it when the path changed.
+const flameSource = readFileSync(flameFile, "utf8");
+const flameNext = withFlamePng(flameSource);
+if (flameNext !== flameSource) {
+  writeFileSync(flameFile, flameNext);
+  console.log("updated FLAME_PNG in src/ui/flame.ts");
+}
 
 await build({
   entryPoints: [join(root, "src", "index.ts")],

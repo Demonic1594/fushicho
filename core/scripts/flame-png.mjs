@@ -1,0 +1,165 @@
+// Rasterises FLAME_PATH from src/ui/flame.ts into a white PNG with an alpha
+// channel and writes it, base64, between the FLAME_PNG markers of that file.
+// Own small rasteriser (path parser for M/L/C/Z, even-odd fill, 4x4
+// supersampling) and PNG writer, so no image library is needed.
+//   node scripts/flame-png.mjs          regenerate (build runs this)
+//   node scripts/flame-png.mjs --check  exit 1 when the file is out of date
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+export const flameFile = join(root, "src", "ui", "flame.ts");
+const SIZE = 72; // 3x of 24 dp, sharp on most phones
+const SUB = 4;
+
+export function readFlamePath(source) {
+  const m = /export const FLAME_PATH =([\s\S]*?);/.exec(source);
+  if (!m) throw new Error("FLAME_PATH not found");
+  return m[1].split("+").map((part) => JSON.parse(part.trim())).join("");
+}
+
+/** Polygons (lists of [x, y]) for a path made of absolute M, L, C and Z commands. */
+export function pathToPolygons(d, steps = 24) {
+  const tokens = d.match(/[MLCZ]|-?\d*\.?\d+/g);
+  const polys = [];
+  let cur = null;
+  let x = 0;
+  let y = 0;
+  let i = 0;
+  const num = () => parseFloat(tokens[i++]);
+  while (i < tokens.length) {
+    const cmd = tokens[i++];
+    if (cmd === "M") {
+      x = num(); y = num();
+      cur = [[x, y]];
+      polys.push(cur);
+    } else if (cmd === "L") {
+      x = num(); y = num();
+      cur.push([x, y]);
+    } else if (cmd === "C") {
+      const x1 = num(), y1 = num(), x2 = num(), y2 = num(), x3 = num(), y3 = num();
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const u = 1 - t;
+        cur.push([
+          u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+          u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3,
+        ]);
+      }
+      x = x3; y = y3;
+    } else if (cmd === "Z") {
+      cur = null;
+    } else {
+      throw new Error("unsupported path command " + cmd);
+    }
+  }
+  return polys;
+}
+
+function inside(polys, px, py) {
+  let odd = false;
+  for (const poly of polys) {
+    for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) {
+      const [xa, ya] = poly[a];
+      const [xb, yb] = poly[b];
+      if ((ya > py) !== (yb > py) && px < ((xb - xa) * (py - ya)) / (yb - ya) + xa) odd = !odd;
+    }
+  }
+  return odd;
+}
+
+/** Alpha coverage (0..255) per pixel, row by row. */
+export function rasterise(d, size = SIZE) {
+  const polys = pathToPolygons(d);
+  const scale = 24 / size;
+  const alpha = new Uint8Array(size * size);
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      let hits = 0;
+      for (let sy = 0; sy < SUB; sy++) {
+        for (let sx = 0; sx < SUB; sx++) {
+          if (inside(polys, (px + (sx + 0.5) / SUB) * scale, (py + (sy + 0.5) / SUB) * scale)) hits++;
+        }
+      }
+      alpha[py * size + px] = Math.round((hits * 255) / (SUB * SUB));
+    }
+  }
+  return alpha;
+}
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function chunk(type, data) {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, "ascii");
+  data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+}
+
+/** A white RGBA PNG whose alpha is `alpha` (size x size). */
+export function encodePng(alpha, size = SIZE) {
+  const raw = Buffer.alloc(size * (1 + size * 4));
+  for (let y = 0; y < size; y++) {
+    const row = y * (1 + size * 4);
+    raw[row] = 0; // filter: none
+    for (let x = 0; x < size; x++) {
+      const o = row + 1 + x * 4;
+      raw[o] = raw[o + 1] = raw[o + 2] = 255;
+      raw[o + 3] = alpha[y * size + x];
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw, { level: 9 })),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+export function flameDataUri(source) {
+  return "data:image/png;base64," + encodePng(rasterise(readFlamePath(source))).toString("base64");
+}
+
+const BLOCK = /\/\/ BEGIN FLAME_PNG[^\n]*\n[\s\S]*?\/\/ END FLAME_PNG/;
+
+export function withFlamePng(source) {
+  const line = "export const FLAME_PNG =\n  " + JSON.stringify(flameDataUri(source)) + ";";
+  return source.replace(BLOCK, "// BEGIN FLAME_PNG (generated by scripts/flame-png.mjs, do not edit)\n" + line + "\n// END FLAME_PNG");
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const source = readFileSync(flameFile, "utf8");
+  const next = withFlamePng(source);
+  if (process.argv.includes("--check")) {
+    if (next !== source) {
+      console.error("src/ui/flame.ts: FLAME_PNG is out of date; run node scripts/flame-png.mjs");
+      process.exit(1);
+    }
+  } else if (next !== source) {
+    writeFileSync(flameFile, next);
+    console.log("updated FLAME_PNG in src/ui/flame.ts");
+  }
+}
