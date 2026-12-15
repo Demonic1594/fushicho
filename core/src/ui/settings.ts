@@ -442,6 +442,7 @@ export function createSettingsUi(deps: SettingsDeps) {
 
   return {
     install: install,
+    getKit: getKit,
     reportLater: reportLater,
     openSettings: openSettings,
     get rowInstalled() { return rowInstalled; },

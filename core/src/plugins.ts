@@ -18,6 +18,8 @@ export interface PluginDef {
   description?: string;
   version?: string;
   authors?: string[];
+  /** Where it came from when not an ordinary Fushicho plugin, e.g. "vendetta" (compat/). */
+  kind?: string;
   /** Settings page shown in Settings > Fushicho > Plugins (see ui/pages.ts). */
   settings?: unknown;
   start(api: any): unknown;
@@ -30,6 +32,8 @@ export interface PluginInfo {
   description: string;
   version: string;
   authors: string[];
+  /** "vendetta" for a Vendetta-format plugin, else undefined. */
+  kind?: string;
   enabled: boolean;
   running: boolean;
   error: string | null;
@@ -217,6 +221,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
         description: text(d.description, ""),
         version: text(d.version, ""),
         authors: Array.isArray(d.authors) ? d.authors.filter(function (a) { return typeof a === "string"; }) : [],
+        kind: typeof d.kind === "string" ? d.kind : undefined,
         enabled: !host.config.pluginDisabled(id),
         running: entry.running,
         error: entry.error,

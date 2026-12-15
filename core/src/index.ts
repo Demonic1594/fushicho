@@ -30,6 +30,7 @@ import { createTweakGuard } from "./tweaks/tweakGuard";
 import { checkValue, normalizePage, valueFor } from "./ui/pages";
 import { pluginPageId } from "./ui/screens";
 import { createSettingsUi } from "./ui/settings";
+import { createCompat } from "./compat";
 import { createToast } from "./ui/toast";
 import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
 
@@ -396,6 +397,29 @@ function main(): void {
     });
   }
 
+  // ------------------------------------------------- Vendetta plugins (compat/)
+  // Created before the settings UI, which shows its pages; it reaches the UI
+  // kit lazily, once `settings` exists.
+  let kitFrom: ReturnType<typeof createSettingsUi> | null = null;
+  const compat = createCompat({
+    log: createLogger("vendetta"),
+    makeLogger: createLogger,
+    metro: metro,
+    defined: metroInternals.defined,
+    plugins: plugins.api,
+    bridge: bridge,
+    version: VERSION,
+    discordVersion: discordVersion || "unknown",
+    toast: function (text) { onReady(function () { toast(text); }); },
+    getKit: function () { return kitFrom ? kitFrom.getKit() : null; },
+    restart: function () { restart(); },
+    appInfo: function () { return appInfo(); },
+  });
+  compat.setSharedPatcher(patcherCore.create("vendetta"));
+  Object.keys(compat.pluginApi).forEach(function (k) {
+    Object.defineProperty(plugins.api, k, { value: (compat.pluginApi as any)[k], enumerable: true });
+  });
+
   const settingsScope = makeScope("settings");
   const settings = createSettingsUi({
     metro: metro,
@@ -427,7 +451,9 @@ function main(): void {
     restartPlugin: plugins.restart,
     recentLog: recentLog,
     toast: toast,
+    extensions: compat.screens,
   });
+  kitFrom = settings;
 
   // ---------------------------------------------------------------- app.info
   // `fushicho.app.info()` returns a fresh object. The same static fields are
@@ -484,6 +510,7 @@ function main(): void {
     storage: Object.freeze(createStorage(config, SHARED_NAMESPACE)),
     bridge: Object.freeze(bridge),
     ui: Object.freeze({ toast: toast, openSettings: settings.openSettings }),
+    vendetta: compat.api,
     app: Object.freeze({
       get safeMode() { return safeMode; },
       get safeModeReason() { return safeModeReason; },

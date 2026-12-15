@@ -1,0 +1,147 @@
+import { G } from "../env";
+
+/**
+ * `vendetta.utils` and `vendetta.constants`, written for Fushicho from the
+ * behaviour plugins rely on.
+ */
+
+export interface TreeOptions {
+  /** Only descend into these keys (all keys when empty). */
+  walkable?: string[];
+  /** Never descend into these keys. */
+  ignore?: string[];
+  maxDepth?: number;
+}
+
+/**
+ * Depth-first search: returns the first node (the tree itself included) for
+ * which `filter` is truthy. Only objects and arrays are walked; a filter that
+ * throws counts as "no match"; cycles are cut.
+ */
+export function findInTree(tree: any, filter: (node: any) => any, options?: TreeOptions): any {
+  const opts = options || {};
+  const walkable = Array.isArray(opts.walkable) ? opts.walkable : [];
+  const ignore = Array.isArray(opts.ignore) ? opts.ignore : [];
+  const maxDepth = typeof opts.maxDepth === "number" ? opts.maxDepth : 100;
+  const seen = new Set<any>();
+  function visit(node: any, depth: number): any {
+    if (depth > maxDepth || node == null) return undefined;
+    let hit = false;
+    try {
+      hit = !!filter(node);
+    } catch (_) {
+      hit = false;
+    }
+    if (hit) return node;
+    if (typeof node !== "object") return undefined;
+    if (seen.has(node)) return undefined;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const child = node[i];
+        if (child === null || typeof child !== "object") continue;
+        const r = visit(child, depth + 1);
+        if (r !== undefined) return r;
+      }
+      return undefined;
+    }
+    let keys: string[];
+    try {
+      keys = Object.keys(node);
+    } catch (_) {
+      return undefined;
+    }
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (walkable.length && walkable.indexOf(key) === -1) continue;
+      if (ignore.indexOf(key) !== -1) continue;
+      let child: any;
+      try {
+        child = node[key];
+      } catch (_) {
+        continue;
+      }
+      if (child === null || typeof child !== "object") continue;
+      const r = visit(child, depth + 1);
+      if (r !== undefined) return r;
+    }
+    return undefined;
+  }
+  return visit(tree, 0);
+}
+
+/** findInTree over a React element tree: walks props, children, child and sibling only. */
+export function findInReactTree(tree: any, filter: (node: any) => any): any {
+  return findInTree(tree, filter, { walkable: ["props", "children", "child", "sibling"] });
+}
+
+/** fetch that rejects on a status outside 200-299 and after `timeout` ms (default 10 s). */
+export function safeFetch(input: any, options?: any, timeout?: number): Promise<any> {
+  const ms = typeof timeout === "number" && timeout > 0 ? timeout : 10000;
+  const doFetch = G.fetch;
+  if (typeof doFetch !== "function") return Promise.reject(new Error("fetch is not available"));
+  return new Promise(function (resolve, reject) {
+    let done = false;
+    let timer: any = null;
+    let controller: any = null;
+    let init = options;
+    try {
+      if (typeof G.AbortController === "function" && !(options && options.signal)) {
+        controller = new G.AbortController();
+        init = Object.assign({}, options || {}, { signal: controller.signal });
+      }
+    } catch (_) {
+      controller = null;
+    }
+    if (typeof G.setTimeout === "function") {
+      timer = G.setTimeout(function () {
+        if (done) return;
+        done = true;
+        try {
+          if (controller) controller.abort();
+        } catch (_) {
+          /* ignore */
+        }
+        reject(new Error("Timed out after " + ms + " ms"));
+      }, ms);
+    }
+    Promise.resolve().then(function () { return doFetch(input, init); }).then(function (res: any) {
+      if (done) return;
+      done = true;
+      if (timer !== null && typeof G.clearTimeout === "function") G.clearTimeout(timer);
+      const ok = res && (typeof res.ok === "boolean" ? res.ok : typeof res.status === "number" && res.status >= 200 && res.status < 300);
+      if (!ok) reject(new Error("Request returned " + (res && res.status !== undefined ? "status " + res.status : "an error")));
+      else resolve(res);
+    }, function (e: unknown) {
+      if (done) return;
+      done = true;
+      if (timer !== null && typeof G.clearTimeout === "function") G.clearTimeout(timer);
+      reject(e);
+    });
+  });
+}
+
+/** A copy of a frozen object (the object itself otherwise). */
+export function unfreeze(obj: any): any {
+  if (obj != null && typeof obj === "object" && Object.isFrozen(obj)) return Object.assign({}, obj);
+  return obj;
+}
+
+/** A shallow copy without the given keys. */
+export function without(obj: any, ...keys: any[]): any {
+  const out: any = {};
+  if (obj == null) return out;
+  const drop = keys.length === 1 && Array.isArray(keys[0]) ? keys[0] : keys;
+  Object.keys(obj).forEach(function (k) { if (drop.indexOf(k) === -1) out[k] = obj[k]; });
+  return out;
+}
+
+// Written for Fushicho: an http(s) URL with a dotted host, then anything up to whitespace or a closing bracket/quote.
+const URL_BODY = "https?:\\/\\/[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::\\d{1,5})?(?:[/?#][^\\s<>\"'`]*)?";
+
+export function makeConstants(): any {
+  return {
+    HTTP_REGEX: new RegExp("^" + URL_BODY + "$"),
+    HTTP_REGEX_MULTI: new RegExp(URL_BODY, "g"),
+  };
+}

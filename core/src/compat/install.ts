@@ -1,0 +1,290 @@
+import { G } from "../env";
+import { errorMessage } from "../util";
+import { sha256Hex, utf8Length } from "./sha256";
+
+/**
+ * Installing a Vendetta-format plugin as an ordinary Fushicho plugin file.
+ *
+ * A Vendetta plugin is a folder URL holding `manifest.json` and a bundle
+ * (`index.js`, or the manifest's `main`). Fushicho fetches both, checks
+ * them, and writes one file, `plugins/vd-<slug>.js`, that wraps the bundle in
+ * a function and hands it to `fushicho.vendetta.define`. The loader runs that
+ * file like any plugin at the next start; nothing downloaded is evaluated at
+ * run time, and nothing updates by itself: an update is fetched, shown, and
+ * written only when asked for.
+ *
+ * Checks: https only, no credentials, query or fragment in the URL; size caps
+ * on both files; the manifest's fields; the bundle's SHA-256 against the
+ * manifest's `hash` when it has one; and the bundle must compile as a
+ * function body (compiled, never run), which also means it can't reach out of
+ * the wrapper.
+ */
+
+export const LIMITS = { url: 512, manifest: 64 * 1024, code: 2 * 1024 * 1024 };
+
+export const PLUGIN_ID_PREFIX = "vd.";
+export const FILE_PREFIX = "plugins/vd-";
+export const STORAGE_DIR = "vendetta/storage/";
+
+export interface VdManifest {
+  name: string;
+  description: string;
+  authors: Array<{ name: string; id?: string }>;
+  main: string;
+  hash?: string;
+  version?: string;
+  vendetta?: { icon?: string; original?: string };
+}
+
+export interface VdMeta {
+  id: string;
+  slug: string;
+  source: string;
+  hash: string;
+  size: number;
+  manifest: VdManifest;
+  installedAt: string;
+}
+
+export interface Candidate extends VdMeta {
+  file: string;
+  code: string;
+  wrapper: string;
+  /** Shown as the version: the manifest's `version`, else the first 8 characters of the hash. */
+  version: string;
+  warnings: string[];
+}
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+/** Checks and normalises a plugin URL to its folder form (ending in "/"). Throws an Error a user can read. */
+export function normalizeSource(input: unknown): string {
+  if (typeof input !== "string") fail("Enter the plugin's URL.");
+  let url = (input as string).trim();
+  if (!url) fail("Enter the plugin's URL.");
+  if (url.length > LIMITS.url) fail("That URL is too long.");
+  if (/[\s\u0000-\u001f\u007f]/.test(url)) fail("The URL can't contain spaces or control characters.");
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(url);
+  if (!scheme) fail("The URL must start with https://");
+  if (scheme![1].toLowerCase() !== "https") fail("Only https:// URLs are allowed.");
+  url = "https://" + url.slice(scheme![0].length);
+  if (/[?#]/.test(url)) fail("The URL can't have a query (?) or a fragment (#).");
+  url = url.replace(/(?:manifest\.json|index\.js)$/i, "");
+  if (url.charAt(url.length - 1) !== "/") url += "/";
+  const rest = url.slice("https://".length);
+  const slash = rest.indexOf("/");
+  const host = rest.slice(0, slash);
+  if (host.indexOf("@") !== -1) fail("The URL can't contain a user name or password.");
+  if (!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d{1,5})?$/.test(host)) fail("That URL's host doesn't look right.");
+  const path = rest.slice(slash + 1);
+  const segments = path.split("/").slice(0, -1);
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i] === "" || segments[i] === "." || segments[i] === "..") fail("That URL's path doesn't look right.");
+  }
+  return "https://" + host.toLowerCase() + "/" + path;
+}
+
+/** A file-name-safe, stable name for a source: its last folder name and a short hash of the whole URL. */
+export function slugFor(source: string): string {
+  const parts = source.replace(/\/+$/, "").split("/");
+  let last = parts.length > 3 ? parts[parts.length - 1] : "";
+  last = last.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+  return (last || "plugin") + "-" + sha256Hex(source).slice(0, 6);
+}
+
+function str(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  const s = v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+/** Checks a parsed manifest.json; returns a clean copy with only the known fields. Throws a readable Error. */
+export function checkManifest(raw: unknown): VdManifest {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) fail("manifest.json is not a JSON object.");
+  const m = raw as Record<string, any>;
+  const name = str(m.name, 100);
+  if (!name) fail("manifest.json has no name.");
+  const out: VdManifest = { name: name, description: str(m.description, 500), authors: [], main: "index.js" };
+  if (m.authors !== undefined) {
+    if (!Array.isArray(m.authors)) fail("manifest.json: authors must be a list.");
+    for (let i = 0; i < m.authors.length && out.authors.length < 20; i++) {
+      const a = m.authors[i];
+      if (typeof a === "string") {
+        if (str(a, 100)) out.authors.push({ name: str(a, 100) });
+      } else if (a && typeof a === "object" && str(a.name, 100)) {
+        const entry: { name: string; id?: string } = { name: str(a.name, 100) };
+        if (typeof a.id === "string" && /^\d{1,25}$/.test(a.id)) entry.id = a.id;
+        out.authors.push(entry);
+      }
+    }
+  }
+  if (m.main !== undefined) {
+    if (typeof m.main !== "string" || !/^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\.js$/.test(m.main) || m.main.length > 200) {
+      fail("manifest.json: main must be a .js file inside the plugin's folder.");
+    }
+    out.main = m.main;
+  }
+  if (m.hash !== undefined && m.hash !== null && m.hash !== "") {
+    if (typeof m.hash !== "string" || !/^[0-9a-fA-F]{64}$/.test(m.hash)) fail("manifest.json: hash must be a SHA-256 in hex.");
+    out.hash = m.hash.toLowerCase();
+  }
+  if (typeof m.version === "string" && str(m.version, 40)) out.version = str(m.version, 40);
+  if (m.vendetta && typeof m.vendetta === "object") {
+    const v: { icon?: string; original?: string } = {};
+    if (str(m.vendetta.icon, 100)) v.icon = str(m.vendetta.icon, 100);
+    if (str(m.vendetta.original, 300)) v.original = str(m.vendetta.original, 300);
+    out.vendetta = v;
+  }
+  return out;
+}
+
+export type FetchText = (url: string, limit: number) => Promise<string>;
+
+/** GET a URL as text with React Native's fetch: https only (also after redirects), status 2xx, at most `limit` bytes. */
+export function makeFetchText(fetchFn?: any): FetchText {
+  return function (url, limit) {
+    const doFetch = fetchFn || G.fetch;
+    if (typeof doFetch !== "function") return Promise.reject(new Error("This Discord has no fetch."));
+    return Promise.resolve().then(function () {
+      return doFetch(url, { method: "GET", headers: { "Cache-Control": "no-cache" } });
+    }).then(function (res: any) {
+      if (!res) fail("No answer from " + url);
+      const status = res.status;
+      const ok = typeof res.ok === "boolean" ? res.ok : typeof status === "number" && status >= 200 && status < 300;
+      if (!ok) fail(url + " answered with status " + String(status));
+      if (typeof res.url === "string" && res.url && !/^https:\/\//i.test(res.url)) fail(url + " was redirected away from https.");
+      return res.text();
+    }).then(function (text: unknown) {
+      if (typeof text !== "string") fail(url + " didn't return text.");
+      if (utf8Length(text as string) > limit) fail(url + " is larger than " + Math.round(limit / 1024) + " KiB.");
+      return text as string;
+    });
+  };
+}
+
+/** The bundle as it goes into the wrapper: a BOM and leading whitespace removed (it follows `return `). */
+export function codeBody(code: string): string {
+  return code.replace(/^\uFEFF/, "").replace(/^\s+/, "");
+}
+
+/**
+ * Compiles (never runs) the wrapper's function body. Returns null when it
+ * compiles or when this engine can't compile at run time, else the error.
+ */
+export function compileProblem(code: string): string | null {
+  const body = "return " + codeBody(code) + "\n";
+  try {
+    const F = Function;
+    F("vendetta", body);
+    return null;
+  } catch (e) {
+    const name = e && (e as Error).name;
+    if (name === "SyntaxError") return errorMessage(e);
+    return null;
+  }
+}
+
+function headerLine(v: string): string {
+  return v.replace(/[\r\n\u2028\u2029]+/g, " ").slice(0, 200);
+}
+
+function jsonForScript(value: unknown): string {
+  return JSON.stringify(value).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+
+/** The text of plugins/vd-<slug>.js. */
+export function buildWrapper(meta: VdMeta, code: string, version: string): string {
+  const m = meta.manifest;
+  return [
+    "// @name " + headerLine(m.name),
+    "// @version " + headerLine(version),
+    "// @description " + headerLine((m.description ? m.description + " " : "") + "(Vendetta plugin)"),
+    "// @id " + meta.id,
+    "// Vendetta-format plugin installed by Fushicho from " + headerLine(meta.source),
+    "// sha256 " + meta.hash + ". An update replaces this whole file: don't edit it.",
+    "(function () {",
+    "  if (typeof fushicho === \"undefined\" || !fushicho.vendetta) return;",
+    "  fushicho.vendetta.define(" + jsonForScript(meta) + ", function (vendetta) {",
+    "return " + codeBody(code),
+    "  });",
+    "})();",
+    "",
+  ].join("\n");
+}
+
+export function versionOf(manifest: VdManifest, hash: string): string {
+  return manifest.version || hash.slice(0, 8);
+}
+
+/** Fetches and checks a plugin; nothing is written. */
+export function fetchCandidate(input: unknown, fetchText: FetchText, now?: () => string): Promise<Candidate> {
+  let source: string;
+  try {
+    source = normalizeSource(input);
+  } catch (e) {
+    return Promise.reject(e);
+  }
+  let manifest: VdManifest;
+  return fetchText(source + "manifest.json", LIMITS.manifest).then(function (text) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (_) {
+      fail("manifest.json is not valid JSON.");
+    }
+    manifest = checkManifest(parsed);
+    return fetchText(source + manifest.main, LIMITS.code);
+  }).then(function (code) {
+    if (!codeBody(code)) fail("The plugin's code is empty.");
+    const hash = sha256Hex(code);
+    const warnings: string[] = [];
+    if (manifest.hash && manifest.hash !== hash) {
+      fail("The downloaded code doesn't match the hash in manifest.json (the plugin may be changing right now; try again later).");
+    }
+    if (!manifest.hash) warnings.push("manifest.json has no hash, so the download can't be checked against it.");
+    const problem = compileProblem(code);
+    if (problem) fail("The plugin's code can't be read as a Vendetta plugin: " + problem);
+    const slug = slugFor(source);
+    const meta: VdMeta = {
+      id: PLUGIN_ID_PREFIX + slug,
+      slug: slug,
+      source: source,
+      hash: hash,
+      size: utf8Length(code),
+      manifest: manifest,
+      installedAt: now ? now() : new Date().toISOString(),
+    };
+    const version = versionOf(manifest, hash);
+    return {
+      id: meta.id, slug: slug, source: source, hash: hash, size: meta.size, manifest: manifest, installedAt: meta.installedAt,
+      file: FILE_PREFIX + slug + ".js",
+      code: code,
+      wrapper: buildWrapper(meta, code, version),
+      version: version,
+      warnings: warnings,
+    };
+  });
+}
+
+/** Checks the metadata a wrapper file passed to define(); null when it isn't usable. */
+export function checkMeta(raw: unknown): VdMeta | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const m = raw as Record<string, any>;
+  if (typeof m.slug !== "string" || !/^[a-z0-9-]{1,60}$/.test(m.slug)) return null;
+  if (m.id !== PLUGIN_ID_PREFIX + m.slug) return null;
+  if (typeof m.source !== "string" || m.source.indexOf("https://") !== 0) return null;
+  if (typeof m.hash !== "string" || !/^[0-9a-f]{64}$/.test(m.hash)) return null;
+  let manifest: VdManifest;
+  try {
+    manifest = checkManifest(m.manifest);
+  } catch (_) {
+    return null;
+  }
+  return {
+    id: m.id, slug: m.slug, source: m.source, hash: m.hash, manifest: manifest,
+    size: typeof m.size === "number" ? m.size : 0,
+    installedAt: typeof m.installedAt === "string" ? m.installedAt : "",
+  };
+}
