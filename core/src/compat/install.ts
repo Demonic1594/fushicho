@@ -164,9 +164,23 @@ export function makeFetchText(fetchFn?: any): FetchText {
   };
 }
 
-/** The bundle as it goes into the wrapper: a BOM and leading whitespace removed (it follows `return `). */
+/** The bundle as it goes into the wrapper: a BOM, a #! line, leading whitespace and comments removed (it follows `return `). */
 export function codeBody(code: string): string {
-  return code.replace(/^\uFEFF/, "").replace(/^\s+/, "");
+  let s = code.replace(/^\uFEFF/, "").replace(/^#![^\n]*/, "");
+  // Leading comments go too: after `return `, a line comment would end the statement.
+  for (;;) {
+    const t = s.replace(/^\s+/, "");
+    if (t.indexOf("//") === 0) {
+      const nl = t.search(/[\n\r\u2028\u2029]/);
+      s = nl === -1 ? "" : t.slice(nl);
+    } else if (t.indexOf("/*") === 0) {
+      const end = t.indexOf("*/", 2);
+      if (end === -1) return t; // unterminated: the compile check reports it
+      s = t.slice(end + 2);
+    } else {
+      return t;
+    }
+  }
 }
 
 /**

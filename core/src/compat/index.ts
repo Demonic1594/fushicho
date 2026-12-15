@@ -344,6 +344,9 @@ export function createCompat(deps: CompatDeps) {
         throw new Error("the plugin's code failed to run: " + errorMessage(e));
       }
       d.instance = instance;
+      if (typeof instance.onLoad !== "function" && typeof instance.settings !== "function") {
+        log.warn("vendetta plugin " + name + ": its code returned no onLoad and no settings, so it may do nothing");
+      }
       if (stopped) {
         callUnload(d);
         return undefined;
