@@ -684,9 +684,11 @@ class MainActivity : ScreenActivity() {
                 "replaces an app with one signed by the same key. It must be uninstalled first: this deletes its data " +
                 "on this phone and logs you out."
         }
-        // The separate copy: whatever app holds that package name now is what gets removed.
+        // The separate copy: the copy (made with another key) that holds that package name now is
+        // what gets removed. Its label is often "Discord", so the title doesn't use it: it must not
+        // read as if the official Discord were uninstalled.
         val holder = InstalledApps.label(packageManager, pkg)?.takeIf { it.isNotBlank() } ?: pkg
-        return "Uninstall $holder?" to "The separate copy installs as $pkg. The app installed under that name now " +
+        return "Uninstall the separate app?" to "The separate copy installs as $pkg. The app installed under that name now " +
             "($holder) is signed with a different key, and Android only replaces an app with one signed by the same " +
             "key, so it must be uninstalled first. This deletes its data on this phone and logs you out of it. " +
             "The official Discord isn't touched."
