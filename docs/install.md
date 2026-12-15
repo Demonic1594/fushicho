@@ -365,7 +365,7 @@ The patching scripts for computers don't offer this.
 
 ## Safe mode
 
-Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core still loads (only the packaged copy, never a dev core), so you can turn safe mode off from Discord. Native tweaks still apply.
+Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core still loads (only the packaged copy, never a dev core), so you can turn safe mode off from Discord. Native tweaks still apply, except on the automatic safe-mode start after failed starts.
 
 - **Automatic.** If Discord fails to finish starting twice in a row (it crashes or is closed
   before Fushicho records a good start, about 10 seconds after Discord finishes loading), the
