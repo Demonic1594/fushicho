@@ -20,6 +20,7 @@ Fushicho is alpha: the API may still change.
 - [Finding Discord's modules](#finding-discords-modules)
 - [Patching](#patching)
 - [Storage](#storage)
+- [Settings pages](#settings-pages)
 - [Debugging](#debugging)
 - [Rules](#rules)
 
@@ -94,6 +95,7 @@ Discord starts
 | `version` | string | no (recommended) | `major.minor.patch`. |
 | `authors` | string[] | no (recommended) | |
 | `stop()` | function | no (recommended) | Reset your own state. Can be empty. |
+| `settings` | object | no | Your plugin's settings page, drawn in Settings > Fushicho > Plugins > your plugin. See [Settings pages](#settings-pages). |
 
 `register` throws a `TypeError` if `id` doesn't match the pattern, `start` is
 missing, or `stop` is given but isn't a function. Registering the same `id`
@@ -156,7 +158,9 @@ one goes. A hook that throws is logged and skipped; it does not break Discord.
 | Member | Description |
 |---|---|
 | `api.storage.get(key)`, `api.storage.set(key, value)` | Your plugin's settings, see [Storage](#storage). |
+| `api.settings.get(key)`, `.set(key, value)`, `.define(page)`, `.open(subPage?)` | Values and page of your settings, see [Settings pages](#settings-pages). |
 | `api.ui.toast(text)` | Shows a short Android toast. |
+| `api.ui.openSettings(page?)` | Opens Settings > Fushicho, or one of its pages: `"plugins"`, `"tweaks"`, `"logs"`, `"about"`, `"plugin:<id>"` or `"plugin:<id>:<sub/page>"`. Throws a `TypeError` for any other value. Returns `true` if it navigated, `false` if it could only show a fallback. |
 | `api.onReady(fn)` | Runs `fn` once Discord has booted (immediately if it already has). Inside `start` it already has. |
 | `api.ready` | `true` once Discord has booted. |
 | `api.version` | Core version string. |
@@ -250,6 +254,113 @@ api.storage.set("count", count + 1);
 ```
 
 Store settings, not large data: the whole config file is rewritten on save.
+
+## Settings pages
+
+Give your plugin a `settings` object and Fushicho draws a settings page for it
+in Settings > Fushicho > Plugins > your plugin, with Discord's own rows,
+switches and text fields. You describe the page as data; Fushicho saves the
+values in your [storage](#storage), checks the definition and shows any mistake
+on the page instead of crashing.
+
+```js
+settings: {
+  title: "My plugin",                       // optional, defaults to the plugin name
+  description: "Shown at the top.",         // optional
+  items: [
+    { type: "section", title: "General" },
+    { type: "switch", key: "enabled", title: "Do the thing", default: true,
+      onChange: function (value, ctx) { ctx.toast(value ? "On" : "Off"); } },
+    { type: "select", key: "mode", title: "Mode", default: "fast",
+      options: ["fast", { label: "Careful", value: "careful", description: "Slower" }] },
+    { type: "number", key: "limit", title: "Limit", min: 1, max: 10, step: 1, default: 3 },
+    { type: "text", key: "prefix", title: "Prefix", placeholder: ">" },
+    { type: "page", id: "advanced", title: "Advanced", items: [
+      { type: "switch", key: "verbose", title: "Verbose logging" },
+      { type: "page", id: "expert", title: "Expert", items: [
+        { type: "switch", key: "danger", title: "Danger zone",
+          visible: function (get) { return get("verbose"); } },
+      ] },
+    ] },
+    { type: "button", title: "Clear cache", danger: true, confirm: "Clear the cache?",
+      onPress: function (ctx) { ctx.set("cache", undefined); } },
+    { type: "link", title: "Source code", url: "https://example.com/my-plugin" },
+  ],
+},
+start: function (api) {
+  if (api.settings.get("enabled")) { /* ... */ }
+},
+```
+
+Read a value with `api.settings.get(key)`: it returns the stored value, or the
+item's `default` when nothing valid is stored (wrong type, a number outside
+`min`/`max`, a select value that is no longer an option). Read values when you
+use them, not once in `start`, so changes apply straight away; or react in
+`onChange`.
+
+### Items
+
+Every item has a `type`. Common optional fields: `title`, `description`
+(a second line), `icon` (the name of a Discord icon asset such as
+`"ShieldIcon"`; skipped if Discord doesn't have it), `visible: function (get)`
+(hide the item unless it returns true; `get(key)` reads any value) and
+`disabled` (`true` or `function (get)`).
+
+| Type | Fields | Shows |
+|---|---|---|
+| `section` | `title`, `description` | Starts a new group of rows. |
+| `switch` | `key`, `default` (boolean), `onChange` | A row with a switch. |
+| `text` | `key`, `default` (string), `placeholder`, `multiline`, `secure`, `maxLength`, `onChange` | A text field. Saved as you type. |
+| `number` | `key`, `default`, `min`, `max`, `step`, `onChange` | A row with − and + buttons, kept between `min` and `max`. |
+| `select` | `key`, `options`, `default`, `onChange` | A list of choices; pick one. `options` are strings, or `{ label, value, description }` with a string, number or boolean `value`. `default` is the first option if left out. |
+| `button` | `onPress(ctx)`, `confirm`, `danger` | A row you tap. With `confirm`, the user is asked first. |
+| `info` | `text` | A line of text. |
+| `link` | `url` (`https://` or `http://`) | A row that opens the link in the browser when tapped. |
+| `page` | `id`, `items` (or `page: { title, description, items }`) | A row that opens a sub page. Sub pages can hold pages too, up to 16 levels. |
+| `custom` | `render(React, RN, ctx)` | Your own React element. Drawn inside an error boundary: if it throws, only it is replaced by an error line. |
+
+Value items (`switch`, `text`, `number`, `select`) need a `key`, the storage
+key the value is saved under (1 to 64 characters, no spaces). Keys must be
+unique across all pages of your plugin; page `id`s must be unique on their
+page (letters, digits, `.`, `_`, `-`).
+
+`onChange(value, ctx)` and `onPress(ctx)` get a `ctx`:
+
+| Member | Description |
+|---|---|
+| `ctx.get(key)`, `ctx.set(key, value)` | Read and write any of your values. `set` redraws the page. |
+| `ctx.open(id?)` | Opens a sub page of the current page (`"a/b"` for deeper ones). |
+| `ctx.refresh()` | Redraws the page. |
+| `ctx.toast(text)` | Shows a toast. |
+| `ctx.pluginId`, `ctx.storage` | Your id, and your raw storage. |
+
+Errors thrown in callbacks are logged and shown as a toast; Discord keeps
+running.
+
+### Mistakes in a definition
+
+Fushicho checks the whole definition when the page opens. An item it can't use
+(a missing `key`, a duplicate key, a `default` of the wrong type, a bad `url`)
+is left out, and the page shows a "Problems in this plugin's settings" group
+listing each one with where it is, for example `Advanced > item 1: switch
+needs a key ...`. The same problems are written to the log. The rest of the
+page still works.
+
+### Changing the page at run time
+
+`api.settings.define(page)` replaces the page while your plugin runs (it goes
+back to the definition's `settings` when it stops) and returns the list of
+problems found, empty when the page is fine. Use it for pages that depend on
+what your plugin found, for example a list of servers.
+
+`api.settings.open(subPage?)` opens your plugin's page, or a sub page by its
+path of `id`s (`"advanced/expert"`), the same as
+`api.ui.openSettings("plugin:<id>:advanced/expert")`.
+
+The plugin page also shows your plugin's name, version, authors and
+description, an Enabled switch, its status (running, failed with the error, or
+disabled), Restart plugin and, under Actions, Reset settings, which removes the
+values of every key your page declares.
 
 ## Debugging
 

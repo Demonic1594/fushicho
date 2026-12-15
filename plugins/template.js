@@ -22,12 +22,31 @@
     version: "0.1.0",
     authors: ["you"],
 
+    // Optional settings page, shown in Settings > Fushicho > Plugins > My plugin.
+    // Values are saved in config.json under plugins.settings["my-plugin"].
+    // Item types: section, switch, text, number, select, button, info, link,
+    // page (a sub page, nest as deep as you like) and custom. See
+    // docs/plugins.md, "Settings pages".
+    settings: {
+      items: [
+        { type: "section", title: "General" },
+        { type: "switch", key: "logCalls", title: "Log calls", description: "Write a line for every call", default: true },
+        { type: "text", key: "greeting", title: "Greeting", default: "Hello" },
+        {
+          type: "page", id: "advanced", title: "Advanced",
+          items: [
+            { type: "number", key: "limit", title: "Limit", min: 1, max: 10, default: 3 },
+            { type: "select", key: "mode", title: "Mode", options: ["fast", "careful"], default: "fast" },
+          ],
+        },
+      ],
+    },
+
     start: function (api) {
       api.log.info("starting");
 
-      // Settings for this plugin, persisted in config.json under
-      // plugins.settings["my-plugin"].
-      var greeting = api.storage.get("greeting") || "Hello";
+      // api.settings.get() returns the saved value or the default above.
+      // Read it when you need it, so changes apply without a restart.
 
       // Discord loads many modules lazily. waitFor() calls back once the
       // module is there (straight away if it already is) and is cancelled
@@ -41,7 +60,9 @@
 
         // before: look at or replace the arguments (return a new array to replace them).
         api.patcher.before(mod, "exampleMethod", function (args) {
-          api.log.debug(greeting, "exampleMethod called with", args.length, "arguments");
+          if (api.settings.get("logCalls")) {
+            api.log.debug(api.settings.get("greeting"), "exampleMethod called with", args.length, "arguments");
+          }
         });
 
         // after: look at or replace the result (return a value to replace it).

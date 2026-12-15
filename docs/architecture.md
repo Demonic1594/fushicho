@@ -156,7 +156,9 @@ fushicho.plugins: { register(def), start(id), stop(id), setEnabled(id, bool), li
 fushicho.tweaks: { list(), setEnabled(id, bool) }
 fushicho.storage: { get(key), set(key, value) } // per plugin under config.plugins.settings, persisted via the bridge
 fushicho.bridge: { call(method, ...args) => Promise }
-fushicho.ui: { toast(text) }
+fushicho.ui: { toast(text), openSettings(page?) }
+// scoped plugin api only:
+api.settings: { define(page) => problems[], get(key), set(key, value), open(subPage?) }
 ```
 
 Plugin definition:
@@ -175,7 +177,8 @@ Clarifications (v1, as implemented):
 - `waitFor` calls back at most once, synchronously if the module is already loaded; it also
   tests an ES module's `default` export; filters that throw count as "no match"; `cancel()` is idempotent.
 - An `instead` hook gets `(args, original)`; call `original(args)` with an array. `unpatch()` is idempotent.
-- Plugin definition: `id` and `start` are required; `name`, `description`, `version`, `authors`, `stop` optional.
+- Plugin definition: `id` and `start` are required; `name`, `description`, `version`, `authors`, `stop`,
+  `settings` (a declarative settings page, see plugins.md "Settings pages") optional.
   A duplicate id is ignored (the first copy wins). A plugin registered after boot starts at once if enabled.
 - A throwing `start` is logged, its scope is undone, and `plugins.list()` shows `running: false` and `error`.
   A throwing hook is logged and skipped.
@@ -184,7 +187,8 @@ Clarifications (v1, as implemented):
   Plugins therefore get the raw bridge (it can read and write any file under `home` and restart Discord).
 - Plugins are **not sandboxed**: they run in Discord's JS engine with the same access as Discord's own
   code, including the user's login token. Scoping only tracks what to undo on stop.
-- Extra global API: `plugins.count`, `storage.remove/keys/flush`, `bridge.available`, `ui.openSettings()`,
+- Extra global API: `plugins.count`, `storage.remove/keys/flush`, `bridge.available`, `ui.openSettings(page?)`
+  (page: `"plugins"`, `"tweaks"`, `"logs"`, `"about"`, `"plugin:<id>"` or `"plugin:<id>:<sub/page>"`),
   `app { safeMode, safeModeReason, setSafeMode(bool), restart(), info() }`; `app.info()` is a function
   that returns the loader and Discord versions and Fushicho's paths. Global `fushicho.storage`
   uses the `_shared` namespace.
@@ -195,6 +199,15 @@ Clarifications (v1, as implemented):
 - Bridge details: paths reject backslashes and control characters; `fs.list` of a missing folder is `[]`;
   `fs.delete` is recursive and never follows symlinks; 16 MiB limit on `fs.read`/`fs.write`;
   a corrupted config.json is kept as `config.json.corrupt` and defaults are used.
+- Settings UI (`core/src/ui/`): `kit.ts` looks Discord's design components (TableRow, TableRowGroup,
+  TableSwitchRow, TableRadioGroup, Stack, Text, TextInput), colour tokens, NavigationNative and the
+  asset registry up once and falls back to plain React Native views with its own palette for anything
+  missing; `screens.ts` draws the main, Plugins, plugin, Tweaks, Logs and About pages; `pages.ts`
+  checks and draws plugin settings pages. Pages after the first are pushed on Discord's navigation
+  stack as a second route (`FUSHICHO_SETTINGS_PAGE`, registered with `parent` set to the main route
+  and `unsearchable`); without navigation they stack inside the screen with a Back row and the
+  hardware back button. Each page is drawn inside an error boundary. Every lookup and fallback is
+  logged ("settings ui: ...").
 - Risk: a top-level throw in an injected script reaches React Native's error handler before
   Discord's own exists and may close the app; crash-loop protection covers repeated failures.
 
