@@ -12,6 +12,12 @@ import type { TweakDef } from "./index";
  * - The React Navigation integration: its `registerNavigationContainer` does
  *   nothing (no navigation spans).
  * - `submitLiveCrashReport`, if there is one: no-op.
+ *
+ * When the module at `utils/SentryUtils.native.tsx` has another shape but
+ * still exports Sentry helpers by their usual names (`addBreadcrumb`,
+ * `captureException`, `setTag`, `setUser`, ...; directly or on its default
+ * export), those helpers do nothing; its keys are logged either way. Without
+ * any such helper, sentryUtils counts as missing.
  */
 
 function fn(e: any, k: string): boolean {
@@ -20,6 +26,31 @@ function fn(e: any, k: string): boolean {
 
 function isSentryUtils(e: any): boolean {
   return fn(e, "profiledRootComponent") && fn(e, "addBreadcrumb");
+}
+
+/** Sentry helpers that may be turned into no-ops wherever Discord's utils module has them. */
+export const SENTRY_HELPERS = [
+  "addBreadcrumb", "captureException", "captureMessage", "captureEvent",
+  "setTag", "setTags", "setUser", "setExtra", "setExtras", "setContext",
+];
+
+/** The objects of a module (its exports, then an object or function default export) that have Sentry helpers. */
+function helperHolders(e: any): any[] {
+  const out: any[] = [];
+  const has = function (o: any) { return SENTRY_HELPERS.some(function (k) { return fn(o, k); }) || fn(o, "profiledRootComponent"); };
+  if (has(e)) out.push(e);
+  let d: any;
+  try {
+    d = e != null ? e.default : undefined;
+  } catch (_) {
+    d = undefined;
+  }
+  if (d !== e && has(d)) out.push(d);
+  return out;
+}
+
+function hasSentryHelpers(e: any): boolean {
+  return helperHolders(e).length > 0;
 }
 
 function isNavigationModule(e: any): boolean {
@@ -57,23 +88,52 @@ export function createSentryOff(): TweakDef {
         });
       });
 
-      ctx.waitForTarget("sentryUtils", [
-        { how: "props profiledRootComponent, addBreadcrumb", filter: isSentryUtils },
-        { how: "path utils/SentryUtils.native.tsx", path: "utils/SentryUtils.native.tsx", check: isSentryUtils },
-      ], function (m: any) {
+      function unwrapRoot(m: any): void {
         ctx.patcher.instead(m, "profiledRootComponent", function (args: any[], original: (a: any[]) => any) {
           const c = args[0];
           // Never hand Discord something it can't render.
           if (typeof c === "function" || (c != null && typeof c === "object")) return c;
           return original(args);
         });
-        ctx.patcher.instead(m, "addBreadcrumb", function () {
-          breadcrumbs++;
-          return undefined;
+      }
+      function skipBreadcrumb(): undefined {
+        breadcrumbs++;
+        return undefined;
+      }
+      function quietUtils(m: any): void {
+        unwrapRoot(m);
+        ctx.patcher.instead(m, "addBreadcrumb", skipBreadcrumb);
+      }
+
+      ctx.waitForTarget("sentryUtils", [
+        { how: "props profiledRootComponent, addBreadcrumb", filter: isSentryUtils },
+        { how: "path utils/SentryUtils.native.tsx", path: "utils/SentryUtils.native.tsx", check: isSentryUtils, otherShape: hasSentryHelpers },
+      ], function (m: any) {
+        if (isSentryUtils(m)) {
+          quietUtils(m);
+          ["setTags", "setUser"].forEach(function (k) {
+            if (fn(m, k)) ctx.patcher.instead(m, k, function () { return undefined; });
+          });
+          return;
+        }
+        // Another shape: turn off each helper it has, one by one.
+        const done: string[] = [];
+        helperHolders(m).forEach(function (o) {
+          const where = o === m ? "" : "default.";
+          ["profiledRootComponent"].concat(SENTRY_HELPERS).forEach(function (k) {
+            if (!fn(o, k)) return;
+            try {
+              if (k === "profiledRootComponent") unwrapRoot(o);
+              else if (k === "addBreadcrumb") ctx.patcher.instead(o, k, skipBreadcrumb);
+              else ctx.patcher.instead(o, k, function () { return undefined; });
+              done.push(where + k);
+            } catch (e) {
+              ctx.log.warn("sentryOff: could not turn off " + where + k + ":", e);
+            }
+          });
         });
-        ["setTags", "setUser"].forEach(function (k) {
-          if (fn(m, k)) ctx.patcher.instead(m, k, function () { return undefined; });
-        });
+        if (!done.length) throw new Error("none of its Sentry helpers could be patched");
+        ctx.log.info("sentryOff: Discord's Sentry utils have another shape; turned off " + done.join(", "));
       });
 
       const quiet = new WeakSet<object>();

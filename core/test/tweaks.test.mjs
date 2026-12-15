@@ -347,6 +347,76 @@ test("sentryOff: profiledRootComponent with something unrenderable falls back to
   assert.equal(typeof out, "function");
 });
 
+// Discord's import tracker, and a SentryUtils module known only by its path, with another shape.
+const SENTRY_PATH = "utils/SentryUtils.native.tsx";
+const importTracker = { id: 200, code: "exports.fileFinishedImporting = function () {};" };
+function sentryUtilsAt(id, body) {
+  return { id, code: `var t = require(200); ${body} t.fileFinishedImporting(${JSON.stringify(SENTRY_PATH)});` };
+}
+function withSentryUtils(body) {
+  const mod = sentryUtilsAt(310, body);
+  return createWorld().loadCore().boot({ extraModules: [importTracker, mod], mainExtra: "require(310);" });
+}
+
+test("sentryOff: a module at the SentryUtils path with another shape counts as missing, and its keys are logged once", () => {
+  const w = withSentryUtils("exports.track = function () {}; exports.level = 3; exports.default = { x: 1 };");
+  w.tick(DEADLINE + 5);
+  const s = tweak(w, "sentryOff");
+  assert.ok(!s.found.includes("sentryUtils"), "not found: " + s.found.join(","));
+  assert.ok(s.missing.includes("sentryUtils"));
+  const keys = w.logs().filter((t) => /sentryUtils: the module at utils\/SentryUtils\.native\.tsx/.test(t));
+  assert.equal(keys.length, 1, keys.join("|"));
+  assert.match(keys[0], /doesn't have the expected shape; ignored \(keys: track:function, level:number, default:object; default keys: x:number\)/);
+  assert.ok(w.hasLog(/tweak sentryOff: sentryUtils not found \(the module at utils\/SentryUtils\.native\.tsx has another shape\)/));
+  assert.ok(!w.hasLog(/tweak sentryOff: found sentryUtils/));
+});
+
+test("sentryOff: the keys log shows at most 20 keys", () => {
+  const body = Array.from({ length: 25 }, (_, i) => `exports.k${i} = ${i};`).join(" ");
+  const w = withSentryUtils(body);
+  const line = w.logs().find((t) => /sentryUtils: the module at/.test(t));
+  assert.match(line, /k19:number, \+5 more\)/);
+  assert.doesNotMatch(line, /k20:/);
+});
+
+test("sentryOff: Sentry helpers under their usual names, also on a default export, are turned off", () => {
+  const w = withSentryUtils(
+    "exports.setTag = function () { __test.tag = 1; };" +
+    "exports.default = { addBreadcrumb: function () { __test.crumbs = 1; }, captureException: function () { __test.captured = 1; return 'id'; }, setUser: function () { __test.user = 1; }, other: 2 };",
+  );
+  const m = w.run("__r(310)");
+  m.setTag("a", "b");
+  m.default.addBreadcrumb({});
+  assert.equal(m.default.captureException(new Error("x")), undefined);
+  m.default.setUser({});
+  assert.equal(w.T.tag, undefined);
+  assert.equal(w.T.crumbs, undefined);
+  assert.equal(w.T.captured, undefined);
+  assert.equal(w.T.user, undefined);
+  assert.equal(tweak(w, "sentryOff").status, "Skipped 1 breadcrumb this session");
+  assert.ok(w.hasLog(/sentryOff: Discord's Sentry utils have another shape; turned off setTag, default\.addBreadcrumb, default\.captureException, default\.setUser/));
+  assert.ok(w.hasLog(/tweak sentryOff: found sentryUtils \(path utils\/SentryUtils\.native\.tsx \(other shape\)\)/));
+  assert.ok(w.hasLog(/sentryUtils: the module at utils\/SentryUtils\.native\.tsx has another shape; patching what it has \(keys: setTag:function, default:object; default keys: addBreadcrumb:function/));
+  w.tick(DEADLINE + 5);
+  const s = tweak(w, "sentryOff");
+  assert.ok(s.found.includes("sentryUtils"));
+  assert.ok(!s.missing.includes("sentryUtils"));
+  w.fushicho.tweaks.setEnabled("sentryOff", false);
+  m.default.addBreadcrumb({});
+  assert.equal(w.T.crumbs, 1, "restored when switched off");
+});
+
+test("sentryOff: liveCrashReport stays optional", () => {
+  const w = present();
+  w.tick(DEADLINE + 5);
+  assert.equal(tweak(w, "sentryOff").state, "active");
+  const def = createWorld().loadCore().boot(bundleWith(["initSentry", "sentryUtils", "navigation"]));
+  def.tick(DEADLINE + 5);
+  const s = tweak(def, "sentryOff");
+  assert.equal(s.state, "active", s.stateText);
+  assert.deepEqual([...s.missing], ["liveCrashReport"]);
+});
+
 // ------------------------------------------------------------ crashLog
 test("crashLog: logs Discord's crash-screen error once, with the component stack; logs modules that fail to load", () => {
   const w = present();

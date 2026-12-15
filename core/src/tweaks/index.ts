@@ -42,9 +42,58 @@ export interface TargetFinder {
   how: string;
   filter?: Filter;
   path?: string;
-  /** For a path: the exports must pass this check (and `pick` chooses the value). */
+  /**
+   * For a path: the exports must pass this check (and `pick` chooses the value).
+   * A module that fails it counts as missing (not found), and its keys are logged
+   * once, so the next log shows the shape Discord ships.
+   */
   check?(exports: any): boolean;
+  /**
+   * For a path whose module failed `check`: when this accepts it, the callback
+   * still gets the exports (with `how` ending in " (other shape)") and patches
+   * what it can; the module's keys are logged as for a failed check.
+   */
+  otherShape?(exports: any): boolean;
   pick?(exports: any): any;
+}
+
+const KEYS_SHOWN = 20;
+
+function keyList(e: any): string {
+  let keys: string[];
+  try {
+    keys = Object.keys(e);
+  } catch (_) {
+    return "unreadable";
+  }
+  if (!keys.length) return "none";
+  const shown = keys.slice(0, KEYS_SHOWN).map(function (k) {
+    let t: string;
+    try {
+      t = typeof e[k];
+    } catch (_) {
+      t = "unreadable";
+    }
+    return k + ":" + t;
+  });
+  return shown.join(", ") + (keys.length > KEYS_SHOWN ? ", +" + (keys.length - KEYS_SHOWN) + " more" : "");
+}
+
+/**
+ * A module's export names and their typeof, for the log: up to 20 keys, then
+ * the same for an object or function `default` export (`keys: a:function, default:object; default keys: b:function`).
+ */
+export function describeKeys(exports: any): string {
+  if (exports == null || (typeof exports !== "object" && typeof exports !== "function")) return "exports: " + (exports === null ? "null" : typeof exports);
+  let out = "keys: " + keyList(exports);
+  let d: any;
+  try {
+    d = exports.default;
+  } catch (_) {
+    d = undefined;
+  }
+  if (d != null && (typeof d === "object" || typeof d === "function")) out += "; default keys: " + keyList(d);
+  return out;
 }
 
 export interface TweakContext extends Scope {
@@ -408,6 +457,12 @@ export function createTweaks(deps: TweaksDeps): TweaksInternals {
     ctx.guard = guard;
     ctx.waitForTarget = function (name, finders, callback) {
       let done = false;
+      let keysLogged = false;
+      const logKeys = function (path: string, exports: any, what: string) {
+        if (keysLogged) return;
+        keysLogged = true;
+        tlog.info(name + ": the module at " + path + " " + what + " (" + describeKeys(exports) + ")");
+      };
       const cancels: Cancel[] = [];
       const hit = function (value: any, how: string) {
         if (done || !alive) return;
@@ -430,7 +485,19 @@ export function createTweaks(deps: TweaksDeps): TweaksInternals {
         } else if (typeof f.path === "string" && f.path) {
           cancels.push(ctx.waitForPath(f.path, function (exports: any) {
             if (f.check && !f.check(exports)) {
-              tlog.info(name + ": the module at " + f.path + " doesn't have the expected shape; ignored");
+              let other = false;
+              try {
+                other = !!f.otherShape && f.otherShape(exports);
+              } catch (_) {
+                other = false;
+              }
+              if (other) {
+                logKeys(f.path as string, exports, "has another shape; patching what it has");
+                hit(exports, f.how + " (other shape)");
+                return;
+              }
+              logKeys(f.path as string, exports, "doesn't have the expected shape; ignored");
+              if (!done) missing(name, "the module at " + f.path + " has another shape");
               return;
             }
             hit(f.pick ? f.pick(exports) : exports, f.how);
