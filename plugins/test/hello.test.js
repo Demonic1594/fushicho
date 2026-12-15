@@ -23,3 +23,19 @@ test("hello can be started again after stopping", () => {
   core.start("hello");
   assert.equal(core.toasts.length, 2);
 });
+
+test("the test harness api, like the core's, includes bridge and app (plugins are not sandboxed)", async () => {
+  const core = createFakeCore();
+  let api;
+  core.registered.set("probe", { id: "probe", start(a) { api = a; } });
+  core.start("probe");
+  assert.equal(api.id, "probe");
+  assert.equal(await api.bridge.call("fs.exists", "x"), null);
+  assert.deepEqual(core.bridgeCalls, [{ method: "fs.exists", args: ["x"] }]);
+  assert.equal(typeof api.app.info, "function");
+  assert.equal(api.app.info().safeMode, false);
+  let stopped = 0;
+  api.onStop(() => { stopped++; });
+  core.stop("probe");
+  assert.equal(stopped, 1);
+});

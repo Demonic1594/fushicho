@@ -49,6 +49,6 @@
 <text x="477" y="318" text-anchor="start" font-size="13.5" font-weight="600" fill="#C2410C">crash-loop check</text>
 <path d="M465 474 C465 540 1005 540 1005 474" fill="none" stroke="#59636E" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
 <text x="735" y="552" text-anchor="middle" font-size="13.5" font-weight="400" fill="#59636E">patch Discord's modules after they load, undo on stop</text>
-<text x="600" y="586" text-anchor="middle" font-size="13" font-weight="400" fill="#59636E">Safe mode skips steps 2 and 3. Three failed boots in a row turn it on.</text>
+<text x="600" y="586" text-anchor="middle" font-size="13" font-weight="400" fill="#59636E">Safe mode skips step 3 (plugins) and the JS tweaks. After two failed starts in a row, the third start is in safe mode.</text>
 </g>
 </svg>

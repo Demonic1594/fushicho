@@ -13,8 +13,12 @@
     Needs Java 21+ (java and keytool on PATH) and, for -FromDevice/-Install, adb.
     Windows PowerShell 5.1 and PowerShell 7 are supported. Run "-SelfTest" to check the helpers.
     -NoSigBypass turns signature spoofing off. -FilesAccess lets the phone's file picker open
-    Discord's private folder (plugins, config.json); anything with that access can also read
-    Discord's login token, so leave it off unless you need it.
+    Discord's private folder (plugins, config.json). The folder (including your login token)
+    becomes readable AND writable by any app you grant it to, and anything written to
+    files/fushicho/plugins runs inside Discord with full access to your account, so leave it off
+    unless you need it.
+    The APK files are not checked to be genuine Discord: get them from a source you trust (or use
+    -FromDevice with the Discord from the Play Store).
     The official Discord must be uninstalled before the patched one can be installed (different
     signing key); that deletes its data on the phone. Client mods break Discord's Terms of Service.
 #>
@@ -148,19 +152,49 @@ function Get-VerifiedFile([string]$Url, [string]$Sha256, [string]$Dest) {
     Move-Item -LiteralPath $part -Destination $Dest -Force
 }
 
+# $IsWindows doesn't exist in Windows PowerShell 5.1 (and StrictMode forbids unknown variables).
+function Test-NonWindows { return [System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT }
+
+# On Linux/macOS: owner-only permissions (600 for files, 700 for folders). On Windows the files
+# sit in the user profile, which only that user (and administrators) can read.
+function Set-OwnerOnly([string]$Path) {
+    if (-not (Test-NonWindows)) { return }
+    $full = (Resolve-Path -LiteralPath $Path).ProviderPath
+    $dir = Test-Path -LiteralPath $full -PathType Container
+    $mode = if ($dir) { "700" } else { "600" }
+    $setUnixFileMode = [System.IO.File].GetMethod("SetUnixFileMode", [type[]]@([string], [System.IO.UnixFileMode]))
+    if ($setUnixFileMode) {
+        $bits = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
+        if ($dir) { $bits = $bits -bor [System.IO.UnixFileMode]::UserExecute }
+        [System.IO.File]::SetUnixFileMode($full, $bits)
+    } else {
+        & chmod $mode $full
+        if ($LASTEXITCODE -ne 0) { throw "chmod $mode $full failed." }
+    }
+}
+
 function New-SigningKeystore([string]$Path) {
     $pwFile = "$Path.password"
     if ((Test-Path -LiteralPath $Path) -and (Test-Path -LiteralPath $pwFile)) { return }
     if (Test-Path -LiteralPath $Path) { throw "$Path exists but $pwFile is missing; move it away or pass -Keystore." }
     if (-not (Get-Command keytool -ErrorAction SilentlyContinue)) { throw "keytool not found (it comes with the Java JDK)." }
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Set-OwnerOnly $dir
+    }
     $bytes = New-Object byte[] 18
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $pw = [Convert]::ToBase64String($bytes) -replace '[/+=]', ''
+    # Create the file empty and restrict it before the password goes in.
+    New-Item -ItemType File -Force -Path $pwFile | Out-Null
+    Set-OwnerOnly $pwFile
     Set-Content -LiteralPath $pwFile -Value $pw -NoNewline
+    # keytool, like LSPatch below, takes the password as an argument: briefly visible to other local users.
     & keytool -genkeypair -keystore $Path -storetype PKCS12 -alias fushicho -keyalg RSA -keysize 2048 `
         -validity 10950 -dname "CN=Fushicho Patch Key, O=Fushicho" -storepass $pw -keypass $pw | Out-Null
     if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $Path, $pwFile -ErrorAction SilentlyContinue; throw "keytool failed." }
+    Set-OwnerOnly $Path
     Write-Host "Created signing key $Path (keep it: updates must be signed with the same key)"
 }
 
@@ -202,6 +236,24 @@ function Invoke-SelfTest {
         Check "staged split" ([System.IO.Path]::GetFileName($staged[1]) -eq "split_config.en.apk")
         $ambiguous = $false; try { Select-BaseApk @($base, $base + ".x") | Out-Null } catch { $ambiguous = $true }
         Check "missing/ambiguous base errors" $ambiguous
+        if (Test-NonWindows) {
+            $secret = Join-Path $tmp "secret"; [System.IO.File]::WriteAllText($secret, "x")
+            Set-OwnerOnly $secret
+            Check "owner-only file" ((& stat -c '%a' $secret 2>$null) -eq "600" -or (& stat -f '%Lp' $secret 2>$null) -eq "600")
+        }
+        if (Get-Command keytool -ErrorAction SilentlyContinue) {
+            $ks = Join-Path $tmp "keys/patch.keystore"
+            New-SigningKeystore $ks | Out-Null
+            Check "keystore created" ((Test-Path -LiteralPath $ks) -and (Test-Path -LiteralPath "$ks.password"))
+            if (Test-NonWindows) {
+                foreach ($f in @($ks, "$ks.password")) {
+                    Check "owner-only $([System.IO.Path]::GetFileName($f))" ((& stat -c '%a' $f 2>$null) -eq "600" -or (& stat -f '%Lp' $f 2>$null) -eq "600")
+                }
+            }
+            Remove-Item -LiteralPath "$ks.password"
+            $refused = $false; try { New-SigningKeystore $ks } catch { $refused = $true }
+            Check "keystore without password refused" ($refused -and -not (Test-Path -LiteralPath "$ks.password"))
+        }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -276,8 +328,12 @@ try {
     $extra = @()
     if ($FilesAccess) {
         $extra += "--documents-provider"
-        Write-Warning "Files access: anything with access to Discord's folder can read its login token."
+        Write-Warning ("Files access: Discord's folder (including your login token) becomes readable and writable by " +
+            "any app you grant it to; anything written to files/fushicho/plugins runs inside Discord with full access to your account.")
     }
+    # LSPatch's CLI only takes the keystore password as an argument, so while it runs the password is
+    # visible to other users of this computer (ps / Task Manager command lines). It only protects the
+    # keystore file format (the file itself is owner-only); don't run this on a shared machine you don't trust.
     & java -jar $jar @staged -m $Loader -l $level @extra -k $Keystore $pw fushicho $pw -o $Out -f
     if ($LASTEXITCODE -ne 0) { throw "LSPatch failed." }
     $outputs = @(Get-ChildItem -LiteralPath $Out -Filter "*-lspatched.apk" | ForEach-Object { $_.FullName })

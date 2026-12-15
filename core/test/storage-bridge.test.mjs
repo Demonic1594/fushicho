@@ -150,3 +150,43 @@ test("bridge errors are clear: no payload, wrong version, unhooked, throwing, ti
   const missing = createWorld({ options: { nativeModuleLocation: "nowhere" } }).loadCore().boot();
   await assert.rejects(missing.fushicho.bridge.call("bridge.info"), /FileReaderModule native module was not found/);
 });
+
+test("storage: inherited names never leak; '__proto__' is stored as a plain key", async () => {
+  const w = createWorld().loadCore();
+  const apis = {};
+  for (const id of ["constructor", "toString", "hasOwnProperty"]) w.fushicho.plugins.register({ id, start(x) { apis[id] = x; } });
+  w.boot();
+  const s = apis.constructor.storage;
+  assert.equal(s.get("name"), undefined, "no Object.name through the 'constructor' namespace");
+  assert.deepEqual([...s.keys()], []);
+  assert.equal(apis.toString.storage.get("call"), undefined);
+  assert.equal(w.fushicho.storage.get("constructor"), undefined, "inherited key");
+  assert.equal(w.fushicho.storage.get("toString"), undefined);
+  s.set("a", 1);
+  assert.equal(s.get("a"), 1);
+  apis.hasOwnProperty.storage.set("x", 2);
+  assert.equal(apis.hasOwnProperty.storage.get("x"), 2);
+
+  const g = w.fushicho.storage;
+  g.set("__proto__", { polluted: true });
+  assert.deepEqual({ ...g.get("__proto__") }, { polluted: true });
+  assert.deepEqual([...g.keys()], ["__proto__"]);
+  assert.equal(g.get("polluted"), undefined, "the bag's prototype was not replaced");
+  assert.equal({}.polluted, undefined);
+  w.tick(1000);
+  await w.settle();
+  const saved = w.savedConfig();
+  assert.deepEqual(saved.plugins.settings.constructor, { a: 1 });
+  assert.deepEqual(saved.plugins.settings.hasOwnProperty, { x: 2 });
+  assert.ok(Object.prototype.hasOwnProperty.call(saved.plugins.settings._shared, "__proto__"));
+  assert.deepEqual({ ...saved.plugins.settings._shared["__proto__"] }, { polluted: true });
+  g.remove("__proto__");
+  assert.deepEqual([...g.keys()], []);
+
+  // and it survives a restart when the payload keeps it as an own key (JSON.parse
+  // does; a "__proto__" key written inside a JS object literal would not)
+  const w2 = createWorld({ native: null });
+  w2.run(`globalThis.__fushicho_native = JSON.parse(${JSON.stringify(JSON.stringify({ ...DEFAULT_NATIVE, config: saved }))});`);
+  w2.loadCore();
+  assert.deepEqual({ ...w2.fushicho.storage.get("__proto__") }, { polluted: true });
+});

@@ -134,3 +134,60 @@ test("a core failure at load leaves Discord's bundle working", () => {
   assert.equal(w.T.mainRan, true);
   assert.ok(w.hasLog(/cannot watch global __d/));
 });
+
+test("crash-loop safe mode is never written to config.json by unrelated saves", async () => {
+  // the loader passes the stored config; only safeModeReason says "crash-loop"
+  const stored = { devCore: false, tweaks: {}, plugins: { disabled: [], settings: {} } }; // no safeMode key
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, config: stored, safeModeReason: "crash-loop" } }).loadCore().boot();
+  assert.equal(w.fushicho.app.safeMode, true);
+  w.fushicho.tweaks.setEnabled("noTrack", false);
+  w.fushicho.storage.set("k", 1);
+  w.tick(1000);
+  await w.settle();
+  const saved = w.savedConfig();
+  assert.equal(saved.tweaks.noTrack, false, "the change was saved");
+  assert.notEqual(saved.safeMode, true, "effective safe mode not persisted");
+  assert.equal(w.fushicho.app.safeMode, true, "still in safe mode for this boot");
+});
+
+test("crash-loop + stored safeMode true: the stored value is what's written back", async () => {
+  const stored = { ...DEFAULT_NATIVE.config, safeMode: true };
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, config: stored, safeModeReason: "crash-loop" } }).loadCore().boot();
+  w.fushicho.tweaks.setEnabled("noTrack", false);
+  w.tick(1000);
+  await w.settle();
+  assert.equal(w.savedConfig().safeMode, true);
+  // only app.setSafeMode changes it
+  w.fushicho.app.setSafeMode(false);
+  w.tick(1000);
+  await w.settle();
+  assert.equal(w.savedConfig().safeMode, false);
+  assert.equal(w.fushicho.app.safeMode, false);
+});
+
+test("safe mode toast says where to turn it off", () => {
+  const w = createWorld().loadCore().boot();
+  w.fushicho.app.setSafeMode(true);
+  const msg = w.T.toasts.find((t) => /safe mode on/.test(t));
+  assert.match(msg, /Settings > Fushicho/);
+  assert.doesNotMatch(msg, /Fushicho app/);
+});
+
+test("app.info() returns the info object; its fields are also readable on the function", () => {
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, safeModeReason: "crash-loop" } }).loadCore().boot();
+  const info = w.fushicho.app.info;
+  assert.equal(typeof info, "function");
+  const got = info();
+  assert.equal(got.version, w.fushicho.version);
+  assert.equal(got.loaderVersion, "0.1.0");
+  assert.equal(got.discordVersionName, "300.0");
+  assert.equal(got.discordVersionCode, 300000);
+  assert.equal(got.home, DEFAULT_NATIVE.paths.home);
+  assert.equal(got.plugins, DEFAULT_NATIVE.paths.plugins);
+  assert.equal(got.safeMode, true);
+  assert.equal(got.safeModeReason, "crash-loop");
+  got.loaderVersion = "changed";
+  assert.equal(info().loaderVersion, "0.1.0", "a fresh copy each call");
+  assert.equal(info.loaderVersion, "0.1.0", "older property access still works");
+  assert.ok(Object.isFrozen(info));
+});

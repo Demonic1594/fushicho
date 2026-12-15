@@ -21,9 +21,15 @@ core and before Discord's own code. Each file calls
 
 ## Installing a plugin
 
+> [!CAUTION]
+> Plugins are not sandboxed. A plugin runs inside Discord with full access to
+> your account, including your login token. Only install plugins you have read.
+
 The loader runs every `*.js` file in Discord's data folder at
 `files/fushicho/plugins/`, in file-name order, the next time Discord starts.
-That folder belongs to Discord's app user, so copying into it needs one of:
+That folder belongs to Discord's app user, so copying into it needs one of
+the ways below. Without root, the manager's optional
+[files access](../docs/install.md#files-access-optional) is another way.
 
 **Root**
 
@@ -34,6 +40,7 @@ su
 mkdir -p /data/data/com.discord/files/fushicho/plugins
 cp /data/local/tmp/silent-typing.js /data/data/com.discord/files/fushicho/plugins/
 chown -R $(stat -c %u:%g /data/data/com.discord) /data/data/com.discord/files/fushicho
+restorecon -R /data/data/com.discord/files/fushicho
 am force-stop com.discord
 exit
 exit

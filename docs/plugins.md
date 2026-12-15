@@ -8,6 +8,11 @@ Discord has finished booting.
 This guide follows the contract in [`architecture.md`](architecture.md) §6.
 Fushicho is alpha: the API may still change.
 
+> [!CAUTION]
+> Plugins are **not sandboxed**. A plugin runs inside Discord with full access
+> to your account, including your login token, and can read and write
+> Fushicho's files through `api.bridge`. Only install plugins you have read.
+
 - [Quick start](#quick-start)
 - [Lifecycle](#lifecycle)
 - [Plugin definition](#plugin-definition)
@@ -70,24 +75,27 @@ Discord starts
   stopped many times in one session, so `start` must not assume a fresh file.
 - If `start` throws, the core logs the error, undoes what the plugin did so
   far, and marks it as not running. Discord keeps working.
-- **Safe mode** loads the core but no plugins and no JS tweaks, so the user
-  can still reach the Fushicho settings and turn it off. It turns on by itself
-  after three boots in a row that crash before Discord finishes booting, or
-  when the user sets `safeMode` in `config.json`.
+- **Safe mode** loads the packaged core but no plugins and no JS tweaks, so
+  the user can still reach **Settings > Fushicho** and turn it off. It turns on
+  by itself for one start when Discord failed to finish starting twice in a
+  row (the third start is in safe mode), or stays on while the user has turned
+  it on (`safeMode` in `config.json`).
 
 ## Plugin definition
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `id` | string | yes | Unique and stable: lower-case words joined by `-`. Settings and the disabled list use it. |
-| `name` | string | yes | Shown to the user. |
-| `description` | string | yes | One sentence. |
-| `version` | string | yes | `major.minor.patch`. |
-| `authors` | string[] | yes | |
+| `id` | string | yes | Unique and stable. Must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` (1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit); lower-case words joined by `-` are recommended. Settings and the disabled list use it. |
 | `start(api)` | function | yes | Turn the feature on. |
-| `stop()` | function | yes | Reset your own state. Can be empty. |
+| `name` | string | no (recommended) | Shown to the user. |
+| `description` | string | no (recommended) | One sentence. |
+| `version` | string | no (recommended) | `major.minor.patch`. |
+| `authors` | string[] | no (recommended) | |
+| `stop()` | function | no (recommended) | Reset your own state. Can be empty. |
 
-Registering the same `id` twice keeps the first copy.
+`register` throws a `TypeError` if `id` doesn't match the pattern, `start` is
+missing, or `stop` is given but isn't a function. Registering the same `id`
+twice keeps the first copy.
 
 ## API reference
 
@@ -123,6 +131,10 @@ core also tries a module's `default` export, and ignores filters that throw.
 Prefer `waitFor` over `find`: a module that is not loaded yet when your plugin
 starts may load a few seconds later, or only when the user opens a screen.
 
+If the core can't find Metro in a Discord build (for example one that uses a
+Metro global prefix), it logs a warning and starts plugins anyway. Finders then
+find nothing, and `waitFor` doesn't call back, until modules appear.
+
 ### `api.patcher` — changing functions
 
 | Member | Hook signature | Effect |
@@ -147,7 +159,8 @@ one goes. A hook that throws is logged and skipped; it does not break Discord.
 | `api.version` | Core version string. |
 | `api.plugins` | `register`, `start(id)`, `stop(id)`, `setEnabled(id, on)`, `list()`. |
 | `api.tweaks` | `list()`, `setEnabled(id, on)` for the built-in tweaks. |
-| `api.bridge.call(method, ...args)` | Low-level call into the loader (files under Fushicho's folder, config). Returns a Promise. Plugins should rarely need it; prefer `storage`. |
+| `api.bridge.call(method, ...args)` | Low-level call into the loader: read, write and delete files under Fushicho's folder (including other plugins and `config.json`), change the config, restart Discord. Returns a Promise. Plugins should rarely need it; prefer `storage`. |
+| `api.app` | `safeMode`, `safeModeReason`, `setSafeMode(on)`, `restart()`, and `info()`, a function that returns the loader and Discord versions and Fushicho's paths. |
 
 ## Finding Discord's modules
 
@@ -250,8 +263,9 @@ Tips:
 - Log what you found before patching (`api.log.info(Object.keys(mod))`).
 - A plugin that throws in `start` shows up in `fushicho.plugins.list()` with
   `running: false` and an `error` message.
-- If Discord crashes on start three times in a row, safe mode turns plugins
-  off. Fix or remove the plugin file, then turn safe mode off.
+- If Discord fails to finish starting twice in a row, the third start is in
+  safe mode, with plugins off for that start. Fix or remove the plugin file
+  before Discord starts normally again.
 - Restart Discord after replacing a plugin file:
   `adb shell am force-stop com.discord`.
 

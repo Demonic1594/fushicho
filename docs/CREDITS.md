@@ -21,7 +21,7 @@ dependency), under its own license.
 
 | Project | License | How it is used |
 |---|---|---|
-| [LSPatch](https://github.com/JingMatrix/LSPatch) (maintained fork of the archived [LSPosed/LSPatch](https://github.com/LSPosed/LSPatch)) | GPL-3.0 | A pinned release is used by the manager app to patch Discord on phones without root. Because of this, the manager is licensed GPL-3.0 (`android/manager/LICENSE`). |
+| [LSPatch](https://github.com/JingMatrix/LSPatch) (maintained fork of the archived [LSPosed/LSPatch](https://github.com/LSPosed/LSPatch)) | GPL-3.0 | A pinned release is used by the manager app to patch Discord on phones without root. Because of this, the manager is licensed GPL-3.0-or-later (`android/manager/LICENSE`). |
 | [Xposed framework API](https://github.com/rovo89/XposedBridge) | see its repository | The loader is written against the classic Xposed API. A compile-only stand-in (`android/xposed-api`) declares the classes; the real ones come from LSPosed or LSPatch at runtime. |
 
 ## Sample plugins

@@ -11,6 +11,7 @@ import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.logic.ConfigModel
 import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.PayloadBuilder
+import dev.fushicho.loader.logic.SafeModePolicy
 import dev.fushicho.loader.logic.ScriptPlan
 import dev.fushicho.loader.logic.TweakRunner
 import dev.fushicho.loader.tweaks.NativeTweaks
@@ -40,6 +41,10 @@ class Fushicho(
         override fun restart() = AppRestart.restart()
     }
 
+    /** Whether the JS -> loader bridge is hooked; without it `boot.ok` can never arrive. */
+    @Volatile
+    private var bridgeInstalled = false
+
     fun start(classLoader: ClassLoader) {
         Logger.i("Fushicho loader ${LoaderInfo.VERSION} starting in $packageName")
         if (!home.isDirectory && !home.mkdirs()) Logger.w("Could not create $home")
@@ -49,7 +54,7 @@ class Fushicho(
 
         step("native tweaks") { TweakRunner.applyAll(NativeTweaks.all, config, classLoader) }
         step("bridge") {
-            NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host))
+            bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host))
         }
         step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
     }
@@ -63,17 +68,26 @@ class Fushicho(
 
     /** Runs right before Discord's bundle loads into a React instance. */
     private fun prepareScripts(): List<ScriptPlan.Script> {
+        // The payload carries config.json exactly as stored; the effective safe mode for this
+        // boot is passed only as safeModeReason ("user" or "crash-loop"), from which the core
+        // derives it. Nothing here writes safe mode into the config.
         val config = loadConfig()
-        val decision = bootGuard.onInject(ConfigModel.isSafeMode(config))
+
+        val devCore = devCorePath(config)
+        val packagedCore = packagedCorePath()
+        // A start that can never send boot.ok (no bridge, or no core at all) must not count
+        // toward the crash loop, or a healthy Discord would end up in safe mode.
+        val countable = SafeModePolicy.countsTowardCrashLoop(bridgeInstalled, devCore, packagedCore)
+        if (!countable) Logger.w("This start cannot confirm boot.ok (bridge installed: $bridgeInstalled); not counted toward crash-loop protection")
+        val decision = bootGuard.onInject(ConfigModel.isSafeMode(config), countable)
         if (decision.safeMode) {
-            Logger.w("Safe mode (${decision.reason}): packaged core only, no plugins or dev core")
-            // The core sees the effective state for this boot only; config.json is unchanged.
-            config[ConfigModel.SAFE_MODE] = true
+            Logger.w("Safe mode (${decision.reason}): native.js and the packaged core only, no plugins or dev core")
         }
 
         // Safe mode still loads the packaged core so the user can turn safe mode off in Discord;
         // the core keeps plugins and JS tweaks off. The dev core is never used in safe mode.
-        val corePath = selectCore(config, allowDevCore = !decision.safeMode)
+        val corePath = SafeModePolicy.chooseCore(devCore, packagedCore, decision.safeMode)
+        if (corePath == null) Logger.e("No core available; Discord loads without Fushicho")
 
         val versions = DiscordInfo.versions(packageName)
         val payload = PayloadBuilder.build(
@@ -92,15 +106,19 @@ class Fushicho(
         return ScriptPlan.build(nativeFile.absolutePath, corePath, pluginsDir.absolutePath, pluginNames, decision.safeMode)
     }
 
-    /** The core to run: `home/dev/fushicho.js` when devCore is on and it exists, else the packaged one. */
-    private fun selectCore(config: Map<String, Any?>, allowDevCore: Boolean): String? {
-        if (allowDevCore && ConfigModel.isDevCore(config)) {
-            if (devCoreFile.isFile) {
-                Logger.w("devCore is on: loading ${devCoreFile.absolutePath}")
-                return devCoreFile.absolutePath
-            }
-            Logger.w("devCore is on but ${devCoreFile.absolutePath} is missing; using the packaged core")
+    /** `home/dev/fushicho.js` when devCore is on and the file exists, else null. */
+    private fun devCorePath(config: Map<String, Any?>): String? {
+        if (!ConfigModel.isDevCore(config)) return null
+        if (devCoreFile.isFile) {
+            Logger.w("devCore is on: ${devCoreFile.absolutePath} is used unless this boot is in safe mode")
+            return devCoreFile.absolutePath
         }
+        Logger.w("devCore is on but ${devCoreFile.absolutePath} is missing; using the packaged core")
+        return null
+    }
+
+    /** Extracts (or repairs) the packaged core and returns its path, or null if there is none. */
+    private fun packagedCorePath(): String? {
         val ok = try {
             if (modulePath != null && File(modulePath).isFile) {
                 CoreExtractor.fromApk(File(modulePath), LoaderInfo.CORE_ASSET, coreFile)
@@ -117,10 +135,7 @@ class Fushicho(
                 Logger.w("Using the previously extracted core")
                 coreFile.absolutePath
             }
-            else -> {
-                Logger.e("No core available; Discord loads without Fushicho")
-                null
-            }
+            else -> null
         }
     }
 

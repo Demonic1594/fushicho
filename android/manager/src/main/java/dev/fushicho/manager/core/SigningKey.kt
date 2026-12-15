@@ -62,6 +62,15 @@ class SigningKey(val keystore: File, val password: String, val alias: String) {
                 key.certificate() // fails loudly if the files are damaged
                 return key
             }
+            // Never generate a new key over an existing keystore: patched Discord installs signed
+            // with it could no longer be updated in place (same refusal as scripts/patch-discord.sh).
+            if (keystore.exists()) {
+                throw IOException(
+                    "The signing key ${keystore.name} exists but its password file ${passwordFile.name} is missing. " +
+                        "Refusing to replace the key. To start over with a new key, clear the manager's storage in " +
+                        "Android's app settings (the patched Discord then has to be uninstalled before it can be updated)."
+                )
+            }
             keystore.parentFile?.mkdirs()
             val password = ByteArray(18).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
             val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048, random) }.generateKeyPair()

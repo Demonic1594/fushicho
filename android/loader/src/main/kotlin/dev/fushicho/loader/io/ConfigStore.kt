@@ -6,19 +6,26 @@ import dev.fushicho.loader.logic.Logger
 import java.io.File
 
 /**
- * Reads and writes `home/config.json`. A missing or empty file gives the defaults; a corrupted
- * one is kept as `config.json.corrupt` (so nothing is silently lost) and replaced by the defaults.
+ * Reads and writes `home/config.json`. A missing or empty file gives the defaults (and they are
+ * written); a corrupted one is kept as `config.json.corrupt` (so nothing is silently lost) and
+ * replaced by the defaults. A file that exists but cannot be read (an I/O error) gives the
+ * defaults for this call only and is never overwritten, so a transient error loses nothing.
+ *
+ * @param readText how the file is read; replaceable in tests to simulate I/O errors.
  */
-class ConfigStore(val file: File) {
+class ConfigStore(
+    val file: File,
+    private val readText: (File) -> String = { it.readText(Charsets.UTF_8) },
+) {
     val corruptFile: File get() = File(file.parentFile, file.name + ".corrupt")
 
     @Synchronized
     fun load(): MutableMap<String, Any?> {
         val text = try {
-            if (file.isFile) file.readText(Charsets.UTF_8) else null
+            if (file.isFile) readText(file) else null
         } catch (t: Throwable) {
-            Logger.w("Could not read ${file.name}", t)
-            null
+            Logger.w("Could not read ${file.name}; using the defaults without touching the file", t)
+            return ConfigModel.defaults()
         }
 
         val parsed: Map<String, Any?>? = if (text.isNullOrBlank()) {

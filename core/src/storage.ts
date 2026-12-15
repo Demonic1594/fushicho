@@ -1,10 +1,13 @@
 import type { ConfigStore } from "./config";
-import { jsonClone } from "./util";
+import { hasOwn, jsonClone, setOwn } from "./util";
 
 /**
  * Key/value settings for one owner, kept in config.plugins.settings[namespace]
  * and written to config.json through the bridge (debounced). Values must be
  * JSON-compatible; `get` returns a copy, so change a value with `set`.
+ * Namespaces and keys are looked up as own properties only, so names like
+ * "constructor" or "toString" never reach inherited values, and a key such as
+ * "__proto__" is stored as an ordinary key instead of changing a prototype.
  */
 export interface Storage {
   get(key: string): any;
@@ -22,18 +25,23 @@ function checkKey(key: unknown): asserts key is string {
 }
 
 export function createStorage(config: ConfigStore, namespace: string): Storage {
+  /** This namespace's bag, if it exists (never an inherited property). */
+  function existingBag(): Record<string, unknown> | undefined {
+    const all = config.data.plugins.settings;
+    return hasOwn(all, namespace) ? all[namespace] : undefined;
+  }
   function remove(key: string): void {
     checkKey(key);
-    const bag = config.data.plugins.settings[namespace];
-    if (!bag || !Object.prototype.hasOwnProperty.call(bag, key)) return;
+    const bag = existingBag();
+    if (!bag || !hasOwn(bag, key)) return;
     delete bag[key];
     config.save();
   }
   return {
     get: function (key) {
       checkKey(key);
-      const bag = config.data.plugins.settings[namespace];
-      if (!bag || !Object.prototype.hasOwnProperty.call(bag, key)) return undefined;
+      const bag = existingBag();
+      if (!bag || !hasOwn(bag, key)) return undefined;
       const v = bag[key];
       return v !== null && typeof v === "object" ? jsonClone(v, "stored value") : v;
     },
@@ -45,12 +53,12 @@ export function createStorage(config: ConfigStore, namespace: string): Storage {
       }
       const copy = jsonClone(value, "value for storage key \"" + key + "\"");
       const bag = config.settingsFor(namespace);
-      bag[key] = copy;
+      setOwn(bag, key, copy);
       config.save();
     },
     remove: remove,
     keys: function () {
-      const bag = config.data.plugins.settings[namespace];
+      const bag = existingBag();
       return bag ? Object.keys(bag) : [];
     },
     flush: function () {

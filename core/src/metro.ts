@@ -112,6 +112,13 @@ export interface MetroInternals {
   bundleRanBefore: boolean;
   /** Called after the first call of the global `__r` returned (or threw). */
   setGlobalRequireListener(fn: () => void): void;
+  /**
+   * Looks for Metro's globals as they are now, for when the `__r` call was
+   * not seen (Hermes + a non-empty `__METRO_GLOBAL_PREFIX__` + metro >= 0.88).
+   * Hooks a prefix it finds (later defines and global requires are seen) and
+   * returns true when Metro's runtime is there, i.e. Discord's bundle ran.
+   */
+  probe(): boolean;
 }
 
 export function createMetro(log: Logger): MetroInternals {
@@ -173,24 +180,65 @@ export function createMetro(log: Logger): MetroInternals {
     });
   }
 
+  // Hermes turns the bundle's `var __METRO_GLOBAL_PREFIX__ = ...` into a
+  // plain property, replacing our accessor without calling its setter, so a
+  // non-empty prefix is only noticed late. Watch it from then on (later
+  // segments and global requires are seen).
+  function adoptPrefix(prefix: unknown): void {
+    if (typeof prefix !== "string" || !prefix || trapped[prefix + "__d"]) return;
+    watchPrefix(prefix);
+    if (modules.size === 0) {
+      log.error("Discord uses Metro global prefix '" + prefix + "'; modules defined before now could not be seen");
+    }
+  }
+
+  function readGlobal(key: string): unknown {
+    try {
+      return G[key];
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  // Metro's runtime publishes define, require and clear together: with the
+  // prefix (metro >= 0.88), or require/clear unprefixed (metro <= 0.87).
+  function isMetroPrefix(prefix: string): boolean {
+    if (typeof readGlobal(prefix + "__d") !== "function") return false;
+    if (typeof readGlobal(prefix + "__r") === "function" && typeof readGlobal(prefix + "__c") === "function") return true;
+    return typeof readGlobal("__r") === "function" && typeof readGlobal("__c") === "function";
+  }
+
+  function probe(): boolean {
+    const candidates: string[] = [];
+    const declared = readGlobal("__METRO_GLOBAL_PREFIX__");
+    if (typeof declared === "string") candidates.push(declared);
+    let names: string[] = [];
+    try {
+      names = Object.getOwnPropertyNames(G);
+    } catch (_) {
+      names = [];
+    }
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i];
+      if (name.length >= 3 && name.slice(-3) === "__d") {
+        const prefix = name.slice(0, -3);
+        if (candidates.indexOf(prefix) === -1) candidates.push(prefix);
+      }
+    }
+    let found = false;
+    for (let i = 0; i < candidates.length; i++) {
+      if (!isMetroPrefix(candidates[i])) continue;
+      found = true;
+      adoptPrefix(candidates[i]);
+    }
+    return found;
+  }
+
   let requireReported = false;
   function reportGlobalRequire(): void {
     if (requireReported) return;
     requireReported = true;
-    // Hermes turns the bundle's `var __METRO_GLOBAL_PREFIX__ = ...` into a
-    // plain property, replacing our accessor without calling its setter, so a
-    // non-empty prefix is only noticed here. Watch it now for later segments.
-    try {
-      const prefix = G.__METRO_GLOBAL_PREFIX__;
-      if (typeof prefix === "string" && prefix && !trapped[prefix + "__d"]) {
-        watchPrefix(prefix);
-        if (modules.size === 0) {
-          log.error("Discord uses Metro global prefix '" + prefix + "'; modules defined before now could not be seen");
-        }
-      }
-    } catch (_) {
-      /* ignore */
-    }
+    adoptPrefix(readGlobal("__METRO_GLOBAL_PREFIX__"));
     const fn = globalRequireListener;
     if (fn) {
       try {
@@ -442,5 +490,6 @@ export function createMetro(log: Logger): MetroInternals {
     api: api,
     bundleRanBefore: bundleRanBefore,
     setGlobalRequireListener: function (fn) { globalRequireListener = fn; },
+    probe: probe,
   };
 }

@@ -100,7 +100,7 @@ class PatchJob(
         val (pkg, versionCode) = DiscordInfo.archivePackage(pm, inputs.first())
             ?: throw UserFacingException("Android can't read the base APK. Is it a complete, unmodified Discord APK?")
         if (pkg !in Fushicho.DISCORD_PACKAGES) throw UserFacingException("These files are not Discord (package $pkg).")
-        val found = DiscordInfo.find(pm, work.scratch)?.takeIf { it.summary.packageName == pkg }
+        val found = DiscordInfo.findPackage(pm, pkg, work.scratch)
         val plan = InstallPlans.forFileSource(found?.summary, signingKey().certificateSha256())
         InstallPlans.downgradeProblem(found?.summary, plan, versionCode)?.let { throw UserFacingException(it) }
         log("Selected $pkg ($versionCode), ${inputs.size} APK file(s)")

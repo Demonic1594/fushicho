@@ -104,6 +104,21 @@ class FilesTest {
         assertEquals(mapOf("text" to "héllo 🔥 "), ((loaded["plugins"] as Map<*, *>)["settings"] as Map<*, *>)["插件"])
     }
 
+    @Test fun readErrorGivesDefaultsWithoutOverwritingTheFile() {
+        val file = File(tmp.root, "home/config.json")
+        file.parentFile.mkdirs()
+        val stored = """{"safeMode":true,"custom":1}"""
+        file.writeText(stored)
+        val failing = ConfigStore(file) { throw IOException("EIO") }
+        val config = failing.load()
+        assertEquals(false, config["safeMode"])
+        assertNull(config["custom"])
+        assertEquals(stored, file.readText()) // untouched
+        assertFalse(failing.corruptFile.exists())
+        // Once reading works again, the stored config is still there.
+        assertEquals(true, ConfigStore(file).load()["safeMode"])
+    }
+
     @Test fun configThatIsAFolderFallsBackToDefaults() {
         val s = store()
         s.file.mkdirs()
@@ -128,6 +143,41 @@ class FilesTest {
         assertEquals(SafeModePolicy.Decision(true, "crash-loop", 0), SafeModePolicy.decide(false, Int.MAX_VALUE))
         assertEquals(SafeModePolicy.Decision(true, "user", 0), SafeModePolicy.decide(true, 0))
         assertEquals(SafeModePolicy.Decision(true, "user", 0), SafeModePolicy.decide(true, 2))
+        // A start that cannot send boot.ok leaves the counter alone and never triggers crash-loop
+        // safe mode, but user safe mode is still honoured.
+        assertEquals(SafeModePolicy.Decision(false, null, 0), SafeModePolicy.decide(false, 0, countable = false))
+        assertEquals(SafeModePolicy.Decision(false, null, 2), SafeModePolicy.decide(false, 2, countable = false))
+        assertEquals(SafeModePolicy.Decision(true, "user", 0), SafeModePolicy.decide(true, 2, countable = false))
+    }
+
+    @Test fun onlyConfirmableStartsCount() {
+        assertTrue(SafeModePolicy.countsTowardCrashLoop(true, null, "/h/fushicho.js"))
+        assertTrue(SafeModePolicy.countsTowardCrashLoop(true, "/h/dev/fushicho.js", null))
+        assertFalse(SafeModePolicy.countsTowardCrashLoop(false, "/h/dev/fushicho.js", "/h/fushicho.js"))
+        assertFalse(SafeModePolicy.countsTowardCrashLoop(true, null, null))
+    }
+
+    @Test fun coreChoice() {
+        assertEquals("/dev.js", SafeModePolicy.chooseCore("/dev.js", "/core.js", safeMode = false))
+        assertEquals("/core.js", SafeModePolicy.chooseCore("/dev.js", "/core.js", safeMode = true))
+        assertEquals("/core.js", SafeModePolicy.chooseCore(null, "/core.js", safeMode = false))
+        assertNull(SafeModePolicy.chooseCore("/dev.js", null, safeMode = true))
+        assertNull(SafeModePolicy.chooseCore(null, null, safeMode = false))
+    }
+
+    @Test fun startsWithoutBridgeOrCoreNeverReachSafeMode() {
+        val file = File(tmp.root, "home/boot-count")
+        val guard = BootGuard(file)
+        repeat(10) { assertEquals(SafeModePolicy.Decision(false, null, 0), guard.onInject(false, countable = false)) }
+        assertEquals(0, guard.readCount())
+        // Earlier unconfirmed starts are kept, not reset, by an uncountable one.
+        guard.onInject(false)
+        guard.onInject(false)
+        assertFalse(guard.onInject(false, countable = false).safeMode)
+        assertEquals(2, guard.readCount())
+        assertTrue(guard.onInject(false).safeMode)
+        // User safe mode still applies.
+        assertEquals(SafeModePolicy.Decision(true, "user", 0), guard.onInject(true, countable = false))
     }
 
     @Test fun threeBootsWithoutOkTriggerSafeModeOnce() {

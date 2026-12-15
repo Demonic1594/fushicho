@@ -6,7 +6,7 @@
 #
 # With FUSHICHO_SMOKE_LOADER=<loader.apk> and FUSHICHO_SMOKE_TARGET=<any.apk> it also runs the real
 # LSPatch jar once (downloads it) and checks that the loader was embedded. CI uses that with the
-# manager's own debug APK as the target, since no Discord APK can be stored in CI.
+# manager's own release APK as the target, since no Discord APK can be stored in CI.
 
 set -uo pipefail
 
@@ -135,10 +135,38 @@ eq "options files access" "$(lspatch_options 2 1 | tr '\n' ' ')" "-l 2 --documen
 check_not "options bad level" lspatch_options 9 0 2>/dev/null
 check_not "options empty level" lspatch_options "" 0 2>/dev/null
 
+# ---- signing key (needs keytool)
+# file_mode FILE -> octal permission bits (GNU or BSD stat).
+file_mode() { stat -c '%a' -- "$1" 2>/dev/null || stat -f '%Lp' -- "$1"; }
+if command -v keytool >/dev/null 2>&1; then
+    ks="$tmp/keys/new/patch.keystore"
+    (umask 022; ensure_keystore "$ks") 2>/dev/null
+    check "keystore created" test -f "$ks"
+    check "password created" test -s "$ks.password"
+    eq "keystore mode" "$(file_mode "$ks")" 600
+    eq "password mode" "$(file_mode "$ks.password")" 600
+    eq "key folder mode" "$(file_mode "$tmp/keys/new")" 700
+    old_umask="$(umask)"; umask 022
+    ensure_keystore "$tmp/keys/other/patch.keystore" 2>/dev/null
+    eq "umask left as it was" "$(umask)" 0022
+    umask "$old_umask"
+    before="$(sha256_of "$ks")"
+    check "existing key kept" ensure_keystore "$ks"
+    eq "existing key unchanged" "$(sha256_of "$ks")" "$before"
+    rm -f -- "$ks.password"
+    (ensure_keystore "$ks") >/dev/null 2>&1; check "keystore without password refused" test $? -ne 0
+    eq "refused key untouched" "$(sha256_of "$ks")" "$before"
+    check_not "no new password written" test -e "$ks.password"
+else
+    echo "skip: keytool not installed, signing key tests skipped" >&2
+fi
+
 # ---- command line
 out="$(bash "$root/scripts/patch-discord.sh" --help 2>&1)"; check "help works" test $? -eq 0
 check "help mentions loader" grep -q -- '--loader' <<<"$out"
 check "help mentions files access" grep -q -- '--files-access' <<<"$out"
+check "help says files access is writable" grep -q 'readable AND writable' <<<"$out"
+check "help warns about plugins" grep -q 'files/fushicho/plugins runs inside Discord' <<<"$out"
 bash "$root/scripts/patch-discord.sh" >/dev/null 2>&1; check "no loader -> error" test $? -ne 0
 bash "$root/scripts/patch-discord.sh" -l "$tmp/notzip.apk" "$tmp/base.apk" >/dev/null 2>&1; check "bad loader -> error" test $? -ne 0
 bash "$root/scripts/patch-discord.sh" -l "$tmp/base.apk" >/dev/null 2>&1; check "no input -> error" test $? -ne 0
@@ -156,6 +184,7 @@ if [[ -n "${FUSHICHO_SMOKE_LOADER:-}" && -n "${FUSHICHO_SMOKE_TARGET:-}" ]]; the
     check "smoke: loader embedded" zip_has "${patched[0]}" assets/lspatch/modules/dev.fushicho.loader.apk
     check "smoke: original kept" zip_has "${patched[0]}" assets/lspatch/origin.apk
     check "smoke: key created" test -f "$tmp/home/.config/fushicho/patch.keystore"
+    eq "smoke: key mode" "$(file_mode "$tmp/home/.config/fushicho/patch.keystore")" 600
 fi
 
 printf '%d passed, %d failed\n' "$pass" "$fail"

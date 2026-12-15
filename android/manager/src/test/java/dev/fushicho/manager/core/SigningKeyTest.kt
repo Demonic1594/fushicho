@@ -53,6 +53,19 @@ class SigningKeyTest {
         assertNotEquals(first.certificateSha256(), other.certificateSha256())
     }
 
+    @Test fun missingPasswordFileIsRefusedInsteadOfReplacingTheKey() {
+        val file = File(tmp.root, "k.keystore")
+        SigningKey.loadOrCreate(file)
+        val before = file.readBytes()
+        val passwordFile = File(file.path + ".password")
+        assertTrue(passwordFile.delete())
+        val error = runCatching { SigningKey.loadOrCreate(file) }.exceptionOrNull()
+        assertTrue(error is java.io.IOException)
+        assertTrue(error!!.message!!, error.message!!.contains("password file"))
+        assertArrayEquals(before, file.readBytes()) // the key is untouched
+        assertTrue(!passwordFile.exists())
+    }
+
     @Test fun damagedPasswordFileFailsLoudly() {
         val file = File(tmp.root, "k.keystore")
         SigningKey.loadOrCreate(file)
@@ -60,11 +73,13 @@ class SigningKeyTest {
         assertTrue(runCatching { SigningKey.loadOrCreate(file) }.isFailure)
     }
 
-    @Test fun missingPasswordRegenerates() {
+    @Test fun startingOverNeedsBothFilesGone() {
         val file = File(tmp.root, "k.keystore")
         val firstSha = SigningKey.loadOrCreate(file).certificateSha256()
         File(file.path + ".password").delete()
-        // The old key can't be opened without its password, so a new one replaces it.
+        assertTrue(runCatching { SigningKey.loadOrCreate(file) }.isFailure)
+        // Only once the keystore itself is gone is a new key generated.
+        file.delete()
         val second = SigningKey.loadOrCreate(file)
         assertNotEquals(firstSha, second.certificateSha256())
         assertEquals(second.certificateSha256(), SigningKey.loadOrCreate(file).certificateSha256())

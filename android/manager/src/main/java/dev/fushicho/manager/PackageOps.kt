@@ -2,26 +2,46 @@
 package dev.fushicho.manager
 
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import dev.fushicho.manager.core.ResultGuard
 import java.io.File
 
 /**
- * Installs and uninstalls with [PackageInstaller]. Results come back as an Intent to [MainActivity]
- * (the pattern of Android's own ApiDemos "InstallApkSessionApi" sample); the activity shows the
- * system confirmation when the status is STATUS_PENDING_USER_ACTION.
+ * Installs and uninstalls with [PackageInstaller]. Results come back as an Intent to the
+ * NON-exported activity-alias [RESULT_ALIAS] of [MainActivity] (the pattern of Android's own
+ * ApiDemos "InstallApkSessionApi" sample); the activity shows the system confirmation when the
+ * status is STATUS_PENDING_USER_ACTION.
+ *
+ * MainActivity itself is exported (it is the launcher), so a result is only trusted when it came
+ * in through the alias AND carries the nonce of a request this manager made ([isOurResult]), and
+ * a confirmation Intent is only started when it resolves to the system package installer
+ * ([trustedConfirmation]). See [ResultGuard].
  */
 object PackageOps {
     const val ACTION_INSTALL_RESULT = "dev.fushicho.manager.INSTALL_RESULT"
     const val ACTION_UNINSTALL_RESULT = "dev.fushicho.manager.UNINSTALL_RESULT"
     const val EXTRA_TARGET = "dev.fushicho.manager.TARGET"
+    private const val EXTRA_NONCE = "dev.fushicho.manager.NONCE"
+
+    /** activity-alias in AndroidManifest.xml, exported="false": only this app's PendingIntents reach it. */
+    const val RESULT_ALIAS = "dev.fushicho.manager.InstallResult"
 
     /** Set on an uninstall that is the first half of "replace Discord with the patched one". */
     const val EXTRA_THEN_INSTALL = "dev.fushicho.manager.THEN_INSTALL"
+
+    private const val PREFS = "package_ops"
+    private const val KEY_NONCES = "nonces"
+
+    /** Nonces of the most recent requests; older results (a superseded request) are ignored. */
+    private const val KEPT_NONCES = 4
 
     /** Writes every APK into one session (base and splits must be installed together) and commits it. */
     fun install(context: Context, packageName: String, apks: List<File>) {
@@ -69,15 +89,43 @@ object PackageOps {
         requestCode: Int,
         thenInstall: Boolean,
     ): IntentSender {
-        val intent = Intent(context, MainActivity::class.java)
-            .setAction(action)
+        val intent = Intent(action)
+            .setComponent(ComponentName(context.packageName, RESULT_ALIAS))
             .putExtra(EXTRA_TARGET, target)
             .putExtra(EXTRA_THEN_INSTALL, thenInstall)
-        // The installer adds the status extras, so the PendingIntent must be mutable (explicit, so
-        // allowed on Android 14+).
+            .putExtra(EXTRA_NONCE, issueNonce(context))
+        // The installer adds the status extras, so on Android 12+ the PendingIntent must be
+        // FLAG_MUTABLE (allowed on Android 14+ because the Intent is explicit). Before Android 12
+        // PendingIntents are mutable by default.
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
         return PendingIntent.getActivity(context, requestCode, intent, flags).intentSender
+    }
+
+    /** A new nonce, saved (synchronously, so it survives process death) before the request starts. */
+    private fun issueNonce(context: Context): String {
+        val nonce = ResultGuard.newNonce()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        synchronized(this) {
+            val kept = prefs.getString(KEY_NONCES, null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+            val updated = (kept + nonce).takeLast(KEPT_NONCES)
+            prefs.edit().putString(KEY_NONCES, updated.joinToString("\n")).commit()
+        }
+        return nonce
+    }
+
+    /**
+     * True only for a PackageInstaller result of a request this manager made: it came in through
+     * the non-exported [RESULT_ALIAS] and carries one of the saved nonces.
+     */
+    fun isOurResult(context: Context, intent: Intent): Boolean {
+        if (intent.action != ACTION_INSTALL_RESULT && intent.action != ACTION_UNINSTALL_RESULT) return false
+        val component = intent.component ?: return false
+        if (component.packageName != context.packageName || component.className != RESULT_ALIAS) return false
+        val received = intent.getStringExtra(EXTRA_NONCE)
+        val kept = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NONCES, null)
+            ?.split('\n').orEmpty()
+        return kept.any { ResultGuard.nonceMatches(it, received) }
     }
 
     /** The system confirmation screen carried by a STATUS_PENDING_USER_ACTION result. */
@@ -88,4 +136,47 @@ object PackageOps {
             @Suppress("DEPRECATION")
             result.getParcelableExtra(Intent.EXTRA_INTENT)
         }
+
+    /**
+     * [confirmation], pinned to an activity of the system package installer that handles it, or
+     * null if no such activity does. (The uninstall confirmation is an implicit Intent, so another
+     * app's matching activity is skipped rather than shown in a chooser.) URI-grant flags are
+     * removed: the installer's confirmation never needs them.
+     */
+    @Suppress("DEPRECATION") // int-flag overloads are deprecated on API 33+ but work on every version we support.
+    fun trustedConfirmation(pm: PackageManager, confirmation: Intent): Intent? {
+        val installers = systemInstallers(pm)
+        val activity = pm.queryIntentActivities(confirmation, PackageManager.MATCH_DEFAULT_ONLY)
+            .mapNotNull { it.activityInfo }
+            .firstOrNull {
+                val isSystem = (it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                ResultGuard.isTrustedConfirmation(it.packageName, isSystem, installers)
+            } ?: return null
+        return Intent(confirmation)
+            .setComponent(ComponentName(activity.packageName, activity.name))
+            .apply { removeFlags(URI_GRANT_FLAGS) }
+    }
+
+    private const val URI_GRANT_FLAGS = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+
+    /**
+     * The system apps that handle install and uninstall requests (the platform package installer,
+     * and its uninstaller where that is a separate app). Visible through <queries> in the manifest.
+     */
+    @Suppress("DEPRECATION") // ACTION_INSTALL_PACKAGE is only used to find the installer, never started.
+    private fun systemInstallers(pm: PackageManager): Set<String> {
+        val probes = listOf(
+            Intent(Intent.ACTION_INSTALL_PACKAGE)
+                .setDataAndType(Uri.parse("content://dev.fushicho.manager/probe.apk"), "application/vnd.android.package-archive"),
+            Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.fromParts("package", "com.discord", null)),
+        )
+        return probes.flatMap { pm.queryIntentActivities(it, PackageManager.MATCH_SYSTEM_ONLY) }
+            .mapNotNull { it.activityInfo }
+            .filter { (it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 }
+            .map { it.packageName }
+            .toSet()
+    }
 }

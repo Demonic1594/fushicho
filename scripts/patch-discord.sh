@@ -48,10 +48,14 @@ Options:
   -k, --keystore F   signing keystore (default: ~/.config/fushicho/patch.keystore, created if missing)
       --no-sigbypass do not spoof Discord's original signature (LSPatch level 0 instead of 2)
       --files-access let the phone's Files app open Discord's private folder, so plugins and
-                     config.json can be edited without root. Anything with that access can also
-                     read Discord's login token; leave it off unless you need it.
+                     config.json can be edited without root. The folder (including your login
+                     token) becomes readable AND writable by any app you grant it to, and anything
+                     written to files/fushicho/plugins runs inside Discord with full access to your
+                     account. Leave it off unless you need it.
   -h, --help         show this help
 
+The APK files are not checked to be genuine Discord: get them from a source you trust (or use
+--from-device with the Discord from the Play Store).
 The official Discord must be uninstalled before the patched one can be installed (different
 signing key); that deletes Discord's data on the phone and logs you out. Keep the keystore:
 updates signed with the same key install over the patched app without uninstalling.
@@ -188,18 +192,24 @@ download_verified() {
 }
 
 # ensure_keystore FILE -> creates a PKCS12 keystore with keytool if missing (password in FILE.password).
+# Everything is created under umask 077 (key folder 700, files 600): only you can read the key.
+# The subshell keeps the umask change local; it exits non-zero on any failure.
 ensure_keystore() {
-    local ks="$1" pw
+    local ks="$1"
     if [[ -f "$ks" && -f "$ks.password" ]]; then return 0; fi
     [[ ! -e "$ks" ]] || die "$ks exists but $ks.password is missing; move it away or pass -k"
     command -v keytool >/dev/null 2>&1 || die "keytool not found (it comes with the Java JDK)"
-    mkdir -p -- "$(dirname -- "$ks")"
-    pw="$(head -c 18 /dev/urandom | base64 | tr -d '/+=\n')"
-    (umask 077 && printf '%s' "$pw" > "$ks.password")
-    keytool -genkeypair -keystore "$ks" -storetype PKCS12 -alias fushicho -keyalg RSA -keysize 2048 \
-        -validity 10950 -dname "CN=Fushicho Patch Key, O=Fushicho" -storepass "$pw" -keypass "$pw" >/dev/null 2>&1 \
-        || { rm -f -- "$ks" "$ks.password"; die "keytool could not create $ks"; }
-    chmod 600 -- "$ks"
+    (
+        umask 077
+        mkdir -p -- "$(dirname -- "$ks")" || exit 1
+        pw="$(head -c 18 /dev/urandom | base64 | tr -d '/+=\n')"
+        printf '%s' "$pw" > "$ks.password" || exit 1
+        # keytool also takes the password as an argument (briefly visible in `ps`), see below.
+        keytool -genkeypair -keystore "$ks" -storetype PKCS12 -alias fushicho -keyalg RSA -keysize 2048 \
+            -validity 10950 -dname "CN=Fushicho Patch Key, O=Fushicho" -storepass "$pw" -keypass "$pw" >/dev/null 2>&1 \
+            || { rm -f -- "$ks" "$ks.password"; exit 1; }
+        chmod 600 -- "$ks" "$ks.password"
+    ) || die "keytool could not create $ks"
     say "Created signing key $ks (keep it: updates must be signed with the same key)"
 }
 
@@ -287,6 +297,14 @@ main() {
     local opts=()
     mapfile -t opts < <(lspatch_options "$sigbypass" "$files_access")
     say "Patching with LSPatch $LSPATCH_VERSION (signature bypass level $sigbypass, files access $files_access)"
+    if (( files_access )); then
+        say "warning: files access makes Discord's folder (including your login token) readable and writable by"
+        say "any app you grant it to; anything written to files/fushicho/plugins runs inside Discord with full"
+        say "access to your account."
+    fi
+    # LSPatch's CLI only takes the keystore password as an argument, so while it runs the password is
+    # visible in `ps` to other users of this computer. It only protects the keystore file format (the
+    # file itself is mode 600); don't run this on a shared machine you don't trust.
     java -jar "$jar" "${staged[@]}" -m "$loader" "${opts[@]}" -k "$keystore" "$pw" fushicho "$pw" -o "$out" -f \
         || die "LSPatch failed"
     local outputs=("$out"/*-lspatched.apk)

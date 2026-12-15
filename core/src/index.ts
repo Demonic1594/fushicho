@@ -27,6 +27,10 @@ declare const __FUSHICHO_VERSION__: string;
 
 const VERSION = typeof __FUSHICHO_VERSION__ === "string" ? __FUSHICHO_VERSION__ : "0.0.0-dev";
 const BOOT_OK_DELAY_MS = 10000;
+// Fallback ready path (see startMetroProbe): how often to look for Metro and
+// how long before starting without it.
+const METRO_PROBE_INTERVAL_MS = 250;
+const METRO_WAIT_MS = 15000;
 
 function main(): void {
   const log = createLogger();
@@ -51,6 +55,10 @@ function main(): void {
   let ready = false;
   let readyScheduled = false;
   const readyCallbacks: Array<() => void> = [];
+  // Effective safe mode for this boot. config.data.safeMode stays the STORED
+  // value (it is what every config save writes back); crash-loop safe mode
+  // comes only from native.safeModeReason and is never persisted. Only
+  // app.setSafeMode changes the stored value.
   let safeMode = native.safeModeReason != null || config.data.safeMode === true;
   let safeModeReason: string | null = native.safeModeReason || (config.data.safeMode ? "user" : null);
 
@@ -145,7 +153,7 @@ function main(): void {
       safeModeReason = "user";
       plugins.stopAll();
       tweaks.undoAll();
-      toast("Fushicho safe mode on: plugins and tweaks are off. Fushicho stays off from the next start until safe mode is turned off in the Fushicho app.");
+      toast("Fushicho safe mode on: plugins and tweaks are off, also after a restart, until you turn safe mode off in Discord's Settings > Fushicho.");
     } else {
       safeModeReason = null;
       tweaks.applyEnabled();
@@ -190,6 +198,34 @@ function main(): void {
     restart: restart,
   });
 
+  // ---------------------------------------------------------------- app.info
+  // `fushicho.app.info()` returns a fresh object. The same static fields are
+  // also readable as properties of the function (`app.info.loaderVersion`),
+  // for code written against the first version where `info` was an object.
+  const staticInfo = {
+    loaderVersion: native.loaderVersion,
+    discordVersionName: native.discord.versionName,
+    discordVersionCode: native.discord.versionCode,
+    home: native.paths.home,
+    plugins: native.paths.plugins,
+  };
+  const appInfo: any = function info() {
+    return {
+      version: VERSION,
+      loaderVersion: staticInfo.loaderVersion,
+      discordVersionName: staticInfo.discordVersionName,
+      discordVersionCode: staticInfo.discordVersionCode,
+      home: staticInfo.home,
+      plugins: staticInfo.plugins,
+      safeMode: safeMode,
+      safeModeReason: safeModeReason,
+    };
+  };
+  Object.keys(staticInfo).forEach(function (k) {
+    Object.defineProperty(appInfo, k, { value: (staticInfo as any)[k], enumerable: true });
+  });
+  Object.freeze(appInfo);
+
   // ---------------------------------------------------------------- public API
   api = {
     version: VERSION,
@@ -219,24 +255,20 @@ function main(): void {
       get safeModeReason() { return safeModeReason; },
       setSafeMode: setSafeMode,
       restart: restart,
-      info: Object.freeze({
-        loaderVersion: native.loaderVersion,
-        discordVersionName: native.discord.versionName,
-        discordVersionCode: native.discord.versionCode,
-        home: native.paths.home,
-        plugins: native.paths.plugins,
-      }),
+      info: appInfo,
     }),
   };
   G.fushicho = Object.freeze(api);
 
   // ---------------------------------------------------------------- ready
+  let degraded = false; // ready without having found Metro
+
   function markReady(): void {
     if (ready) return;
     ready = true;
     flushParkedTimers();
     log.info("Discord finished booting; " + metro.moduleCount + " modules seen, " + plugins.api.count + " plugins registered");
-    if (metro.moduleCount === 0 && !metroInternals.bundleRanBefore) {
+    if (metro.moduleCount === 0 && !metroInternals.bundleRanBefore && !degraded) {
       log.error("no Discord modules were seen: finding modules won't work in this Discord version");
     }
     if (safeMode) {
@@ -283,6 +315,90 @@ function main(): void {
 
   metroInternals.setGlobalRequireListener(scheduleReady);
   if (metroInternals.bundleRanBefore) scheduleReady();
+
+  // Fallback ready path, for when the global `__r` call is never seen (with
+  // Hermes, a non-empty __METRO_GLOBAL_PREFIX__ and metro >= 0.88 Discord
+  // calls `<prefix>__r`, and the prefix is set without our setter running).
+  // A timer callback never runs in the middle of a script, so once a timer
+  // finds Metro's globals, Discord's bundle has run all its synchronous code:
+  // that is "Discord finished booting" too. If Metro is still not found after
+  // METRO_WAIT_MS, start anyway (degraded): plugins start, module finders
+  // return nothing until modules appear, and boot.ok is still sent, because
+  // a missing Metro is not a crash and must not count towards safe mode.
+  let probeStarted = false;
+  function startMetroProbe(): void {
+    if (probeStarted || ready) return;
+    probeStarted = true;
+    let waited = 0;
+    function step(): void {
+      if (ready) return;
+      let found = false;
+      try {
+        found = metroInternals.probe();
+      } catch (e) {
+        log.error("looking for Metro failed:", e);
+      }
+      if (found) {
+        markReady();
+        return;
+      }
+      if (waited >= METRO_WAIT_MS) {
+        degraded = true;
+        log.warn("Discord's module system (Metro) was not found " + METRO_WAIT_MS / 1000 + " s after timers started; " +
+          "starting anyway: plugins start, but module finders return nothing until modules appear");
+        markReady();
+        return;
+      }
+      waited += METRO_PROBE_INTERVAL_MS;
+      later(step, METRO_PROBE_INTERVAL_MS);
+    }
+    later(step, 0);
+  }
+
+  // Timers may exist already (bridgeless React Native installs them natively)
+  // or appear while the bundle's first module runs (React Native's
+  // InitializeCore). In the second case, notice a plain assignment to the
+  // global setTimeout; one made with defineProperty replaces our accessor,
+  // and then the `__r` path above is the only one.
+  function whenTimersExist(fn: () => void): void {
+    if (hasTimers()) {
+      fn();
+      return;
+    }
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(G, "setTimeout");
+    } catch (_) {
+      desc = undefined;
+    }
+    if (desc && (!desc.configurable || desc.get || desc.set)) return;
+    let current = desc ? desc.value : undefined;
+    try {
+      Object.defineProperty(G, "setTimeout", {
+        configurable: true,
+        enumerable: desc ? !!desc.enumerable : true,
+        get: function () { return current; },
+        set: function (v) {
+          current = v;
+          try {
+            Object.defineProperty(G, "setTimeout", { value: v, writable: true, configurable: true, enumerable: true });
+          } catch (_) {
+            /* keep the accessor; it still returns the value */
+          }
+          if (typeof v === "function") {
+            try {
+              fn();
+            } catch (e) {
+              log.error("ready fallback failed:", e);
+            }
+          }
+        },
+      });
+    } catch (e) {
+      log.warn("cannot watch for timers; the ready fallback is off:", e);
+    }
+  }
+  whenTimersExist(startMetroProbe);
 
   // ---------------------------------------------------------------- start
   if (!safeMode) tweaks.applyEnabled();

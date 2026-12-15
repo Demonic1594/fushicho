@@ -185,3 +185,57 @@ test("Hermes var semantics: empty prefix works; a non-empty prefix is reported, 
   w.run(`__r(${IDS.segmentModule})`);
   assert.equal(w.fushicho.metro.moduleCount, 1, "segment module defined after detection is tracked");
 });
+
+test("Hermes + prefix + metro >= 0.88 (prefixed __r): ready at the first timer after the bundle, no __r needed", async () => {
+  // Reviewer's repro: before the fallback, mainRan was true but ready stayed false.
+  // Metro's modules aren't visible here, so the bridge is reached the bridgeless way.
+  const w = createWorld({ options: { nativeModuleLocation: "proxy" } }).loadCore();
+  let started = 0;
+  w.fushicho.plugins.register({ id: "p", start() { started++; } });
+  w.boot({ hermesVars: true, prefix: "dc_", modern: true });
+  assert.equal(w.T.mainRan, true, "Discord still boots");
+  assert.equal(w.fushicho.ready, true, "ready at the first zero-delay timer");
+  assert.equal(started, 1, "plugins start");
+  assert.ok(w.hasLog(/Metro global prefix 'dc_'/, 3));
+  assert.equal(w.fushicho.metro.moduleCount, 0, "modules defined before the prefix was known can't be seen");
+  // the prefix is hooked now: a later segment module is seen
+  w.run(`dc___r(${IDS.segmentModule})`);
+  assert.equal(w.fushicho.metro.moduleCount, 1);
+  assert.deepEqual({ ...w.fushicho.metro.findByProps("fromSegment") }, { fromSegment: true });
+  // boot.ok is still sent, so the loader's crash-loop counter is reset
+  w.tick(20000);
+  await w.settle();
+  assert.equal(w.T.bootOk, 1);
+});
+
+test("no Metro at all: degraded ready after a bounded wait, plugins start, boot.ok still sent", async () => {
+  const w = createWorld({ options: { nativeModuleLocation: "proxy" } }).loadCore();
+  let started = 0;
+  w.fushicho.plugins.register({ id: "p", start() { started++; } });
+  // timers appear (as React Native's InitializeCore would install them), but no Metro bundle runs
+  w.run("__test.installTimers();");
+  w.tick(14000);
+  assert.equal(w.fushicho.ready, false, "keeps looking for Metro for a while");
+  w.tick(2000);
+  assert.equal(w.fushicho.ready, true);
+  assert.equal(started, 1);
+  assert.ok(w.hasLog(/module system \(Metro\) was not found .*starting anyway/, 2));
+  assert.equal(w.fushicho.metro.find(() => true), undefined, "finders return nothing");
+  assert.ok(!w.hasLog(/no Discord modules were seen/), "no second, louder message");
+  w.tick(60000);
+  await w.settle();
+  assert.equal(w.T.bootOk, 1);
+  assert.equal(w.T.timers.length, 0, "probing stopped");
+});
+
+test("timers that exist before the core: probes before the bundle don't mark ready", () => {
+  const w = createWorld();
+  w.run("__test.installTimers();");
+  w.loadCore();
+  w.tick(1000);
+  assert.equal(w.fushicho.ready, false, "no Metro yet, still waiting");
+  w.boot({ hermesVars: true, prefix: "dc_", modern: true });
+  w.tick(250);
+  assert.equal(w.fushicho.ready, true);
+  assert.equal(w.T.mainRan, true);
+});

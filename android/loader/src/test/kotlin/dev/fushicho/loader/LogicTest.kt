@@ -62,10 +62,13 @@ class LogicTest {
     )
 
     private fun parsePayload(js: String): Map<String, Any?> {
-        val prefix = "globalThis.__fushicho_native = "
+        val prefix = "globalThis.__fushicho_native = JSON.parse("
         assertTrue(js.startsWith(prefix))
-        assertTrue(js.endsWith(";\n"))
-        return JsonValues.parseObject(js.removePrefix(prefix).removeSuffix(";\n"))
+        assertTrue(js.endsWith(");\n"))
+        // The argument is a JSON string literal holding the payload's JSON.
+        val literal = js.removePrefix(prefix).removeSuffix(");\n")
+        val inner = JsonValues.parseObject("{\"s\":$literal}")["s"] as String
+        return JsonValues.parseObject(inner)
     }
 
     @Test fun payloadShapeMatchesTheContract() {
@@ -78,6 +81,22 @@ class LogicTest {
         assertTrue(parsed.containsKey("safeModeReason"))
         assertEquals("/data/user/0/com.discord/files/fushicho/plugins", (parsed["paths"] as Map<*, *>)["plugins"])
         assertEquals("crash-loop", parsePayload(payload("crash-loop"))["safeModeReason"])
+    }
+
+    @Test fun payloadKeepsAProtoKeyAsAnOrdinaryKey() {
+        val js = payload(config = mapOf("__proto__" to mapOf("a" to 1)))
+        assertTrue(js.contains("JSON.parse("))
+        assertEquals(mapOf("__proto__" to mapOf("a" to 1)), parsePayload(js)["config"])
+    }
+
+    @Test fun payloadKeepsTheStoredConfigInSafeMode() {
+        // Safe mode is passed only as safeModeReason; config is exactly what config.json holds.
+        val stored = mapOf("safeMode" to false, "devCore" to true, "x" to 1)
+        for (reason in listOf("crash-loop", "user", null)) {
+            val parsed = parsePayload(payload(reason, stored))
+            assertEquals(stored, parsed["config"])
+            assertEquals(reason, parsed["safeModeReason"])
+        }
     }
 
     @Test fun payloadEscapesLineSeparatorsAndKeepsUnicode() {

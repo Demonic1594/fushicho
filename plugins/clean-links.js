@@ -72,10 +72,12 @@
   // Cleans one link (without trailing punctuation). Returns it unchanged
   // when nothing needs removing.
   function cleanUrl(url) {
-    var q = url.indexOf("?");
-    if (q === -1) return url;
-    var hashAt = url.indexOf("#", q);
+    // The #fragment starts at the first "#"; a "?" after it belongs to the
+    // fragment (for example "#/page?x=1"), not to the query.
+    var hashAt = url.indexOf("#");
     var end = hashAt === -1 ? url.length : hashAt;
+    var q = url.indexOf("?");
+    if (q === -1 || q > end) return url;
     var base = url.slice(0, q);
     var query = url.slice(q + 1, end);
     var fragment = url.slice(end);

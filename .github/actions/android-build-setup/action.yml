@@ -1,0 +1,40 @@
+# Shared setup for the jobs that build the APKs: Node.js + the core bundle (the loader packages
+# core/dist/fushicho.js), JDK 21, the Android SDK and Gradle. Run actions/checkout first.
+name: Android build setup
+description: Builds the core and sets up JDK, Android SDK and Gradle for the Android build.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        # core/package.json is not at the repo root; no npm cache needed.
+        package-manager-cache: false
+
+    - name: Build the core
+      shell: bash
+      working-directory: core
+      run: |
+        if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+        npm run build
+        test -s dist/fushicho.js || { echo "::error::core/dist/fushicho.js was not produced"; exit 1; }
+
+    - name: Set up JDK 21
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+
+    # Third-party actions are pinned to a full commit SHA (a tag can be moved).
+    - name: Set up the Android SDK
+      uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      with:
+        packages: platform-tools platforms;android-35
+
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      with:
+        # Open-source cache provider; free for private repositories.
+        cache-provider: basic

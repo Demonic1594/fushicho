@@ -1,6 +1,6 @@
 import type { BridgeInternals } from "./bridge";
 import type { Logger } from "./logger";
-import { errorMessage, isPlainObject, later, type Cancel } from "./util";
+import { errorMessage, hasOwn, isPlainObject, later, setOwn, type Cancel } from "./util";
 
 /**
  * In-memory copy of home/config.json (contract section 3).
@@ -50,7 +50,7 @@ export function normalizeConfig(raw: unknown, log: Logger): ConfigData {
   if (!isPlainObject(plugins.settings)) plugins.settings = {};
   const settings = plugins.settings as Record<string, unknown>;
   Object.keys(settings).forEach(function (k) {
-    if (!isPlainObject(settings[k])) settings[k] = {};
+    if (!isPlainObject(settings[k])) setOwn(settings, k, {});
   });
   return base as ConfigData;
 }
@@ -126,12 +126,12 @@ export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Lo
   return {
     data: data,
     tweakEnabled: function (id, fallback) {
-      const v = data.tweaks[id];
+      const v = hasOwn(data.tweaks, id) ? data.tweaks[id] : undefined;
       return typeof v === "boolean" ? v : fallback;
     },
     setTweak: function (id, on) {
-      if (data.tweaks[id] === on) return;
-      data.tweaks[id] = on;
+      if (hasOwn(data.tweaks, id) && data.tweaks[id] === on) return;
+      setOwn(data.tweaks, id, on);
       save();
     },
     pluginDisabled: function (id) {
@@ -147,7 +147,7 @@ export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Lo
     },
     settingsFor: function (namespace) {
       const all = data.plugins.settings;
-      if (!isPlainObject(all[namespace])) all[namespace] = {};
+      if (!hasOwn(all, namespace) || !isPlainObject(all[namespace])) setOwn(all, namespace, {});
       return all[namespace];
     },
     setSafeMode: function (on) {

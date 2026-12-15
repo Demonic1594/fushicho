@@ -18,11 +18,15 @@ class BootGuard(val counterFile: File) {
         0
     }
 
-    /** Called once per injection, before any script runs. */
+    /**
+     * Called once per injection, before any script runs. [countable] is false when this start
+     * can never send `boot.ok` (no bridge or no core): the counter is then left alone.
+     */
     @Synchronized
-    fun onInject(userSafeMode: Boolean): SafeModePolicy.Decision {
-        val decision = SafeModePolicy.decide(userSafeMode, readCount())
-        writeCount(decision.newCount)
+    fun onInject(userSafeMode: Boolean, countable: Boolean = true): SafeModePolicy.Decision {
+        val count = readCount()
+        val decision = SafeModePolicy.decide(userSafeMode, count, countable)
+        if (decision.newCount != count || !counterFile.isFile) writeCount(decision.newCount)
         lastDecision = decision
         if (decision.reason == SafeModePolicy.REASON_CRASH_LOOP) {
             Logger.w("Discord did not finish booting ${SafeModePolicy.THRESHOLD} times in a row: starting in safe mode")

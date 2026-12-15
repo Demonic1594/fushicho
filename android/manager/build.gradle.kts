@@ -26,9 +26,21 @@ android {
     }
 
     buildTypes {
+        // The build that is published (CI: fushicho-loader.apk / fushicho-manager.apk). Not
+        // debuggable: no debugger and no `adb shell run-as` into its private data (the manager
+        // keeps the per-install signing key there).
+        //
+        // Signed with the DEBUG signing config until a real release key exists. CI's debug key is
+        // generated fresh on every run, so each published build has a different signature and can't
+        // be installed over the previous one: in-place updates of the manager (and of the loader as
+        // an LSPosed module) aren't possible yet. Uninstalling the manager also deletes its signing
+        // key, so the next patch has to replace Discord again. The first build signed with a real
+        // release key will need one more uninstall.
         release {
+            isDebuggable = false
             // LSPatch, Gson and JCommander use reflection; shrinking them is not worth the risk.
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

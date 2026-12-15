@@ -7,6 +7,10 @@ import type { Cancel } from "./util";
  * A scope records everything an owner (a plugin or a tweak) set up through it:
  * patches, module waits and stop callbacks. `dispose()` undoes all of it,
  * newest first, and keeps going when one undo fails.
+ *
+ * A disposed scope stays disposed: anything set up through it afterwards (for
+ * example by a stopped plugin that kept its old `api`) is undone at once and
+ * a warning is logged, so nothing is left behind that nobody would undo.
  */
 export interface Scope {
   patcher: Patcher;
@@ -15,12 +19,27 @@ export interface Scope {
   onDispose(fn: () => void): void;
   dispose(): void;
   readonly size: number;
+  readonly disposed: boolean;
+}
+
+function noopLike(): boolean {
+  return false;
 }
 
 export function createScope(owner: string, basePatcher: Patcher, metro: Metro, log: Logger): Scope {
   let undos: Array<() => unknown> = [];
+  let disposed = false;
 
-  function track<T extends () => unknown>(undo: T): T {
+  function track<T extends () => unknown>(undo: T, what: string): T {
+    if (disposed) {
+      log.warn(owner + " is stopped: undoing a " + what + " made through its old api");
+      try {
+        undo();
+      } catch (e) {
+        log.error("cleanup failed for " + owner + ":", e);
+      }
+      return noopLike as unknown as T;
+    }
     let done = false;
     const once = function () {
       if (done) return false;
@@ -33,20 +52,27 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
   }
 
   const patcher: Patcher = {
-    before: function (o, n, f) { return track(basePatcher.before(o, n, f)) as Unpatch; },
-    after: function (o, n, f) { return track(basePatcher.after(o, n, f)) as Unpatch; },
-    instead: function (o, n, f) { return track(basePatcher.instead(o, n, f)) as Unpatch; },
+    before: function (o, n, f) { return track(basePatcher.before(o, n, f), "patch") as Unpatch; },
+    after: function (o, n, f) { return track(basePatcher.after(o, n, f), "patch") as Unpatch; },
+    instead: function (o, n, f) { return track(basePatcher.instead(o, n, f), "patch") as Unpatch; },
   };
 
   return {
     patcher: patcher,
-    waitFor: function (filter, callback) { return track(metro.waitFor(filter, callback)) as Cancel; },
-    onEach: function (filter, callback) { return track(metro.onEach(filter, callback)) as Cancel; },
+    waitFor: function (filter, callback) {
+      if (disposed) return track(noopLike, "module wait") as Cancel; // don't even call back
+      return track(metro.waitFor(filter, callback), "module wait") as Cancel;
+    },
+    onEach: function (filter, callback) {
+      if (disposed) return track(noopLike, "module watch") as Cancel;
+      return track(metro.onEach(filter, callback), "module watch") as Cancel;
+    },
     onDispose: function (fn) {
       if (typeof fn !== "function") throw new TypeError("onStop/onDispose needs a function");
-      track(fn);
+      track(fn, "stop callback");
     },
     dispose: function () {
+      disposed = true;
       while (undos.length) {
         const undo = undos[undos.length - 1];
         try {
@@ -59,5 +85,6 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
       }
     },
     get size() { return undos.length; },
+    get disposed() { return disposed; },
   };
 }

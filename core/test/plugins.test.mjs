@@ -157,3 +157,40 @@ test("scoped api object is frozen and mirrors the global API", () => {
   assert.ok(Object.isFrozen(w.fushicho));
   assert.throws(() => { "use strict"; w.fushicho.version = "x"; });
 });
+
+test("a stale api after stop: new patches, waits and stop callbacks are undone at once, with a warning", () => {
+  const w = createWorld().loadCore();
+  const target = { f: () => "orig" };
+  let api;
+  w.fushicho.plugins.register({ id: "stale", start(a) { api = a; } });
+  w.boot();
+  w.fushicho.plugins.stop("stale");
+  const unpatch = api.patcher.instead(target, "f", () => "patched");
+  assert.equal(target.f(), "orig", "patch through a stopped plugin's api is undone immediately");
+  assert.equal(typeof unpatch, "function");
+  assert.doesNotThrow(() => unpatch());
+  let called = 0;
+  const cancel = api.metro.waitFor(api.metro.filters.byProps("lazyThing"), () => { called++; });
+  api.metro.onEach(api.metro.filters.byProps("lazyThing"), () => { called++; });
+  w.run(`__r(${IDS.lazy})`);
+  assert.equal(called, 0, "waits through a stale api never call back");
+  assert.doesNotThrow(() => cancel());
+  let stopped = 0;
+  api.onStop(() => { stopped++; });
+  assert.equal(stopped, 1, "a stop callback added after stop runs at once");
+  assert.ok(w.hasLog(/plugin stale is stopped: undoing a patch made through its old api/, 2));
+  // a restart gets a fresh, working scope
+  w.fushicho.plugins.start("stale");
+  api.patcher.instead(target, "f", () => "patched");
+  assert.equal(target.f(), "patched");
+});
+
+test("plugins are not sandboxed: the scoped api has the global bridge and app", () => {
+  const w = createWorld().loadCore();
+  let api;
+  w.fushicho.plugins.register({ id: "full", start(a) { api = a; } });
+  w.boot();
+  assert.equal(api.bridge, w.fushicho.bridge);
+  assert.equal(api.app, w.fushicho.app);
+  assert.equal(typeof api.app.info, "function");
+});

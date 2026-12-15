@@ -10,6 +10,15 @@
         <package android:name="com.discord" />
         <package android:name="com.discord.beta" />
         <package android:name="com.discord.alpha" />
+        <!-- The system package installer, to check install/uninstall confirmations before starting them. -->
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE" />
+            <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.UNINSTALL_PACKAGE" />
+            <data android:scheme="package" />
+        </intent>
     </queries>
 
     <!--
@@ -25,7 +34,8 @@
         android:theme="@android:style/Theme.Material">
 
         <!--
-          singleTask: install/uninstall results come back as new intents to this one instance.
+          singleTask: install/uninstall results (through the InstallResult alias below) come back as
+          new intents to this one instance.
           configChanges: a rotation must not recreate the activity while LSPatch runs.
         -->
         <activity
@@ -38,5 +48,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          PackageInstaller results arrive here (PackageOps.RESULT_ALIAS). Not exported: other apps
+          can't reach it, so MainActivity only trusts results that come in through this alias and
+          carry the request's nonce.
+        -->
+        <activity-alias
+            android:name=".InstallResult"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
     </application>
 </manifest>

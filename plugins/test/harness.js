@@ -12,6 +12,9 @@
  *   - scoping: patches and waits made through a plugin's `api` are undone,
  *     newest first, after the plugin's stop().
  *   - log / ui.toast / storage: recorded so tests can inspect them.
+ *   - bridge / app: plugins are not sandboxed, so their `api` has the core's
+ *     bridge and app objects too; here calls are only recorded (bridge.call
+ *     resolves to null, app.restart and app.setSafeMode do nothing else).
  *
  * Plugin files run in a fresh vm context whose global `fushicho` only has
  * plugins.register, so a plugin that reaches for anything but its `api`
@@ -30,6 +33,22 @@ function createFakeCore() {
   const registered = new Map();
   const running = new Map(); // id -> cleanups[]
   const counters = { waitFor: 0, cancel: 0, patch: 0, unpatch: 0 };
+  const bridgeCalls = [];
+  const appCalls = [];
+  const bridge = Object.freeze({
+    available: true,
+    call: (method, ...args) => {
+      bridgeCalls.push({ method, args });
+      return Promise.resolve(null);
+    },
+  });
+  const app = Object.freeze({
+    safeMode: false,
+    safeModeReason: null,
+    info: () => ({ version: "0.0.0-test", loaderVersion: null, discordVersionName: null, discordVersionCode: null, home: null, plugins: null, safeMode: false, safeModeReason: null }),
+    setSafeMode: (on) => { appCalls.push({ method: "setSafeMode", args: [on] }); },
+    restart: () => { appCalls.push({ method: "restart", args: [] }); },
+  });
 
   const filters = {
     byProps(...props) {
@@ -157,8 +176,10 @@ function createFakeCore() {
       return undo;
     };
     return {
+      id,
       version: "0.0.0-test",
       ready: true,
+      onStop: (fn) => { track(fn); },
       log: makeLogger(id),
       metro: {
         filters,
@@ -185,6 +206,8 @@ function createFakeCore() {
       },
       ui: { toast: (text) => toasts.push(String(text)) },
       plugins: { list: () => [...registered.keys()].map((pid) => ({ id: pid, running: running.has(pid) })) },
+      bridge,
+      app,
     };
   }
 
@@ -236,7 +259,7 @@ function createFakeCore() {
 
   return {
     filters, loadModule, loadPluginFile, start, stop, activeHooks,
-    registered, logs, toasts, settings, waiters, counters,
+    registered, logs, toasts, settings, waiters, counters, bridgeCalls, appCalls,
     isRunning: (id) => running.has(id),
   };
 }

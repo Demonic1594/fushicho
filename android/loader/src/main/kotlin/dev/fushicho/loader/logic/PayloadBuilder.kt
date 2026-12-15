@@ -22,10 +22,11 @@ object PayloadBuilder {
             "safeModeReason" to safeModeReason,
             "bridge" to linkedMapOf("version" to bridgeVersion),
         )
-        // JSON is valid JS; U+2028/U+2029 are escaped anyway for engines older than ES2019.
-        val json = JsonValues.stringify(payload)
-            .replace(" ", "\\u2028")
-            .replace(" ", "\\u2029")
-        return "globalThis.$GLOBAL = $json;\n"
+        // Parsed with JSON.parse rather than written as an object literal, so a stored "__proto__"
+        // key stays an ordinary key. U+2028/U+2029 are escaped for engines older than ES2019.
+        val json = org.json.JSONObject.quote(JsonValues.stringify(payload))
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        return "globalThis.$GLOBAL = JSON.parse($json);\n"
     }
 }

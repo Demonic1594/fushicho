@@ -88,6 +88,41 @@ for (const variant of [{ name: "default", opts: {} }, { name: "Metro >= 0.88 glo
   });
 }
 
+// Real Hermes var semantics (no emulation): the bundle's `var __METRO_GLOBAL_PREFIX__`
+// replaces the core's accessor, and metro >= 0.88 calls `dc___r`, not `__r`.
+// The shell's own setTimeout is replaced by the fake timers, either before the
+// core (bridgeless React Native installs timers natively) or by the bundle's
+// InitializeCore (older React Native).
+for (const timers of [{ name: "timers before the core", code: "__test.installTimers();" }, { name: "timers from InitializeCore", code: "delete globalThis.setTimeout; delete globalThis.clearTimeout;" }]) {
+  test("Hermes shell: non-empty Metro prefix with prefixed __r still becomes ready (" + timers.name + ")", { skip: hermes ? false : "set HERMES_BIN to run" }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "fushicho-hermes-"));
+    const file = join(dir, "prefix.js");
+    writeFileSync(file, [
+      "globalThis.__testOptions = { nativeModuleLocation: \"proxy\" };",
+      readFileSync(join(coreRoot, "test", "fixtures", "fake-env.js"), "utf8"),
+      timers.code,
+      "globalThis.__fushicho_native = " + JSON.stringify(DEFAULT_NATIVE) + ";",
+      readFileSync(distPath, "utf8"),
+      "(0, eval)(" + JSON.stringify(makeBundle({ prefix: "dc_", modern: true })) + ");",
+      `__test.tick(0);
+       var readyAt0 = fushicho.ready;
+       __test.tick(11000);
+       dc___r(100);
+       Promise.resolve().then(function () {
+         print(JSON.stringify({ mainRan: __test.mainRan === true, ready: readyAt0, modules: fushicho.metro.moduleCount, bootOk: __test.bootOk,
+           prefixLogged: __test.logs.some(function (l) { return /Metro global prefix 'dc_'/.test(l.text); }) }));
+       });`,
+    ].join("\n;\n"));
+    const out = execFileSync(hermes, ["-w", file], { encoding: "utf8" });
+    const result = JSON.parse(out.trim().split("\n").pop());
+    assert.equal(result.mainRan, true);
+    assert.equal(result.ready, true);
+    assert.equal(result.bootOk, 1);
+    assert.ok(result.modules >= 1, "segment module defined after the prefix was found is tracked");
+    assert.equal(result.prefixLogged, true);
+  });
+}
+
 test("hermesc compiles dist/fushicho.js to bytecode", { skip: hermesc ? false : "set HERMESC_BIN to run" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "fushicho-hermesc-"));
   execFileSync(hermesc, ["-emit-binary", "-out", join(dir, "fushicho.hbc"), distPath], { encoding: "utf8" });

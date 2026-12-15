@@ -18,15 +18,40 @@ There are two ways to get it there:
 > accounts that use them. Use an account you can afford to lose, and avoid plugins that automate
 > actions, read other people's data, or change what Discord's servers receive.
 
-Downloads come from the project's GitHub release page. Until the first release, take the APKs
-from the latest successful **Build** run in GitHub Actions: the `fushicho-loader-debug` and
-`fushicho-manager-debug` artifacts.
+> [!IMPORTANT]
+> **Discord Phoenix.** Discord is rolling out *Phoenix*, a rewrite of its app that does not use
+> React Native. Since 10 December 2026 Nitro members (not Nitro Basic) and a small share of other
+> users can switch to it per device in Discord's settings (search for *Phoenix*), and switch back
+> from there
+> ([Discord's support article](https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access)).
+> Discord says that once Phoenix is ready, it will simply become Discord. Fushicho hooks React
+> Native, so it does nothing while Phoenix is on, and it will stop working if Phoenix replaces
+> the current app.
+
+## Downloads
+
+There is no stable release yet. CI publishes a **Development build** prerelease (tag `dev`) on
+the repository's Releases page, rebuilt on every push to `main`. The repository is private, so you
+need access to it to see the release. None of these builds has been tested on a real phone yet.
+It has:
+
+| File | What it is |
+|---|---|
+| `fushicho-loader.apk` | The loader, for rooted phones (and for the [scripts](#no-root-from-a-computer)) |
+| `fushicho-manager.apk` | The manager, for phones without root |
+| `SHA256SUMS` | SHA-256 checksums of both APKs (`sha256sum -c SHA256SUMS`) |
+
+These builds are signed with a throwaway key that CI uses, not a release key. Because of that, a
+newer dev build can't be installed over an older one: see [Updating](#updating). A future release
+signed with a real key will also need the dev manager uninstalled first.
 
 ## Root (LSPosed / Vector)
 
 1. Install `fushicho-loader.apk` like any other app.
-2. Open the LSPosed (or Vector) manager → **Modules** → **Fushicho** → turn it on.
-3. In the module's scope, tick **Discord** (`com.discord`). The module suggests it already.
+2. Open the manager app of your Xposed framework (LSPosed, or its fork Vector), find
+   **Fushicho** in its module list and enable it.
+3. In the module's scope (its list of target apps), tick **Discord** (`com.discord`). The
+   module suggests it already.
    The beta and alpha apps (`com.discord.beta`, `com.discord.alpha`) can be ticked too.
 4. Force-stop Discord (long-press its icon → **App info** → **Force stop**), then open it.
 
@@ -37,6 +62,10 @@ updating Discord normally. If an update breaks something, see [Safe mode](#safe-
 
 The manager rebuilds the Discord that is installed on your phone. It adds the loader with
 LSPatch, signs the result with a key that it creates on your phone, and installs it.
+
+A re-signed app is not the app Discord shipped. Signature spoofing is meant to make the patched
+app report Discord's original signature to itself, but Discord may still be able to detect that
+it was re-signed or patched. The root method does not change the APK.
 
 ### First install
 
@@ -62,9 +91,11 @@ LSPatch, signs the result with a key that it creates on your phone, and installs
 ### Discord already installed from APK files
 
 Tap **Use APK files…** and pick either all of Discord's APK files (`base.apk` plus every
-`split_*.apk`) or one `.apks`, `.xapk` or `.apkm` bundle. The manager checks that the files
-are Discord, that no split is missing, and that you're not going back to an older version.
-Already patched files are fine: the manager takes the original APKs out of them first.
+`split_*.apk`) or one `.apks`, `.xapk` or `.apkm` bundle. The manager checks the package name
+(that the files say they are `com.discord`), that no split is missing, and that you're not going
+back to an older version. It does **not** check who signed the files, so get Discord's APKs from
+a source you trust. Already patched files are fine: the manager takes the original APKs out of
+them first.
 
 ### Files access (optional)
 
@@ -73,8 +104,10 @@ can't be opened by other apps. With **Show Discord's files in the Files app** on
 Discord should show up as a location in Android's file picker (*Files* app → ☰). You can then copy
 plugins into `files/fushicho/plugins/` and edit `files/fushicho/config.json`.
 
-This exposes the whole folder, including Discord's login token. Any app you let through the
-file picker could read it. Turn the option on only when you need it, and patch again without it
+This makes the whole folder **readable and writable** by any app you grant access to through the
+file picker. That includes Discord's login token, and anything written to
+`files/fushicho/plugins/` runs inside Discord with full access to your account. Turn the option
+on only when you need it, grant it only to a file manager you trust, and patch again without it
 afterwards. The change takes effect the next time Discord is patched (**Install Fushicho** or **Update loader**).
 
 ## No root: from a computer
@@ -117,11 +150,21 @@ Other options: `--no-sigbypass` (`-NoSigBypass`) turns signature spoofing off.
 ## Updating
 
 **Root.** Install the new `fushicho-loader.apk` over the old one and force-stop Discord.
-Discord updates through the Play Store as usual.
+Discord updates through the Play Store as usual. Dev builds are signed with a throwaway CI key,
+so if Android refuses to install over the old loader, uninstall it first, install the new one and
+enable it again in LSPosed (or Vector).
 
 **Manager, new Fushicho version.** Install the new manager over the old one. It shows
 *(update available)* next to the loader. Tap **Update loader**. Discord is patched again with the
 same key and updated in place, so you stay signed in.
+
+> [!NOTE]
+> Dev builds of the manager are signed with a throwaway CI key, so a new dev build can't be
+> installed over an older one: you have to uninstall the old manager first. The patched Discord
+> that is already installed keeps working, because it is signed with the manager's own
+> per-install key, not CI's. But uninstalling the manager also deletes that key (see below), so
+> the next **Install Fushicho** needs the patched Discord uninstalled first, and you sign in
+> again. The same applies once when moving from dev builds to a release signed with a real key.
 
 **Manager, new Discord version.** The Play Store can't update the patched app. Either:
 
@@ -135,7 +178,8 @@ same key and updated in place, so you stay signed in.
 
 The manager's signing key lives only inside the manager. If you uninstall the manager or clear
 its data, it creates a new key, and the next install needs the patched Discord uninstalled
-first (losing its data again). Update the manager by installing over it instead.
+first (losing its data again). Where you can, update the manager by installing over it instead
+(not possible between dev builds, see the note above).
 
 ## Uninstall and restore
 
@@ -151,12 +195,15 @@ auto-update back on.
 
 Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core still loads (only the packaged copy, never a dev core), so you can turn safe mode off from Discord. Native tweaks still apply.
 
-- **Automatic.** If Discord crashes on start three times in a row, before Fushicho
-  records a good start (about 10 seconds after Discord finishes loading), the next start is in
-  safe mode. Discord shows a short message when this happens. Fix or remove the plugin that
-  caused it, then turn safe mode off.
-- **In Discord.** Fushicho adds a **Fushicho** page to Discord's settings, with a safe-mode
-  switch. This depends on Discord's internals and may not appear in every Discord version.
+- **Automatic.** If Discord fails to finish starting twice in a row (it crashes or is closed
+  before Fushicho records a good start, about 10 seconds after Discord finishes loading), the
+  third start is in safe mode. This lasts for that one start only and doesn't change
+  `config.json`. Discord shows a short message when it happens. Fix or remove the plugin that
+  caused it. Starts are not counted when the Fushicho core or its bridge to the loader is
+  missing, since no good start could be recorded then.
+- **In Discord.** Fushicho adds a **Fushicho** page to Discord's settings (**Settings >
+  Fushicho**), with a safe-mode switch. This is how you turn safe mode off again. The page
+  depends on Discord's internals and may not appear in every Discord version.
 - **By hand.** Set `"safeMode": true` in `files/fushicho/config.json` inside Discord's data
   folder, then force-stop and reopen Discord. With root, from a computer:
 
@@ -164,6 +211,9 @@ Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core sti
   adb shell                  # then, on the phone:
   su
   sed -i 's/"safeMode": *false/"safeMode": true/' /data/data/com.discord/files/fushicho/config.json
+  # sed -i writes a new file owned by root: give it back to Discord and restore its SELinux label
+  chown -R $(stat -c %u:%g /data/data/com.discord) /data/data/com.discord/files/fushicho
+  restorecon -R /data/data/com.discord/files/fushicho
   am force-stop com.discord
   exit
   exit
@@ -201,7 +251,8 @@ shows whether the module was loaded into Discord.
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The installed Discord has another key. Uninstall it first. |
 | `INSTALL_FAILED_VERSION_DOWNGRADE` | The files are older than the installed Discord. Use newer files or uninstall first. |
 | `INSTALL_FAILED_NO_MATCHING_ABIS` | The files are for another processor type. Get the ones for your phone. |
-| Discord opens but Fushicho isn't there | Check the log for `Fushicho`. On root, check the module is on and Discord is in its scope. |
+| Discord opens but Fushicho isn't there | Check that Phoenix is off (next row). Check the log for `Fushicho`. On root, check the module is on and Discord is in its scope. |
+| Discord runs Phoenix | Fushicho does nothing while Phoenix is on. In Discord's settings, search for *Phoenix* and choose **Switch Back**. If Phoenix replaces the current app for everyone, Fushicho stops working. |
 | Push notifications stop (no root) | A known risk of re-signed apps. Report it with a log. Root installs aren't affected. |
 
 The no-root method can't be fully verified without real devices. Reports of what works and

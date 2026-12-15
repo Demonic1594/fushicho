@@ -12,7 +12,7 @@ for the contract between the parts.
 
 ## Building the APKs
 
-Requirements: JDK 17+ (CI uses 21), the Android SDK with `platforms;android-35`
+Requirements: JDK 21 (the pinned LSPatch jar that the manager links needs Java 21), the Android SDK with `platforms;android-35`
 (`sdk.dir` in `android/local.properties` or `ANDROID_HOME`), Node.js 22 for the core.
 
 ```sh
@@ -28,7 +28,11 @@ If step 1 was skipped, the loader build stops with
 `The Fushicho core is not built: …/core/dist/fushicho.js is missing or empty`.
 
 APKs end up in `loader/build/outputs/apk/debug/` and `manager/build/outputs/apk/debug/`.
-GitHub Actions (`.github/workflows/build.yml`) does all of this on every push and uploads both APKs.
+GitHub Actions (`.github/workflows/build.yml`) runs the same build and tests on every push. On pushes
+to `main` it also publishes non-debuggable builds, `fushicho-loader.apk` and `fushicho-manager.apk`
+with `SHA256SUMS`, to the "Development build" prerelease (tag `dev`) on the Releases page. They are
+signed with a throwaway CI key, so they can't be installed over each other (see
+[`docs/install.md`](../docs/install.md#updating)).
 
 ## Compile check without the Android SDK
 
@@ -70,11 +74,17 @@ If no core is available, plugins are skipped too (they need `globalThis.fushicho
 
 ### Safe mode
 
-- `config.safeMode: true` (reason `"user"`): only `native.js` runs; native tweaks still apply.
+In safe mode the loader runs `native.js` and the **packaged** core (never `dev/fushicho.js`) and
+no plugins; the core keeps JS tweaks off, so the user can turn safe mode off in Discord's
+**Settings > Fushicho**. Native tweaks still apply.
+
+- `config.safeMode: true` (reason `"user"`): every start until the user turns it off.
 - Crash loop (reason `"crash-loop"`): the counter goes up on every injection and back to 0 on
   `boot.ok`. When it would reach 3 (two boots in a row ended without `boot.ok`), that third boot
-  runs in safe mode and the counter resets. `config.json` is not changed, so the boot after it is
-  normal again. Closing Discord within ~10 s of opening it also counts as a boot without `boot.ok`.
+  runs in safe mode and the counter resets. The payload only carries `safeModeReason`; it does not
+  force `config.safeMode`, and `config.json` is not changed, so the boot after it is normal again.
+  Closing Discord within ~10 s of opening it also counts as a boot without `boot.ok`. Starts are
+  not counted when the bridge or the core isn't present.
 
 ### Logs
 

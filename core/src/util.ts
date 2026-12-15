@@ -12,6 +12,19 @@ export function errorMessage(e: unknown): string {
   }
 }
 
+/** True when `obj` has `key` as its own property (inherited ones like "constructor" don't count). */
+export function hasOwn(obj: unknown, key: string): boolean {
+  return obj != null && Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+/**
+ * Sets an own, enumerable data property. Unlike `obj[key] = value` this is
+ * safe for keys like "__proto__" (it never changes the prototype).
+ */
+export function setOwn(obj: Record<string, any>, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, { value: value, writable: true, enumerable: true, configurable: true });
+}
+
 export function isObjectLike(v: unknown): v is Record<PropertyKey, any> {
   return v !== null && (typeof v === "object" || typeof v === "function");
 }

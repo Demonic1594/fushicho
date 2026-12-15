@@ -30,7 +30,7 @@ Two tests run only when you point them at Hermes binaries:
 HERMES_BIN=/path/to/hermes HERMESC_BIN=/path/to/hermesc node --test test/build.test.mjs
 ```
 
-Without these variables the three engine tests are reported as skipped.
+Without these variables the five engine tests are reported as skipped.
 
 ## Hermes compatibility
 
@@ -69,7 +69,7 @@ Without these variables the three engine tests are reported as skipped.
 
 ## Tests
 
-`npm test` runs 131 tests with `node:test` against the built `dist/fushicho.js`. Each test loads the core into a fresh `vm` context with a fake native payload, an in-memory bridge, fake timers and a fake Metro bundle (`test/fixtures`, `test/helpers`). They cover, among others:
+`npm test` runs 143 tests with `node:test` against the built `dist/fushicho.js`. Each test loads the core into a fresh `vm` context with a fake native payload, an in-memory bridge, fake timers and a fake Metro bundle (`test/fixtures`, `test/helpers`). They cover, among others:
 
 - Metro: ready detection, empty and non-empty prefixes, Metro 0.88 globals, Hermes `var` semantics, segments, modules that throw, `null` or hostile exports, lazy modules, the core loading after the bundle, and loading twice.
 - Patcher: stacking, unpatch in any order, constructors, getters, read-only targets, failing hooks, third-party replacement.
@@ -93,5 +93,6 @@ These rely on Discord internals that were researched from other client mods but 
 
 ## Known limits
 
-- If Discord ever uses a non-empty Metro global prefix, modules defined before the first `require` call cannot be seen on Hermes; the core logs an error at ready saying so.
+- If Discord ever uses a non-empty Metro global prefix, modules defined before the first `require` call cannot be seen on Hermes. If the core can't find Metro at all, it logs a warning and still reports a good boot (`boot.ok`) in a degraded mode: plugins start, but module finders find nothing until modules appear.
+- Plugins are not sandboxed. They get the same `bridge` and `app` objects as the global API and run with Discord's full access to the account, including the login token.
 - Each save rewrites the whole `config.json`. A manager app writing the same file at the same moment can lose one side's change.

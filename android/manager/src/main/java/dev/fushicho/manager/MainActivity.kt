@@ -124,7 +124,9 @@ class MainActivity : Activity() {
             data.clipData?.let { clip -> for (i in 0 until clip.itemCount) add(clip.getItemAt(i).uri) }
             if (isEmpty()) data.data?.let(::add)
         }
-        confirm("Patch selected files", "Patch ${uris.size} selected file(s) and install them as Discord?" + TOS_NOTE) {
+        confirm("Patch selected files", "Patch ${uris.size} selected file(s) and install them as Discord?\n\n" +
+            "The manager only checks the package name, not that the files are genuine Discord. Use APK files " +
+            "from a source you trust." + TOS_NOTE) {
             runJob { it.fromUris(uris, options()) }
         }
     }
@@ -166,7 +168,7 @@ class MainActivity : Activity() {
             return
         }
         // Read on the main thread on purpose: this runs once per tap and must see the current state.
-        val found = DiscordInfo.find(packageManager, workspace.scratch)?.takeIf { it.summary.packageName == pending.packageName }
+        val found = DiscordInfo.findPackage(packageManager, pending.packageName, workspace.scratch)
         val plan = InstallPlans.forFileSource(found?.summary, currentKeySha())
         if (plan.needsUninstall) {
             confirm("Uninstall ${pending.packageName}", "The installed Discord is signed with a different key and must " +
@@ -199,14 +201,24 @@ class MainActivity : Activity() {
         val action = intent?.action ?: return
         if (action != PackageOps.ACTION_INSTALL_RESULT && action != PackageOps.ACTION_UNINSTALL_RESULT) return
         setIntent(Intent(this, MainActivity::class.java)) // don't handle again after rotation/recreation
+        // This activity is exported: anything can send it these actions. Only results of our own
+        // requests (non-exported alias + nonce) are acted on; see PackageOps and ResultGuard.
+        if (!PackageOps.isOurResult(this, intent)) {
+            Log.w(TAG, "Ignored an install/uninstall result this manager didn't request")
+            return
+        }
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, InstallStatus.FAILURE)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         if (status == InstallStatus.PENDING_USER_ACTION) {
-            val confirmation = PackageOps.confirmationIntent(intent)
+            val confirmation = PackageOps.confirmationIntent(intent)?.let { PackageOps.trustedConfirmation(packageManager, it) }
             if (confirmation == null) {
-                State.end("Android didn't show a confirmation. Try again.")
+                State.end("Android didn't show a confirmation from the system package installer. Try again.")
             } else {
-                startActivity(confirmation)
+                try {
+                    startActivity(confirmation)
+                } catch (e: ActivityNotFoundException) {
+                    State.end("Couldn't open Android's confirmation: ${e.message}")
+                }
             }
             return
         }
@@ -384,8 +396,9 @@ class MainActivity : Activity() {
                 if (!checked) return@setOnCheckedChangeListener
                 AlertDialog.Builder(this@MainActivity).setTitle("Files access")
                     .setMessage("The patched Discord will show its private folder (including your login data) in the " +
-                        "system Files app. Anyone who can unlock this phone, and any app you hand a file to, can then " +
-                        "read it. Only turn this on if you need to add plugins or edit config.json.")
+                        "system Files app. The folder becomes readable AND writable by anyone who can unlock this phone " +
+                        "and by any app you grant it to. Anything written to files/fushicho/plugins runs inside Discord " +
+                        "with full access to your account. Only turn this on if you need to add plugins or edit config.json.")
                     .setPositiveButton("Turn on", null)
                     .setNegativeButton(android.R.string.cancel) { _, _ -> box.isChecked = false }
                     .setOnCancelListener { box.isChecked = false }

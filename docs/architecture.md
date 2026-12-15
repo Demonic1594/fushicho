@@ -18,7 +18,7 @@ fushicho/
 Ideas (not code) come from Revenge (GPL-3.0) and Kettu/Bunny (OSL-3.0):
 the script-loader hook, the "hijack an existing native module method" bridge,
 blocking Sentry, and scoping plugin patches. **No code is copied from them.**
-LSPatch (GPL-3.0) is used as a library only by the manager.
+LSPatch (GPL-3.0) is used as a library only by the manager, which is therefore GPL-3.0-or-later.
 
 ## Names
 
@@ -44,8 +44,8 @@ In a *before* hook, once per React instance, it runs these with the original
    (or `home/dev/fushicho.js` if `config.devCore` is true, for local testing)
 3. every `home/plugins/*.js`, sorted by file name
 
-In safe mode (`config.safeMode` true, or crash-loop safe mode from section 5) the loader runs the
-**packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
+In safe mode (`config.safeMode` true, reason `"user"`, or crash-loop safe mode from section 5) the
+loader runs `native.js` and the **packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
 off, so the user can still open the Fushicho settings and switch safe mode off. Native tweaks still apply.
 
 ## 2. Native payload (`home/native.js`)
@@ -109,11 +109,17 @@ Methods (all paths relative to `home`; reject absolute paths and `..`):
 ## 5. Crash-loop protection
 
 The loader increments `home/boot-count` each time it injects. The core calls
-`boot.ok` about 10 seconds after Discord finished booting. If the counter
-reaches 3 before a `boot.ok`, the loader starts in safe mode for that one boot
-(`safeModeReason: "crash-loop"`, payload `config.safeMode` true, config.json
-unchanged) and resets the counter. The core shows a toast and keeps plugins off.
-Closing Discord within about 10 seconds three times in a row also counts as a crash loop.
+`boot.ok` about 10 seconds after Discord finished booting, which resets the counter.
+If two starts in a row ended without `boot.ok`, the third start runs in safe mode
+for that one boot and the counter resets. The loader signals this only through the
+payload's `safeModeReason: "crash-loop"`: the payload's `config` is `config.json`
+as it is (it does not force `config.safeMode`), and `config.json` is not changed,
+so the start after it is normal again. The core treats a non-null `safeModeReason`
+as safe mode, shows a toast and keeps plugins and JS tweaks off.
+
+Closing Discord within about 10 seconds also counts as a start without `boot.ok`.
+Starts are not counted when the bridge or the core isn't present, because no `boot.ok`
+could arrive then.
 
 ## 6. Core public API (`globalThis.fushicho`)
 
@@ -151,10 +157,14 @@ Clarifications (v1, as implemented):
   A duplicate id is ignored (the first copy wins). A plugin registered after boot starts at once if enabled.
 - A throwing `start` is logged, its scope is undone, and `plugins.list()` shows `running: false` and `error`.
   A throwing hook is logged and skipped.
-- Scoped plugin `api`: `id`, `log`, `metro`, `patcher`, `storage` (per plugin), `ui.toast`, `onStop(fn)`,
-  plus read-only `version`/`ready`. Plugins do NOT get the raw bridge (it can write files and restart Discord).
+- Scoped plugin `api`: `id`, `log`, `metro`, `patcher`, `storage` (per plugin), `onStop(fn)`, `onReady(fn)`,
+  read-only `version`/`ready`, and the shared `plugins`, `tweaks`, `bridge`, `ui` and `app` objects.
+  Plugins therefore get the raw bridge (it can read and write any file under `home` and restart Discord).
+- Plugins are **not sandboxed**: they run in Discord's JS engine with the same access as Discord's own
+  code, including the user's login token. Scoping only tracks what to undo on stop.
 - Extra global API: `plugins.count`, `storage.remove/keys/flush`, `bridge.available`, `ui.openSettings()`,
-  `app { safeMode, safeModeReason, setSafeMode(bool), restart(), info() }`. Global `fushicho.storage`
+  `app { safeMode, safeModeReason, setSafeMode(bool), restart(), info() }`; `app.info()` is a function
+  that returns the loader and Discord versions and Fushicho's paths. Global `fushicho.storage`
   uses the `_shared` namespace.
 - Logs: `[Fushicho]` / `[Fushicho:<pluginId>]` prefix, logcat tag `ReactNativeJS` (JS) and `Fushicho` (loader).
 - Plugins and the core are written to ES2016 (Hermes); the core build checks this.
@@ -169,6 +179,11 @@ Clarifications (v1, as implemented):
 Discord finished booting = the first zero-delay timer after the first global `__r(...)` call
 (Metro's boot calls), see `core`.
 
+Degraded ready: if the core can't find Metro (for example a Discord build that uses a Metro
+global prefix on Hermes, see the Hermes note above), it logs a warning and still marks Discord
+as booted and sends `boot.ok`, so this doesn't trigger crash-loop safe mode. Plugins start, but
+module finders find nothing (and `waitFor` doesn't call back) until modules appear.
+
 ## 7. Tweaks
 
 Native (loader, Kotlin) – applied at process start:
@@ -179,4 +194,4 @@ JS (core) – applied when the core loads/boots, each can be switched off:
 - others are added in `core/src/tweaks/` with an id, a default and apply/undo functions.
 
 Speed gains are modest: a mod can't rewrite Discord. Tweaks remove background work
-(tracking, crash reporting) and heavy effects.
+(tracking, crash reporting).

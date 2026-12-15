@@ -22,6 +22,15 @@
 > Expect things to break, keep a way to reinstall the stock Discord app, and
 > read the [disclaimer](#disclaimer) before you use it.
 
+> [!IMPORTANT]
+> Discord is replacing its React Native app with **Phoenix**, a rewrite that
+> does not use React Native. Since 10 December 2026 it has been rolling out as
+> an early-access option, switched on per device, to Nitro members (not Nitro
+> Basic) and a small share of other users (Discord's
+> [support article](https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access)).
+> Fushicho does nothing while Phoenix is on, and will stop working if Phoenix
+> replaces the current app.
+
 ## Why
 
 The official Discord app is a React Native app that does a fair amount of
@@ -38,17 +47,19 @@ Discord would otherwise do.
 
 - **Speed tweaks.** Blocks Discord's crash reporting (Sentry) in the Android
   layer and drops analytics requests (`/api/v*/science`, `/metrics`, `/track`)
-  before they leave the phone. Each tweak can be switched off.
+  before they leave the phone (not yet verified on a real Discord build). Each
+  tweak can be switched off.
 - **Plugin loader and API.** Plain JavaScript files with a small, documented
   API: find Discord's modules (including ones that load late), patch functions
   with `before`/`after`/`instead`, store settings. Everything a plugin patches
   is undone when it stops.
-- **Safe mode and crash-loop protection.** If Discord fails to start three
-  times in a row, Fushicho starts the next time in safe mode: plugins and JS
-  tweaks stay off, and the settings page stays reachable so you can switch it
-  back. You can also turn safe mode on yourself.
-- **Root and non-root install.** With root, enable the loader as an LSPosed
-  module. Without root, the manager app patches Discord with LSPatch.
+- **Safe mode and crash-loop protection.** If Discord fails to finish starting
+  twice in a row, the third start is in safe mode: plugins and JS tweaks stay
+  off for that start, and the settings page stays reachable. You can also turn
+  safe mode on yourself in Discord's **Settings > Fushicho**.
+- **Root and non-root install.** With root, enable the loader as an Xposed
+  module in LSPosed (or its fork Vector). Without root, the manager app patches
+  Discord with LSPatch.
 
 ## How it works
 
@@ -77,9 +88,14 @@ Full guide: **[`docs/install.md`](docs/install.md)**. Requires Android 9 or newe
 
 | | Root | No root |
 |---|---|---|
-| You need | Magisk or KernelSU with LSPosed | The Fushicho manager app |
+| You need | Magisk or KernelSU with LSPosed (or its fork Vector) | The Fushicho manager app |
 | What happens | Install the loader APK and enable it for Discord in LSPosed | The manager rebuilds the Discord APK with LSPatch and the loader inside it |
 | Discord app | Stays the one you have | Replaced by the patched copy, which is signed with a different key |
+
+Development builds of `fushicho-loader.apk` and `fushicho-manager.apk` (with
+`SHA256SUMS`) are on the repository's Releases page under **Development build**
+(tag `dev`), rebuilt on every push to `main`. The repository is private, so you
+need access to it.
 
 Read the install guide first: replacing a signed app means uninstalling the
 original, which signs you out.
@@ -103,6 +119,10 @@ original, which signs you out.
 })();
 ```
 
+> [!CAUTION]
+> Plugins are not sandboxed. A plugin runs inside Discord with full access to
+> your account, including your login token. Only install plugins you have read.
+
 Drop the file into `files/fushicho/plugins/` in Discord's data folder and
 restart Discord. Guide and API reference: [`docs/plugins.md`](docs/plugins.md).
 Samples (silent typing, silent calls, link cleaning) and how to install them:
@@ -115,9 +135,9 @@ once it has been tested on a real phone.
 
 ## Building from source
 
-Needs Node.js 22 and JDK 17 with the Android SDK. Build the core first: the
-loader packages `core/dist/fushicho.js` into its APK and the build stops with a
-message if it is missing.
+Needs Node.js 22 and JDK 21 (the pinned LSPatch jar needs Java 21) with the
+Android SDK. Build the core first: the loader packages `core/dist/fushicho.js`
+into its APK and the build stops with a message if it is missing.
 
 ```sh
 # 1. Core (JavaScript that runs inside Discord)
@@ -141,9 +161,9 @@ plugins/    sample plugins (plain JS) and their tests
 android/
   loader/   Xposed module (Kotlin): injects core and plugins, native tweaks, bridge
   manager/  installer app for phones without root (uses LSPatch)
-scripts/    helper scripts
+scripts/    desktop scripts that patch Discord with LSPatch (no root)
 docs/       install guide, plugin guide, architecture, images
-.github/    CI: builds the core, then the APKs
+.github/    CI: builds and tests everything, publishes the dev prerelease
 ```
 
 ## Credits
@@ -165,5 +185,5 @@ device or data.
 ## License
 
 Not decided yet. Until a license is added, all rights are reserved by the
-authors. The manager app is licensed under GPL-3.0 because it includes LSPatch
+authors. The manager app is licensed under GPL-3.0-or-later because it includes LSPatch
 (see [`android/manager/LICENSE`](android/manager/LICENSE)).

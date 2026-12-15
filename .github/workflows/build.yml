@@ -1,4 +1,5 @@
-# Builds the core (JS), copies it into the loader, runs the tests and builds both APKs.
+# Builds the core (JS), copies it into the loader, runs the tests and builds both release APKs;
+# pushes to main also publish them to the "dev" prerelease (job "publish").
 name: Build
 
 on:
@@ -18,106 +19,44 @@ jobs:
     name: Core, loader and manager
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # Read-only: this job runs every push and pull request. Publishing is the separate job below.
     permissions:
-      contents: write # only used by the "Publish the dev build" step, on pushes to main
+      contents: read
     steps:
       - name: Check out
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          # core/package.json is not at the repo root; no npm cache needed.
-          package-manager-cache: false
+      - name: Set up the build (core, JDK, Android SDK, Gradle)
+        uses: ./.github/actions/android-build-setup
 
-      - name: Build and test the core
+      - name: Test the core
         working-directory: core
-        run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
-          npm run build
-          npm test
-          test -s dist/fushicho.js || { echo "::error::core/dist/fushicho.js was not produced"; exit 1; }
+        run: npm test
 
       - name: Test the sample plugins
         working-directory: plugins
         run: npm test
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Set up the Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools platforms;android-35
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          # Open-source cache provider; free for private repositories.
-          cache-provider: basic
-
-      - name: Loader unit tests and debug APK
+      - name: Loader unit tests and release APK
         working-directory: android
-        run: ./gradlew --stacktrace :loader:testDebugUnitTest :loader:assembleDebug
+        run: ./gradlew --stacktrace :loader:testDebugUnitTest :loader:assembleRelease
 
-      - name: Manager unit tests and debug APK
+      - name: Manager unit tests and release APK
         working-directory: android
-        run: ./gradlew --stacktrace :manager:testDebugUnitTest :manager:assembleDebug
+        run: ./gradlew --stacktrace :manager:testDebugUnitTest :manager:assembleRelease
 
       - name: Desktop patch script tests (runs LSPatch once on the built APKs)
         env:
-          FUSHICHO_SMOKE_LOADER: ${{ github.workspace }}/android/loader/build/outputs/apk/debug/loader-debug.apk
-          FUSHICHO_SMOKE_TARGET: ${{ github.workspace }}/android/manager/build/outputs/apk/debug/manager-debug.apk
+          FUSHICHO_SMOKE_LOADER: ${{ github.workspace }}/android/loader/build/outputs/apk/release/loader-release.apk
+          FUSHICHO_SMOKE_TARGET: ${{ github.workspace }}/android/manager/build/outputs/apk/release/manager-release.apk
         run: |
           shellcheck -x scripts/*.sh scripts/test/*.sh
           bash scripts/test/patch-discord.test.sh
 
-      # Release assets don't count against the account's Actions artifact storage, and a release
-      # in a private repo is only visible to people who can see the repo.
-      - name: Publish the dev build (prerelease "dev")
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p out
-          cp android/loader/build/outputs/apk/debug/loader-debug.apk out/fushicho-loader-debug.apk
-          cp android/manager/build/outputs/apk/debug/manager-debug.apk out/fushicho-manager-debug.apk
-          (cd out && sha256sum ./*.apk > SHA256SUMS)
-          notes="Debug build of ${GITHUB_SHA::7} from main. Not a stable release. See docs/install.md."
-          if gh release view dev >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            gh release edit dev --prerelease --title "Development build" --notes "$notes"
-          else
-            gh release create dev --prerelease --target "$GITHUB_SHA" --title "Development build" --notes "$notes"
-          fi
-          gh release upload dev out/* --clobber
-
-      - name: Upload the loader APK
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: fushicho-loader-debug
-          path: android/loader/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload the manager APK
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: fushicho-manager-debug
-          path: android/manager/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-          retention-days: 7
-
+      # The APKs themselves aren't uploaded as Actions artifacts (the account's artifact storage
+      # is full); the publish job puts them on the "dev" prerelease instead.
       - name: Upload test reports
         if: ${{ failure() }}
         continue-on-error: true
@@ -129,6 +68,62 @@ jobs:
             android/manager/build/reports/tests/
             core/coverage/
           if-no-files-found: ignore
+
+  publish:
+    # Only this job can write to the repository, and only for pushes to main, after the build,
+    # tests and smoke test above have passed for the same commit.
+    #
+    # How the APKs get here: Actions artifacts can't be used (the account's artifact storage quota
+    # is full), so this job checks out the same commit and builds the release APKs again with the
+    # same setup. That keeps the build-and-test job read-only (it also runs for pull requests) and
+    # needs nothing passed between jobs. The token is only handed to the final upload step.
+    # Each run signs with a fresh debug key (see android/*/build.gradle.kts, release build type).
+    name: Publish the dev build
+    needs: [apks, loader-jvm-check]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up the build (core, JDK, Android SDK, Gradle)
+        uses: ./.github/actions/android-build-setup
+
+      - name: Build the release APKs
+        working-directory: android
+        run: ./gradlew --stacktrace :loader:assembleRelease :manager:assembleRelease
+
+      - name: Collect the APKs and checksums
+        run: |
+          mkdir -p out
+          cp android/loader/build/outputs/apk/release/loader-release.apk out/fushicho-loader.apk
+          cp android/manager/build/outputs/apk/release/manager-release.apk out/fushicho-manager.apk
+          (cd out && sha256sum ./*.apk > SHA256SUMS)
+          cat out/SHA256SUMS
+
+      # Release assets don't count against the account's Actions artifact storage, and a release
+      # in a private repo is only visible to people who can see the repo.
+      - name: Publish (prerelease "dev")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Build of ${GITHUB_SHA::7} from main: release build type (not debuggable), signed with a key that changes on every build. It can't be installed over a previous manager: uninstall that first (this deletes its patch key, so the next patch replaces Discord again and logs you out). Not a stable release. See docs/install.md."
+          if gh release view dev >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit dev --prerelease --title "Development build" --notes "$notes"
+          else
+            gh release create dev --prerelease --target "$GITHUB_SHA" --title "Development build" --notes "$notes"
+          fi
+          gh release upload dev out/* --clobber
+          # Earlier dev builds were published as debug APKs under other names; remove them.
+          for old in fushicho-loader-debug.apk fushicho-manager-debug.apk; do
+            gh release delete-asset dev "$old" --yes >/dev/null 2>&1 || true
+          done
 
   loader-jvm-check:
     # The same loader sources and tests, compiled against the full Android 15 framework jar and
@@ -149,7 +144,7 @@ jobs:
           java-version: 21
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
 
