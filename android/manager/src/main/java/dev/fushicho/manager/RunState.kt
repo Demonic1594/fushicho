@@ -284,15 +284,15 @@ object SignerStore {
     }
 
     /**
-     * Remembers the signer of an official Discord installed on the phone, when
-     * [KnownSigners.mayLearnFromInstalled] allows it. Returns a log line when something was learned.
+     * Remembers the signer of an official Discord the Play Store installed on the phone (see
+     * [KnownSigners.mayLearnFromInstalled]). Returns a log line when something was learned.
      */
     fun learnFromInstalled(context: Context, found: FoundDiscord, state: DiscordState): String? {
         val pkg = found.summary.packageName
         val fromPlay = DiscordInfo.installerOf(context.packageManager, pkg) == KnownSigners.PLAY_STORE
-        if (!KnownSigners.mayLearnFromInstalled(state, fromPlay, known(context, pkg).isEmpty())) return null
+        if (!KnownSigners.mayLearnFromInstalled(state, fromPlay)) return null
         if (!learn(context, pkg, found.summary.signerSha256)) return null
-        return "Learned Discord's signing certificate from the installed official app" + if (fromPlay) " (from the Play Store)" else ""
+        return "Learned Discord's signing certificate from the official app installed by the Play Store"
     }
 
     fun lastPatchConfirmed(context: Context, pkg: String): Boolean =
@@ -311,11 +311,13 @@ data class Pending(val packageName: String, val outputs: List<File>, val signerC
         private const val PREFS = "pending"
 
         fun save(context: Context, result: PatchResult) {
+            // commit (called off the main thread): once the run ends in the background the process
+            // may be killed, and the "tap to install" notification needs this record.
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("package", result.packageName)
                 .putString("outputs", result.outputs.joinToString("\n") { it.path })
                 .putBoolean("signerConfirmed", result.signerConfirmed)
-                .apply()
+                .commit()
         }
 
         fun load(context: Context): Pending? {

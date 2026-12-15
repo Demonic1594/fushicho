@@ -274,8 +274,9 @@ class MainActivity : Activity() {
             if (isEmpty()) data.data?.let(::add)
         }
         confirm("Patch selected files", "Patch ${uris.size} selected file(s) and install them as Discord?\n\n" +
-            "The manager checks that the files are signed with Discord's certificate once it has seen an official " +
-            "Discord on this phone. Until then it can't tell, so use APK files from a source you trust." + TOS_NOTE) {
+            "The manager checks that the files are signed with Discord's certificate once it has seen Discord " +
+            "installed from the Play Store on this phone. Until then it can't tell, so use APK files from a source " +
+            "you trust." + TOS_NOTE) {
             runJob("${uris.size} selected file(s)", RunPlans.fromFiles) { job, opts -> job.fromUris(uris, opts) }
         }
     }
@@ -318,7 +319,8 @@ class MainActivity : Activity() {
                     State.end("Patched. Next: install.", RunOutcome.PATCHED)
                     // In the background, the result notification offers the install instead: Android
                     // doesn't let a background app open the installer's dialog.
-                    main.post { if (State.appVisible && !isFinishing) continueInstall() }
+                    // Not on a destroyed activity (recreated meanwhile): its dialogs would crash.
+                    main.post { if (State.appVisible && !isFinishing && !isDestroyed) continueInstall() }
                 } catch (e: UserFacingException) {
                     val message = e.message ?: "Failed"
                     steps.failRunning(message)
