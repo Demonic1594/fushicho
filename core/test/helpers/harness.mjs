@@ -139,7 +139,11 @@ export function mount(element, T) {
   function callComponent(type, props, path) {
     if (!T) return type(props);
     const prev = T.hookCtx;
-    T.hookCtx = { store: storeFor(path), i: 0, effects };
+    const store = storeFor(path);
+    // Like React: another component type at the same place is a new component, with fresh state.
+    if (store.__type !== undefined && store.__type !== type) for (const k of Object.keys(store)) delete store[k];
+    store.__type = type;
+    T.hookCtx = { store, i: 0, effects };
     try {
       return type(props);
     } finally {

@@ -298,6 +298,12 @@ item's `default` when nothing valid is stored (wrong type, a number outside
 use them, not once in `start`, so changes apply straight away; or react in
 `onChange`.
 
+`api.settings.set(key, value)` saves a value. When your page declares `key`,
+the value must fit the item (a boolean for a switch, a string for text, a
+number within `min`/`max`, one of a select's option values), or `set` throws a
+`TypeError` and nothing is saved; `undefined` removes the value. Keys the page
+doesn't declare take any JSON value, like `api.storage.set`.
+
 ### Items
 
 Every item has a `type`. Common optional fields: `title`, `description`
@@ -317,7 +323,7 @@ Every item has a `type`. Common optional fields: `title`, `description`
 | `info` | `text` | A line of text. |
 | `link` | `url` (`https://` or `http://`) | A row that opens the link in the browser when tapped. |
 | `page` | `id`, `items` (or `page: { title, description, items }`) | A row that opens a sub page. Sub pages can hold pages too, up to 16 levels. |
-| `custom` | `render(React, RN, ctx)` | Your own React element. Drawn inside an error boundary: if it throws, only it is replaced by an error line. |
+| `custom` | `render(React, RN, ctx)` | Your own React element. `render` is called as a component, so it may use hooks, and its state survives redraws. Drawn inside an error boundary: if it throws, only it is replaced by an error line. Don't call `ctx.set` or `ctx.refresh` while rendering: the value is saved but the page isn't redrawn (a warning is logged). |
 
 Value items (`switch`, `text`, `number`, `select`) need a `key`, the storage
 key the value is saved under (1 to 64 characters, no spaces). Keys must be
@@ -328,7 +334,7 @@ page (letters, digits, `.`, `_`, `-`).
 
 | Member | Description |
 |---|---|
-| `ctx.get(key)`, `ctx.set(key, value)` | Read and write any of your values. `set` redraws the page. |
+| `ctx.get(key)`, `ctx.set(key, value)` | Read and write any of your values. `set` redraws the page. Like `api.settings.set`, it throws a `TypeError` when the page declares `key` and the value doesn't fit the item. |
 | `ctx.open(id?)` | Opens a sub page of the current page (`"a/b"` for deeper ones). |
 | `ctx.refresh()` | Redraws the page. |
 | `ctx.toast(text)` | Shows a toast. |
@@ -339,7 +345,10 @@ running.
 
 ### Mistakes in a definition
 
-Fushicho checks the whole definition when the page opens. An item it can't use
+Fushicho checks the whole definition the first time it is used (the page
+opens or a value is read) and remembers the result for that object: change the
+page later by passing a new object to `api.settings.define`, not by changing
+the old one. An item it can't use
 (a missing `key`, a duplicate key, a `default` of the wrong type, a bad `url`)
 is left out, and the page shows a "Problems in this plugin's settings" group
 listing each one with where it is, for example `Advanced > item 1: switch
@@ -350,7 +359,8 @@ page still works.
 
 `api.settings.define(page)` replaces the page while your plugin runs (it goes
 back to the definition's `settings` when it stops) and returns the list of
-problems found, empty when the page is fine. Use it for pages that depend on
+problems found, empty when the page is fine. Called through the `api` of a run
+that has stopped, it changes nothing. Use it for pages that depend on
 what your plugin found, for example a list of servers.
 
 `api.settings.open(subPage?)` opens your plugin's page, or a sub page by its

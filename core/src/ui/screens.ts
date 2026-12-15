@@ -14,9 +14,9 @@ import { normalizePage, PAGE_ID_RE, renderPage, subPage, valueItems, type Page, 
  * settings. Opening a page pushes a new screen on Discord's navigation stack
  * (React Navigation's `navigation.push` with our second route), so Android's
  * back gesture and the header's back arrow work like in Discord's own
- * settings. When that isn't possible (no navigation object, or the push
- * throws) the screen keeps its own stack instead and shows a Back row, and
- * Android's back button pops it.
+ * settings. When that isn't possible (no navigation object, a navigator
+ * without our route, or the push throws) the screen keeps its own stack
+ * instead and shows a Back row, and Android's back button pops it.
  */
 
 export interface SettingsSnapshot {
@@ -105,6 +105,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
   const log = deps.log;
   const warnedPages: Record<string, true> = {};
   let pushWarned = false;
+  let routeWarned = false;
 
   function toast(text: string): void {
     if (deps.toast) deps.toast(text);
@@ -243,7 +244,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       const parts: any[] = [backRow(nav)];
       if (s.plugins.length) {
         parts.push(k.field({ key: "search", label: "Search", value: query, placeholder: "Name, author or description", search: true, onChange: function (v) { q[1](typeof v === "string" ? v : ""); } }));
-        parts.push(k.block("summary", [k.text(pluginSummary(s.plugins) + (s.safeMode ? " · safe mode is on" : ""), "muted")]));
+        parts.push(k.block("summary", [k.text(pluginSummary(s.plugins) + (s.safeMode ? " · safe mode is on" : ""), "muted", "t")]));
         parts.push(k.group("list", "Installed", rows.length ? rows : [k.row({ key: "none", label: "No plugin matches \"" + query.trim() + "\"" })]));
       } else {
         parts.push(k.group("list", "Installed", [k.row({
@@ -370,7 +371,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         ] : [k.row({ key: "none", label: "Sharing logs is not available" })]),
         k.group("recent", "Recent lines", [k.row({ key: "refresh", label: "Refresh", icon: k.icon("RetryIcon"), onPress: nav.rerender })],
           lines.length ? "The newest " + lines.length + " lines are below." : undefined),
-        lines.length ? k.block("lines", [k.text(lines.join("\n"), "mono")]) : k.block("lines", [k.text("No lines yet.", "muted")]),
+        lines.length ? k.block("lines", [k.text(lines.join("\n"), "mono", "t")]) : k.block("lines", [k.text("No lines yet.", "muted", "t")]),
       ].filter(Boolean));
     }
 
@@ -425,6 +426,24 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       return { C: pages.MainPage, props: {} };
     }
 
+    // React Navigation doesn't throw when a pushed route isn't registered (it
+    // only logs that no navigator handled the action), so the tap would do
+    // nothing. When the navigator lists its routes and ours isn't among them,
+    // the in-screen stack is used instead.
+    function hasPageRoute(navigation: any): boolean {
+      let names: unknown;
+      try {
+        const state = typeof navigation.getState === "function" ? navigation.getState() : null;
+        names = state && state.routeNames;
+      } catch (_) {
+        names = undefined;
+      }
+      if (!Array.isArray(names) || names.indexOf(routes.page) !== -1) return true;
+      if (!routeWarned) log.warn("settings: Discord's navigator has no " + routes.page + " route; pages open inside the screen");
+      routeWarned = true;
+      return false;
+    }
+
     function FushichoSettingsScreen(props: any) {
       // React Navigation passes `navigation` and `route` to screens; the hook is
       // the fallback. It is called on every render (when it exists) to keep the
@@ -457,7 +476,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
           log.warn("settings: no page " + JSON.stringify(id));
           return;
         }
-        if (navigation && typeof navigation.push === "function" && routes.canPush()) {
+        if (navigation && typeof navigation.push === "function" && routes.canPush() && hasPageRoute(navigation)) {
           try {
             navigation.push(routes.page, { fushichoPage: id, title: titleOf(id) });
             return;

@@ -167,6 +167,7 @@ const MODULES = {
       push: function (route, params) { if (__test.options.pushThrows) throw new Error("no such route"); this.pushes.push({ route: route, params: params }); },
       setOptions: function (o) { this.options.push(o); },
     };
+    if (__test.options.routeNames) __test.navigation.getState = function () { return { routeNames: __test.options.routeNames, routes: [] }; };
     module.exports = __test.options.noNavigation ? {} : {
       NavigationContainer: {},
       useNavigation: function () { if (__test.options.navThrows) throw new Error("not in a navigator"); return __test.navigation; },

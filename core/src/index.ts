@@ -21,7 +21,7 @@ import { createTweaks, type TweakContext } from "./tweaks/index";
 import { createNativeTweaks } from "./tweaks/native";
 import { createNoTrack } from "./tweaks/noTrack";
 import { createStartNotice } from "./tweaks/startNotice";
-import { normalizePage, valueFor } from "./ui/pages";
+import { checkValue, normalizePage, valueFor } from "./ui/pages";
 import { pluginPageId } from "./ui/screens";
 import { createSettingsUi } from "./ui/settings";
 import { createToast } from "./ui/toast";
@@ -246,7 +246,7 @@ function main(): void {
         plugins: api.plugins,
         tweaks: api.tweaks,
         storage: Object.freeze(storage),
-        settings: Object.freeze(makePluginSettings(id, scope, storage)),
+        settings: Object.freeze(makePluginSettings(id, scope, storage, function () { return alive; })),
         bridge: api.bridge,
         ui: api.ui,
         app: api.app,
@@ -260,24 +260,40 @@ function main(): void {
     const raw = plugins.settingsOf(id);
     return raw == null ? null : normalizePage(raw, id);
   }
-  function makePluginSettings(id: string, scope: { onDispose(fn: () => void): void }, storage: ReturnType<typeof createStorage>) {
+  function makePluginSettings(id: string, scope: { onDispose(fn: () => void): void }, storage: ReturnType<typeof createStorage>, isAlive: () => boolean) {
+    // The page this run defined last; put back to the static page when the run stops.
+    let defined: unknown;
+    let disposerSet = false;
     return {
       /** Replaces the plugin's settings page until it stops; returns the problems found (empty when fine). */
       define: function (page: unknown): string[] {
         if (page === null || typeof page !== "object") throw new TypeError("settings.define needs a page object like { title, items: [...] }");
         const checked = normalizePage(page, id);
         if (checked.errors.length) log.warn("plugin " + id + ": problems in its settings page: " + checked.errors.join("; "));
+        // An api kept from a stopped run must not replace the page of the run after it.
+        if (!isAlive()) {
+          log.warn("plugin " + id + " is stopped: settings.define() through its old api is ignored");
+          return checked.errors.slice();
+        }
+        defined = page;
         plugins.setRuntimeSettings(id, page);
-        scope.onDispose(function () {
-          if (plugins.settingsOf(id) === page) plugins.setRuntimeSettings(id, undefined);
-        });
+        if (!disposerSet) {
+          disposerSet = true;
+          scope.onDispose(function () {
+            if (defined !== undefined && plugins.settingsOf(id) === defined) plugins.setRuntimeSettings(id, undefined);
+            defined = undefined;
+          });
+        }
         return checked.errors.slice();
       },
       /** The value of a setting: stored, else its default from the settings page. */
       get: function (key: string): any {
         return valueFor(currentPage(id), storage, key);
       },
+      /** Saves a value; throws a TypeError when the settings page declares `key` and the value doesn't fit it. */
       set: function (key: string, value: unknown): void {
+        const problem = checkValue(currentPage(id), key, value);
+        if (problem) throw new TypeError(problem);
         storage.set(key, value);
       },
       /** Opens this plugin's page in Settings > Fushicho, or one of its sub pages ("a/b"). */

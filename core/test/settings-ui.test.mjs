@@ -117,6 +117,21 @@ test("a failing navigation.push falls back to the in-screen stack, logged once",
   assert.ok(w.hasLog(/opening a page on Discord's navigation failed/));
 });
 
+test("a navigator without Fushicho's page route: pages open in the screen instead of a push that does nothing", () => {
+  const w = createWorld({ options: { routeNames: [ROUTE, "ACCOUNT"] } }).loadCore().boot();
+  const m = openPage(w);
+  byKey(m.tree, "tweaks", "TableRow").props.onPress();
+  m.rerender();
+  assert.equal(w.T.navigation.pushes.length, 0, "no push");
+  assert.ok(labelsOf(m.tree).includes("Block tracking"), "tweaks page shown in place");
+  assert.equal(byKey(m.tree, "back", "TableRow").props.subLabel, "To Fushicho");
+  assert.ok(w.hasLog(/has no FUSHICHO_SETTINGS_PAGE route/));
+  // a navigator that has it still gets the push
+  const ok = createWorld({ options: { routeNames: [ROUTE, PAGE_ROUTE] } }).loadCore().boot();
+  byKey(openPage(ok).tree, "tweaks", "TableRow").props.onPress();
+  assert.equal(ok.T.navigation.pushes.length, 1);
+});
+
 test("openSettings opens a page by id and rejects unknown ids", () => {
   const w = createWorld().loadCore();
   const navigated = [];
@@ -348,8 +363,15 @@ test("api.settings: get with defaults, define at run time (undone on stop), open
   assert.equal(api.settings.get("count"), 5);
   api.settings.set("count", 7);
   assert.equal(api.settings.get("count"), 7);
-  api.settings.set("count", 99);
-  assert.equal(api.settings.get("count"), 5, "out of range: default");
+  assert.throws(() => api.settings.set("count", 99), /setting "count" \(number\) must be a number of at most 10/);
+  assert.throws(() => api.settings.set("count", "7"), /must be a number/);
+  assert.equal(api.settings.get("count"), 7, "a rejected value isn't saved");
+  api.storage.set("count", 99);
+  assert.equal(api.settings.get("count"), 5, "out of range in storage: default");
+  api.settings.set("count", undefined);
+  assert.equal(api.storage.get("count"), undefined, "undefined removes the value");
+  api.settings.set("free", { any: "json" });
+  assert.deepEqual(plain(api.settings.get("free")), { any: "json" }, "undeclared keys take any JSON value");
   assert.equal(api.settings.get("unknown"), undefined);
   const problems = api.settings.define({ items: [{ type: "switch", key: "flag", title: "Flag", default: true }, { type: "nope" }] });
   assert.equal(problems.length, 1);
@@ -432,4 +454,103 @@ test("the plugin template's settings page is valid", () => {
   assert.ok(!labels.includes("Problems in this plugin's settings"), labels.join(" | "));
   for (const t of ["Log calls", "Greeting", "Advanced"]) assert.ok(labels.includes(t), t);
   assert.ok(!w.hasLog(/problems in its settings/));
+});
+
+test("ctx.set checks values against the page; a rejected value is reported, not saved", () => {
+  const w = createWorld().loadCore();
+  w.fushicho.plugins.register({
+    id: "strict", name: "Strict", start() {},
+    settings: { items: [
+      { type: "select", key: "mode", title: "Mode", options: ["a", "b"] },
+      { type: "button", title: "Bad", onPress: (ctx) => ctx.set("mode", "zzz") },
+      { type: "button", title: "Good", onPress: (ctx) => ctx.set("mode", "b") },
+    ] },
+  });
+  w.boot();
+  const m = openPage(w, "plugin:strict");
+  find(m.tree, "TableRow", (e) => e.props.label === "Bad").props.onPress();
+  assert.ok(w.T.toasts.some((t) => /must be one of "a", "b"/.test(t)), w.T.toasts.join(" | "));
+  find(m.tree, "TableRow", (e) => e.props.label === "Good").props.onPress();
+  m.rerender();
+  assert.equal(find(m.tree, "TableRadioGroup").props.value, "b");
+});
+
+test("a custom setting keeps its own state when the page redraws; redraws asked for during render are dropped", () => {
+  const w = createWorld().loadCore();
+  let refreshInRender = false;
+  w.fushicho.plugins.register({
+    id: "cust", name: "Cust", start() {},
+    settings: { items: [
+      { type: "switch", key: "flag", title: "Flag" },
+      { type: "custom", render: (React, RN, ctx) => {
+        const st = React.useState(0);
+        if (refreshInRender) ctx.refresh();
+        return React.createElement(RN.Pressable, { onPress: () => st[1](st[0] + 1) }, React.createElement(RN.Text, null, "count " + st[0]));
+      } },
+    ] },
+  });
+  w.boot();
+  const m = openPage(w, "plugin:cust");
+  find(m.tree, "Pressable", (e) => labelsOf(e).includes("count 0")).props.onPress();
+  m.rerender();
+  assert.ok(labelsOf(m.tree).includes("count 1"));
+  // the page redraws (a switch changed): the custom component is the same component
+  find(m.tree, "TableSwitchRow", (e) => e.props.label === "Flag").props.onValueChange(true);
+  m.rerender();
+  assert.ok(labelsOf(m.tree).includes("count 1"), "state kept: " + labelsOf(m.tree).join(" | "));
+  refreshInRender = true;
+  const before = w.T.stateUpdates || 0;
+  m.rerender();
+  m.rerender();
+  assert.equal(w.T.stateUpdates || 0, before, "no update scheduled while rendering");
+  assert.equal(w.logs().filter((t) => /during render\(\) doesn't redraw/.test(t)).length, 1, "warned once");
+});
+
+test("disabled items do nothing when pressed, even if Discord's row ignores `disabled`", async () => {
+  const w = createWorld().loadCore();
+  const pressed = [];
+  w.fushicho.plugins.register({
+    id: "dis", name: "Dis", start() {},
+    settings: { items: [
+      { type: "link", title: "Site", url: "https://example.com/", disabled: true },
+      { type: "button", title: "Go", disabled: () => true, onPress: () => pressed.push("go") },
+      { type: "page", id: "sub", title: "Sub", disabled: true, items: [] },
+      { type: "switch", key: "sw", title: "Sw", disabled: true },
+    ] },
+  });
+  w.boot();
+  const m = openPage(w, "plugin:dis");
+  for (const label of ["Site", "Go", "Sub"]) {
+    const row = find(m.tree, "TableRow", (e) => e.props.label === label);
+    assert.equal(row.props.disabled, true, label);
+    row.props.onPress();
+  }
+  find(m.tree, "TableSwitchRow", (e) => e.props.label === "Sw").props.onValueChange(true);
+  await w.settle();
+  assert.equal((w.T.opened || []).length, 0, "link not opened");
+  assert.deepEqual(pressed, []);
+  assert.equal(w.T.navigation.pushes.length, 0, "sub page not opened");
+  w.tick(2000);
+  assert.equal(((w.savedConfig() || {}).plugins || { settings: {} }).settings.dis, undefined, "nothing saved");
+});
+
+test("settings.define through the api of a stopped run doesn't replace the page of the next run", () => {
+  const w = createWorld().loadCore();
+  const apis = [];
+  w.fushicho.plugins.register({
+    id: "gen", name: "Gen", start(a) { apis.push(a); a.settings.define({ items: [{ type: "info", text: "run " + apis.length }] }); },
+  });
+  w.boot();
+  w.fushicho.plugins.stop("gen");
+  w.fushicho.plugins.start("gen");
+  assert.equal(apis.length, 2);
+  apis[0].settings.define({ items: [{ type: "info", text: "stale" }] });
+  const labels = labelsOf(openPage(w, "plugin:gen").tree);
+  assert.ok(labels.includes("run 2") && !labels.includes("stale"), labels.join(" | "));
+  assert.ok(w.hasLog(/is stopped: settings.define\(\) through its old api is ignored/));
+  // defining many times keeps one cleanup; stopping goes back to no page
+  for (let i = 0; i < 5; i++) apis[1].settings.define({ items: [{ type: "info", text: "again " + i }] });
+  assert.ok(labelsOf(openPage(w, "plugin:gen").tree).includes("again 4"));
+  w.fushicho.plugins.stop("gen");
+  assert.ok(labelsOf(openPage(w, "plugin:gen").tree).includes("This plugin has no settings"));
 });

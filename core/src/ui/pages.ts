@@ -312,6 +312,37 @@ export function readValue(item: Item, storage: Storage): any {
   return v !== undefined && fits(item, v) ? v : item.defaultValue;
 }
 
+/** What a value item accepts, for error messages. */
+function expected(item: Item): string {
+  switch (item.type) {
+    case "switch": return "true or false";
+    case "text": return "a string";
+    case "number": {
+      const range = isFinite(item.min) && isFinite(item.max) ? " from " + item.min + " to " + item.max
+        : isFinite(item.min) ? " of at least " + item.min : isFinite(item.max) ? " of at most " + item.max : "";
+      return "a number" + range;
+    }
+    case "select": return "one of " + item.options.map(function (o) { return JSON.stringify(o.value); }).join(", ");
+  }
+  return "a value";
+}
+
+/**
+ * Checks a value before it is saved under `key`: null when it may be saved
+ * (an undeclared key, `undefined` to remove it, or a value the item accepts),
+ * else why not.
+ */
+export function checkValue(root: Page | null, key: string, value: unknown): string | null {
+  if (!root || value === undefined) return null;
+  const items = valueItems(root);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.key !== key) continue;
+    return fits(it, value) ? null : "setting \"" + key + "\" (" + it.type + ") must be " + expected(it);
+  }
+  return null;
+}
+
 /** The value for `key`: stored, else the default from the page, else whatever is stored. */
 export function valueFor(root: Page | null, storage: Storage, key: string): any {
   if (root) {
@@ -350,22 +381,51 @@ function callSafe(env: PageEnv, what: string, f: () => unknown): void {
   }
 }
 
+// > 0 while a plugin's custom render() runs. A redraw asked for then would
+// update the screen while React is drawing it, and a render() that does it
+// every time would never stop redrawing; such requests are dropped.
+let rendering = 0;
+const renderWarned: Record<string, true> = {};
+
 /** What plugin callbacks get: read and change values, open pages, show toasts. */
 export function makeCtx(env: PageEnv): any {
+  const rerender = function () {
+    if (rendering > 0) {
+      if (!renderWarned[env.pluginId]) env.log.warn("plugin " + env.pluginId + ": ctx.set()/ctx.refresh() during render() doesn't redraw the page; call them from an event or an effect");
+      renderWarned[env.pluginId] = true;
+      return;
+    }
+    env.rerender();
+  };
   return {
     pluginId: env.pluginId,
     get: function (key: string) { return valueFor(env.root, env.storage, key); },
     set: function (key: string, value: unknown) {
+      const problem = checkValue(env.root, key, value);
+      if (problem) throw new TypeError(problem);
       env.storage.set(key, value);
-      env.rerender();
+      rerender();
     },
     open: function (id?: string) {
       env.open(typeof id === "string" && id ? env.path.concat(id.split("/")) : env.path);
     },
-    refresh: env.rerender,
+    refresh: rerender,
     toast: env.toast,
     storage: env.storage,
   };
+}
+
+// One component type for every custom item (told apart by their keys): a
+// type made on each render would make React remount the plugin's component,
+// and lose its state, every time the page redraws.
+function CustomSetting(props: { render: (React: any, RN: any, ctx: any) => any; React: any; RN: any; ctx: any }): any {
+  rendering++;
+  try {
+    const out = props.render(props.React, props.RN, props.ctx);
+    return out === undefined ? null : out;
+  } finally {
+    rendering--;
+  }
 }
 
 /**
@@ -418,7 +478,7 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
     env.rerender();
   }
 
-  if (page.description) out.push(kit.block("desc", [kit.text(page.description, "muted")]));
+  if (page.description) out.push(kit.block("desc", [kit.text(page.description, "muted", "t")]));
 
   for (let i = 0; i < page.items.length; i++) {
     const item = page.items[i];
@@ -436,7 +496,7 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
         const value = readValue(item, env.storage);
         rows.push(kit.switchRow({
           key: key, label: item.title, subLabel: item.description || undefined, icon: icon, value: value, disabled: disabled,
-          onValueChange: function (v: boolean) { change(item, !!v); },
+          onValueChange: function (v: boolean) { if (!disabled) change(item, !!v); },
         }));
         break;
       }
@@ -470,7 +530,7 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
         out.push(kit.field({
           key: key, label: item.title, description: item.description || undefined, value: value, placeholder: item.placeholder || undefined,
           multiline: item.multiline, secure: item.secure, maxLength: item.maxLength, disabled: disabled,
-          onChange: function (v: string) { change(item, typeof v === "string" ? v : String(v)); },
+          onChange: function (v: string) { if (!disabled) change(item, typeof v === "string" ? v : String(v)); },
         }));
         break;
       }
@@ -480,6 +540,7 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
           key: key, title: item.title, description: item.description || undefined, value: readValue(item, env.storage), disabled: disabled,
           options: item.options.map(function (o) { return { label: o.label, subLabel: o.description || undefined, value: o.value }; }),
           onChange: function (v: any) {
+            if (disabled) return;
             for (let j = 0; j < item.options.length; j++) if (item.options[j].value === v) return change(item, v);
           },
         }));
@@ -489,6 +550,7 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
         rows.push(kit.row({
           key: key, label: item.title, subLabel: item.description || undefined, icon: icon, danger: item.danger, disabled: disabled,
           onPress: function () {
+            if (disabled) return;
             const run = function () { callSafe(env, "\"" + item.title + "\"", function () { return item.onPress!(ctx); }); env.rerender(); };
             if (item.confirm && kit.Alert && typeof kit.Alert.alert === "function") {
               kit.Alert.alert(item.title, item.confirm, [
@@ -509,6 +571,7 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
           key: key, label: item.title, subLabel: item.description || item.url, icon: icon || kit.icon("LinkIcon"), arrow: true, disabled: disabled,
           // Opened only when the user taps it.
           onPress: function () {
+            if (disabled) return;
             if (kit.Linking && typeof kit.Linking.openURL === "function") {
               Promise.resolve(kit.Linking.openURL(item.url)).then(undefined, function (e: unknown) { env.toast("Could not open the link: " + errorMessage(e)); });
             } else {
@@ -520,14 +583,13 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
       case "page":
         rows.push(kit.row({
           key: key, label: item.title, subLabel: item.description || undefined, icon: icon, arrow: true, disabled: disabled,
-          onPress: function () { env.open(env.path.concat(item.id)); },
+          onPress: function () { if (!disabled) env.open(env.path.concat(item.id)); },
         }));
         break;
       case "custom": {
         flush();
-        const render = item.render!;
-        const Custom = function CustomSetting() { return render(kit.React, kit.RN, ctx); };
-        out.push(h(kit.Boundary, { key: key, what: env.pluginId + "'s custom setting" }, h(Custom, null)));
+        out.push(h(kit.Boundary, { key: key, what: env.pluginId + "'s custom setting" },
+          h(CustomSetting, { render: item.render!, React: kit.React, RN: kit.RN, ctx: ctx })));
         break;
       }
     }

@@ -205,8 +205,8 @@ Clarifications (v1, as implemented):
   missing; `screens.ts` draws the main, Plugins, plugin, Tweaks, Logs and About pages; `pages.ts`
   checks and draws plugin settings pages. Pages after the first are pushed on Discord's navigation
   stack as a second route (`FUSHICHO_SETTINGS_PAGE`, registered with `parent` set to the main route
-  and `unsearchable`); without navigation they stack inside the screen with a Back row and the
-  hardware back button. Each page is drawn inside an error boundary. Every lookup and fallback is
+  and `unsearchable`); without navigation, or when Discord's navigator doesn't list that route,
+  they stack inside the screen with a Back row and the hardware back button. Each page is drawn inside an error boundary. Every lookup and fallback is
   logged ("settings ui: ...").
 - Risk: a top-level throw in an injected script reaches React Native's error handler before
   Discord's own exists and may close the app; crash-loop protection covers repeated failures.
