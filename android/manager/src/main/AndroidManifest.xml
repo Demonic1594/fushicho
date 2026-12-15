@@ -23,6 +23,7 @@
         <package android:name="com.discord" />
         <package android:name="com.discord.beta" />
         <package android:name="com.discord.alpha" />
+        <!-- The separate app's default package name (PatchChoices.DEFAULT_SEPARATE_PACKAGE). -->
         <package android:name="dev.fushicho.discord" />
         <!-- The system package installer, to check install/uninstall confirmations before starting them. -->
         <intent>
@@ -45,7 +46,7 @@
         android:label="Fushicho Manager"
         android:largeHeap="true"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material">
+        android:theme="@style/Theme.Fushicho">
 
         <!--
           singleTask: install/uninstall results (through the InstallResult alias below) come back as
@@ -78,6 +79,24 @@
             android:name=".OpenFromNotification"
             android:exported="false"
             android:targetActivity=".MainActivity" />
+
+        <!-- The other screens. Not exported: only the manager opens them. -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="Settings" />
+        <activity
+            android:name=".PermissionsActivity"
+            android:exported="false"
+            android:label="Permissions" />
+        <activity
+            android:name=".PluginsActivity"
+            android:exported="false"
+            android:label="Plugins" />
+        <activity
+            android:name=".HelpActivity"
+            android:exported="false"
+            android:label="Help" />
 
         <!-- Holds the process at foreground priority while patching and installing (WorkService). -->
         <service

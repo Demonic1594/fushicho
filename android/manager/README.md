@@ -15,8 +15,9 @@ LSPatch, which is GPL-3.0. The rest of Fushicho keeps its own license.
 |---|---|
 | LSPatch | The pinned release jar from [`lspatch.properties`](lspatch.properties) (version, URL, SHA-256). The build downloads it from GitHub, checks the hash and links its classes. Its `assets/lspatch/**` (loader dex, native libs, keystores) are copied into the APK's assets, where LSPatch looks them up with `getResourceAsStream`. |
 | Loader | `:loader:assemble<Variant>` runs first, and its APK is packed as the asset `fushicho-loader.apk`. |
-| Pure logic | `src/main/java/dev/fushicho/manager/core/`: APK set planning, zip inspection, versions, storage estimate, checksums, install planning, the signing key, the run's step list (`RunSteps`), install log format and storage (`InstallLogs`), Discord's known signers (`Signers`) and background rules (`Background`). No Android UI; unit-tested. |
-| Android glue | `DiscordInfo`, `Patcher` (LSPatch call), `PatchJob` (reports each step), `PackageOps` (install/uninstall sessions), `RunState` (process-wide state, install log recorder, signer store, pending install), `WorkService` (foreground service and notifications), `MainActivity` (framework views, no AndroidX). |
+| Pure logic | `src/main/java/dev/fushicho/manager/core/`: APK set planning, zip inspection, versions, storage estimate, checksums, install planning, the signing key, the run's step list (`RunSteps`), install log format and storage (`InstallLogs`), Discord's known signers (`Signers`), background rules (`Background`), the patch options contract (`PatchChoices`), settings keys, theme and installer choice (`Settings`), the permission checklist (`Permissions`), plugin headers and file checks (`Plugins`), the `safeMode` edit that keeps the rest of `config.json` (`ConfigJson`), the root installer's `pm` commands (`RootCommands`) and the home cards (`HomeCards`). No Android UI; unit-tested. |
+| Android glue | `DiscordInfo`, `Patcher` (LSPatch call), `PatchJob` (reports each step), `PackageOps` (install/uninstall sessions), `RunState` (process-wide state, install log recorder, signer store, pending install), `WorkService` (foreground service and notifications), `RootInstall` (`pm` through `su`, APK data on stdin), `InstalledApps` (the Discords on the phone, including the separate app), `FushichoDocs` (Discord's files through the LSPatch documents provider and a persisted SAF tree grant), `ManagerDialogs` (install logs, about). |
+| Screens | Framework views, no AndroidX. `ui/Ui.kt` has `ScreenActivity` (theme from Settings, Material You colours on Android 12+, edge-to-edge insets on Android 15) and small view builders. `MainActivity` (home cards, patch options, the run), `SettingsActivity`, `PermissionsActivity` (also shown at first start), `PluginsActivity`, `HelpActivity`. Only `MainActivity` is exported (launcher); the others are `exported="false"`. |
 
 ### Running in the background
 
@@ -26,9 +27,19 @@ user switches apps. The patch itself stays on `MainActivity`'s executor. The ser
 with `startService` while the manager is on screen and promotes itself with `startForeground`;
 if Android refuses (`ForegroundServiceStartNotAllowedException`, or the Android 15 `dataSync`
 quota of 6 hours per 24), the work carries on without it. `onTimeout` stops it on Android 15+.
-On Android 13+ the notification permission is requested once before the first run; without
+On Android 13+ the notification permission is requested before a run (after two refusals the
+Permissions screen opens Android's settings instead, since Android stops showing the dialog); without
 it the foreground service still runs and appears in the Task Manager. If the process is killed
 anyway, the patched APKs stay in no-backup storage (`Pending`) and can still be installed.
+
+### Root installer
+
+With Settings › Installer › Root (offered only when an `su` binary is found), installs run as
+`pm install-create` / `install-write` / `install-commit` through `su -c`. The commands hold only
+numbers and checked names (session id, sizes, `fushicho_<n>.apk`, the user id); each APK is
+streamed to `pm install-write … -` on stdin, like `adb install`, so no file path reaches the
+shell. Every command's exit code and `Success` line are checked, and a failed session is
+abandoned. Package verification and the installer name are left alone.
 
 ### Install logs
 
