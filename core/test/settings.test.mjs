@@ -274,3 +274,30 @@ test("createList: the section is added to the overview's sections only", () => {
   const twice = create([{ label: "User Settings", settings: ["ACCOUNT"] }, { label: "Fushicho", settings: [ROUTE] }]);
   assert.equal(twice.config.sections.length, 2);
 });
+
+test("a catch-all NativeModules proxy is never taken for Discord's settings config", () => {
+  const w = createWorld().loadCore().boot({
+    extraModules: [
+      {
+        // Like React Native's bridgeless NativeModules: claims every name, refuses writes.
+        id: 203,
+        code: `module.exports = new Proxy({}, {
+          has: function () { return true; },
+          get: function (t, k) { return k === "then" ? undefined : {}; },
+          defineProperty: function () { throw new Error("Tried to insert a NativeModule into the bridge's NativeModule proxy."); },
+          set: function () { throw new Error("Tried to insert a NativeModule into the bridge's NativeModule proxy."); },
+          getOwnPropertyDescriptor: function (t, k) { return { value: {}, writable: true, enumerable: true, configurable: true }; },
+        });`,
+      },
+      {
+        id: IDS.rendererConfig,
+        code: `require(203);
+          exports.SETTING_RENDERER_CONFIG = { ACCOUNT: { type: "route", title: function () { return "Account"; } } };`,
+      },
+    ],
+  });
+  const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
+  assert.equal(config[ROUTE].useTitle(), "Fushicho");
+  assert.ok(!w.T.logs.some((l) => /adding the row failed/.test(l.text)), "the proxy was not tried");
+  assert.equal(w.fushicho.metro.findByProps("SETTING_RENDERER_CONFIG"), w.run(`__r(${IDS.rendererConfig})`));
+});

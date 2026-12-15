@@ -65,11 +65,38 @@ function safeTest(filter: Filter, value: any): boolean {
   }
 }
 
+const NO_SUCH_EXPORT = "__fushicho_no_such_export__";
+const catchAllSeen = new WeakMap<object, boolean>();
+
+/**
+ * True for objects that claim to have any property, such as React Native's
+ * bridgeless NativeModules proxy: they would match every byProps filter, and
+ * writing to them throws ("Tried to insert a NativeModule into the bridge's
+ * NativeModule proxy"). Checked once per object.
+ */
+function isCatchAll(value: any): boolean {
+  if (value == null || (typeof value !== "object" && typeof value !== "function")) return false;
+  const known = catchAllSeen.get(value);
+  if (known !== undefined) return known;
+  let result: boolean;
+  try {
+    result = NO_SUCH_EXPORT in value || value[NO_SUCH_EXPORT] !== undefined;
+  } catch (_) {
+    result = true;
+  }
+  try {
+    catchAllSeen.set(value, result);
+  } catch (_) {
+    /* not cacheable; checked again next time */
+  }
+  return result;
+}
+
 /** The export that matched: the module's exports, or its ES-module default. */
 function matchExports(filter: Filter, exports: any): Match | undefined {
   if (exports == null) return undefined;
   // A module that exports the global object would match almost every filter.
-  if (exports === G) return undefined;
+  if (exports === G || isCatchAll(exports)) return undefined;
   if (safeTest(filter, exports)) return { value: exports, parent: exports };
   let def: any;
   try {
@@ -77,7 +104,7 @@ function matchExports(filter: Filter, exports: any): Match | undefined {
   } catch (_) {
     def = undefined;
   }
-  if (def != null && def !== G && safeTest(filter, def)) return { value: def, parent: exports };
+  if (def != null && def !== G && !isCatchAll(def) && safeTest(filter, def)) return { value: def, parent: exports };
   return undefined;
 }
 
@@ -515,7 +542,7 @@ export function createMetro(log: Logger): MetroInternals {
     byProps: function (...props: string[]): Filter {
       return keyed(function (e: any) {
         if (!props.length || e == null || (typeof e !== "object" && typeof e !== "function")) return false;
-        for (let i = 0; i < props.length; i++) if (!(props[i] in e)) return false;
+        for (let i = 0; i < props.length; i++) if (!(props[i] in e) || e[props[i]] === undefined) return false;
         return true;
       }, "props:" + props.join(","));
     },

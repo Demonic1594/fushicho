@@ -424,13 +424,22 @@ export function createSettingsUi(deps: SettingsDeps) {
     if (installed) return;
     installed = true;
     try {
-      scope.waitFor(metro.filters.byProps(RENDERER_KEY), function (mod) {
+      // onEach, not waitFor: if one match can't take the row, the next one still gets a try.
+      let stopRowWatch: (() => void) | null = null;
+      let rowDoneEarly = false;
+      stopRowWatch = scope.onEach(metro.filters.byProps(RENDERER_KEY), function (mod) {
+        if (rowInstalled) return;
         try {
           installRow(mod);
         } catch (e) {
           log.error("settings: adding the row failed:", e);
         }
+        if (rowInstalled) {
+          if (stopRowWatch) stopRowWatch();
+          else rowDoneEarly = true;
+        }
       });
+      if (rowDoneEarly) stopRowWatch();
       const overview = function (how: string) {
         return function (mod: any) {
           try {

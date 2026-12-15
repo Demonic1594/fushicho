@@ -74,6 +74,12 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Settings entry on Discord 357.17: React Native's bridgeless NativeModules
+  proxy claims to have every property, so it was taken for Discord's settings
+  config and refused the change. Module finders now skip such catch-all
+  objects, `byProps` needs each property to have a value, and the settings
+  row keeps watching until a module takes it. Found in a loader.log from the
+  phone.
 - Settings entry for Discord's 2026 settings screens: the row has `useTitle`
   and `parent`; the overview screen is found by its source path as well as its
   name, and the section is added to a copy of Discord's memoized list instead
