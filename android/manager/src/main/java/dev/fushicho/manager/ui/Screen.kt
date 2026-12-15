@@ -142,6 +142,10 @@ abstract class ScreenActivity : Activity() {
             window.decorView // makes sure the insets controller exists
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             window.insetsController?.setSystemBarsAppearance(if (light) mask else 0, mask)
+            // Android 11 can drop an appearance set before the window is attached and use these
+            // older flags instead (AndroidX sets both for the same reason); keep them in step.
+            val legacy = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            window.decorView.systemUiVisibility = (window.decorView.systemUiVisibility and legacy.inv()) or (if (light) legacy else 0)
         } else {
             var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
