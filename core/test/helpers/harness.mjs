@@ -98,32 +98,96 @@ export function collectElements(root, out = []) {
   }
   if (root.$$typeof === "react.element") {
     out.push(root);
-    collectElements(root.props && root.props.children, out);
+    const p = root.props || {};
+    for (const k of ["icon", "trailing", "label", "subLabel", "leadingIcon"]) if (p[k] && typeof p[k] === "object") collectElements(p[k], out);
+    collectElements(p.children, out);
   }
   return out;
 }
 
+const ELEMENT_PROPS = ["icon", "trailing", "label", "subLabel", "leadingIcon"];
+
+function isElement(v) {
+  return v != null && typeof v === "object" && v.$$typeof === "react.element";
+}
+
 /**
- * Renders function/class components of the fake React into plain host
- * elements (strings as types), so tests can look for texts and switches.
+ * A tiny renderer for the fake React: function and class components are
+ * called until only host elements (strings as types) are left, so tests can
+ * look for texts, rows and switches. Hook state and effects persist per
+ * component position between `rerender()` calls of one mount; class
+ * components with getDerivedStateFromError act as error boundaries.
  */
-export function render(element) {
-  if (element == null || typeof element !== "object") return element;
-  if (Array.isArray(element)) return element.map(render);
-  if (element.$$typeof !== "react.element") return element;
-  const { type, props } = element;
-  if (typeof type === "function") {
-    if (type.prototype && type.prototype.isReactComponent) {
-      const inst = new type(props);
-      if (type.getDerivedStateFromError && props && props.__forceError) {
-        inst.state = type.getDerivedStateFromError(new Error("forced"));
-      }
-      return render(inst.render());
-    }
-    return render(type(props));
+export function mount(element, T) {
+  const stores = new Map();
+  let effects = [];
+  const m = {
+    tree: null,
+    rerender() {
+      effects = [];
+      m.tree = renderAt(element, "r");
+      const run = effects;
+      effects = [];
+      run.forEach((fn) => fn());
+      return m.tree;
+    },
+  };
+  function storeFor(path) {
+    if (!stores.has(path)) stores.set(path, {});
+    return stores.get(path);
   }
-  const children = props && props.children !== undefined ? render(props.children) : undefined;
-  return { ...element, props: { ...props, children } };
+  function callComponent(type, props, path) {
+    if (!T) return type(props);
+    const prev = T.hookCtx;
+    T.hookCtx = { store: storeFor(path), i: 0, effects };
+    try {
+      return type(props);
+    } finally {
+      T.hookCtx = prev;
+    }
+  }
+  function renderAt(el, path) {
+    if (el == null || typeof el !== "object") return el;
+    if (Array.isArray(el)) return el.map((c, i) => renderAt(c, path + "." + (isElement(c) && c.props && c.props.key != null ? "k" + c.props.key : i)));
+    if (!isElement(el)) return el;
+    const { type, props } = el;
+    const here = path + "/" + (typeof type === "string" ? type : type.displayName || type.name || "C");
+    if (typeof type === "function") {
+      if (type.prototype && type.prototype.isReactComponent) {
+        const inst = new type(props);
+        const store = storeFor(here);
+        if (store.state) inst.state = store.state;
+        inst.setState = (next) => { store.state = { ...inst.state, ...next }; };
+        if (type.getDerivedStateFromError && props && props.__forceError) {
+          inst.state = type.getDerivedStateFromError(new Error("forced"));
+        }
+        if (!type.getDerivedStateFromError) return renderAt(inst.render(), here);
+        try {
+          return renderAt(inst.render(), here);
+        } catch (e) {
+          inst.state = { ...inst.state, ...type.getDerivedStateFromError(e) };
+          store.state = inst.state;
+          if (typeof inst.componentDidCatch === "function") inst.componentDidCatch(e);
+          return renderAt(inst.render(), here + "!");
+        }
+      }
+      return renderAt(callComponent(type, props, here), here);
+    }
+    const out = { ...props };
+    if (props && props.children !== undefined) out.children = renderAt(props.children, here + "c");
+    for (const k of ELEMENT_PROPS) {
+      const v = props && props[k];
+      if (isElement(v) || Array.isArray(v)) out[k] = renderAt(v, here + "@" + k);
+    }
+    return { ...el, props: out };
+  }
+  m.rerender();
+  return m;
+}
+
+/** One-shot render (fresh hook state). Pass the test world's T to enable hooks. */
+export function render(element, T) {
+  return mount(element, T).tree;
 }
 
 export function textsOf(tree) {
@@ -135,4 +199,24 @@ export function textsOf(tree) {
     }
   }
   return texts;
+}
+
+/** Every visible string: Text children and the label/subLabel/title/description props of rows and groups. */
+export function labelsOf(tree) {
+  const out = [];
+  const push = (v) => {
+    if (typeof v === "string") out.push(v);
+    else if (Array.isArray(v)) v.forEach(push);
+  };
+  for (const el of collectElements(tree)) {
+    const p = el.props || {};
+    if (el.type === "Text" || el.type === "DText") push(p.children);
+    for (const k of ["label", "subLabel", "title", "description", "placeholder"]) push(p[k]);
+  }
+  return out;
+}
+
+/** The first element with this key (and type, if given). */
+export function byKey(tree, key, type) {
+  return collectElements(tree).find((e) => e.props && e.props.key === key && (!type || e.type === type));
 }

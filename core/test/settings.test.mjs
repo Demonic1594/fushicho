@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IDS } from "./helpers/bundle.mjs";
-import { collectElements, createWorld, render, textsOf } from "./helpers/harness.mjs";
+import { byKey, collectElements, createWorld, labelsOf, mount, render, textsOf } from "./helpers/harness.mjs";
 
 const ROUTE = "FUSHICHO_SETTINGS";
 
@@ -31,38 +31,64 @@ test("adds a Fushicho row to SETTING_RENDERER_CONFIG and a section after the acc
   assert.equal(overviewSections(w).filter((s) => s.label === "Fushicho").length, 1);
 });
 
-test("the screen renders plugins, tweaks, safe mode and restart; switches work", async () => {
+function screenOf(w) {
+  return w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`)[ROUTE].screen.getComponent();
+}
+
+/** Mounts the Fushicho screen on a page ("main" when not given). */
+function openPage(w, page, props = {}) {
+  const Screen = screenOf(w);
+  return mount(w.T.React.createElement(Screen, { route: page ? { params: { fushichoPage: page } } : { params: undefined }, ...props }), w.T);
+}
+
+test("the main page groups plugins, tweaks, logs and about; safe mode and restart work", async () => {
   const w = createWorld().loadCore();
   w.fushicho.plugins.register({ id: "demo", name: "Demo", description: "A demo", version: "1.2.3", start() {} });
   w.boot();
-  const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
-  const Screen = config[ROUTE].screen.getComponent();
+  const Screen = screenOf(w);
   assert.equal(typeof Screen, "function");
-  const tree = render(w.T.React.createElement(Screen, null));
-  const texts = textsOf(tree);
-  for (const t of ["Fushicho", "Safe mode", "Block tracking", "Start notice", "Block crash reporting", "Demo", "Share loader log", "Share core log", "Restart Discord"]) {
-    assert.ok(texts.includes(t), "missing text " + t + " in " + texts.join(" | "));
+  const m = openPage(w);
+  const labels = labelsOf(m.tree);
+  for (const t of ["Fushicho", "Plugins", "Safe mode", "Tweaks", "Logs", "About", "Restart Discord", "1 plugin · 1 running"]) {
+    assert.ok(labels.includes(t), "missing " + t + " in " + labels.join(" | "));
   }
-  const switches = collectElements(tree).filter((e) => e.type === "Switch");
-  assert.equal(switches.length, 5); // safe mode, noTrack, startNotice, blockCrashReporting, demo
-  // turn the plugin off from its switch
-  switches[4].props.onValueChange(false);
-  assert.equal(w.fushicho.plugins.list()[0].enabled, false);
-  // turn noTrack off
-  switches[1].props.onValueChange(false);
-  assert.equal(w.fushicho.tweaks.list()[0].enabled, false);
-  // restart button
-  const button = collectElements(tree).find((e) => e.type === "Pressable" && e.props.key === "restart");
-  button.props.onPress();
+  assert.deepEqual(collectElements(m.tree).filter((e) => e.type === "TableRowGroup").map((g) => g.props.title), ["Plugins", "Tweaks", "Logs", "About"]);
+  // safe mode switch
+  byKey(m.tree, "safe", "TableSwitchRow").props.onValueChange(true);
+  assert.equal(w.fushicho.app.safeMode, true);
+  // restart row
+  byKey(m.tree, "restart", "TableRow").props.onPress();
   await w.settle();
   assert.equal(w.T.restarts, 1);
 });
 
+test("the tweaks page has a switch per tweak; switches work", () => {
+  const w = createWorld().loadCore().boot();
+  const m = openPage(w, "tweaks");
+  const switches = collectElements(m.tree).filter((e) => e.type === "TableSwitchRow");
+  assert.deepEqual(switches.map((e) => e.props.label), ["Block tracking", "Start notice", "Block crash reporting"]);
+  switches[0].props.onValueChange(false);
+  assert.equal(w.fushicho.tweaks.list()[0].enabled, false);
+});
+
+test("the plugins page lists plugins with version, author, status and a switch; the switch works", () => {
+  const w = createWorld().loadCore();
+  w.fushicho.plugins.register({ id: "demo", name: "Demo", description: "A demo", version: "1.2.3", authors: ["Ann"], start() {} });
+  w.boot();
+  const m = openPage(w, "plugins");
+  const row = byKey(m.tree, "p:demo", "TableRow");
+  assert.equal(row.props.label, "Demo");
+  assert.match(row.props.subLabel, /v1\.2\.3 · by Ann\nA demo\nRunning/);
+  const sw = collectElements(row.props.trailing).find((e) => e.type === "FormSwitch");
+  assert.equal(sw.props.value, true);
+  sw.props.onValueChange(false);
+  assert.equal(w.fushicho.plugins.list()[0].enabled, false);
+});
+
 test("screen with no plugins explains where to put them", () => {
   const w = createWorld().loadCore().boot();
-  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`)[ROUTE].screen.getComponent();
-  const texts = textsOf(render(w.T.React.createElement(Screen, null)));
-  assert.ok(texts.some((t) => /No plugins yet\. Put \.js files in \/data\/user\/0\/com\.discord\/files\/fushicho\/plugins/.test(t)), texts.join("|"));
+  const labels = labelsOf(openPage(w, "plugins").tree);
+  assert.ok(labels.some((t) => /Put \.js files in \/data\/user\/0\/com\.discord\/files\/fushicho\/plugins/.test(t)), labels.join("|"));
 });
 
 test("error boundary shows an error instead of crashing Discord's navigator", () => {
@@ -129,14 +155,14 @@ test("settings stay available in safe mode", () => {
   const w = createWorld({ native: { ...JSON.parse(JSON.stringify(createWorldNative())), safeModeReason: "crash-loop" } }).loadCore().boot();
   const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
   assert.ok(config[ROUTE]);
-  const texts = textsOf(render(w.T.React.createElement(config[ROUTE].screen.getComponent(), null)));
+  const texts = labelsOf(openPage(w).tree);
   assert.ok(texts.some((t) => /On because Discord kept crashing/.test(t)), texts.join("|"));
 });
 
 test("settings explain config-unreadable safe mode", () => {
   const w = createWorld({ native: { ...createWorldNative(), safeModeReason: "config-unreadable" } }).loadCore().boot();
   const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
-  const texts = textsOf(render(w.T.React.createElement(config[ROUTE].screen.getComponent(), null)));
+  const texts = labelsOf(openPage(w).tree);
   assert.ok(texts.some((t) => /config file could not be read/.test(t)), texts.join("|"));
 });
 
@@ -152,14 +178,13 @@ function createWorldNative() {
 }
 
 function pressByKey(tree, key) {
-  const el = collectElements(tree).find((e) => e.type === "Pressable" && e.props.key === key);
+  const el = collectElements(tree).find((e) => (e.type === "TableRow" || e.type === "Pressable") && e.props.key === key);
   assert.ok(el, "no button " + key);
   el.props.onPress();
 }
 
 function settingsTree(w) {
-  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`)[ROUTE].screen.getComponent();
-  return render(w.T.React.createElement(Screen, null));
+  return openPage(w, "logs").tree;
 }
 
 test("Share loader log sends the file's text through Android's share sheet", async () => {

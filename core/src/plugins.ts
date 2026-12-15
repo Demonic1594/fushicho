@@ -18,6 +18,8 @@ export interface PluginDef {
   description?: string;
   version?: string;
   authors?: string[];
+  /** Settings page shown in Settings > Fushicho > Plugins (see ui/pages.ts). */
+  settings?: unknown;
   start(api: any): unknown;
   stop?(): unknown;
 }
@@ -31,6 +33,8 @@ export interface PluginInfo {
   enabled: boolean;
   running: boolean;
   error: string | null;
+  /** True when the plugin has a settings page (static or defined at run time). */
+  hasSettings: boolean;
 }
 
 interface Entry {
@@ -39,6 +43,8 @@ interface Entry {
   error: string | null;
   scope: Scope | null;
   generation: number;
+  /** Page set with api.settings.define(); wins over def.settings while set. */
+  runtimeSettings: unknown;
 }
 
 export interface PluginsApi {
@@ -54,6 +60,12 @@ export interface PluginsInternals {
   api: PluginsApi;
   startAll(): void;
   stopAll(): void;
+  /** The plugin's settings page definition (unchecked), or undefined. */
+  settingsOf(id: string): unknown;
+  /** Sets (or with undefined clears) the page defined at run time. */
+  setRuntimeSettings(id: string, page: unknown): void;
+  /** Stops and starts a running plugin again. */
+  restart(id: string): boolean;
 }
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -159,7 +171,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
       log.warn("plugin " + def.id + " is already registered; ignoring the second copy");
       return false;
     }
-    entries.set(def.id, { def: def, running: false, error: null, scope: null, generation: 0 });
+    entries.set(def.id, { def: def, running: false, error: null, scope: null, generation: 0, runtimeSettings: undefined });
     log.debug("registered plugin " + def.id);
     if (host.isReady() && !host.isSafeMode() && !host.config.pluginDisabled(def.id)) start(def.id);
     return true;
@@ -177,6 +189,19 @@ export function createPlugins(host: PluginHost): PluginsInternals {
     return true;
   }
 
+  function settingsOf(id: string): unknown {
+    const entry = entries.get(id);
+    if (!entry) return undefined;
+    if (entry.runtimeSettings !== undefined) return entry.runtimeSettings;
+    let s: unknown;
+    try {
+      s = entry.def.settings;
+    } catch (_) {
+      s = undefined;
+    }
+    return s;
+  }
+
   function list(): PluginInfo[] {
     const out: PluginInfo[] = [];
     entries.forEach(function (entry, id) {
@@ -190,6 +215,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
         enabled: !host.config.pluginDisabled(id),
         running: entry.running,
         error: entry.error,
+        hasSettings: settingsOf(id) != null,
       });
     });
     return out;
@@ -211,6 +237,17 @@ export function createPlugins(host: PluginHost): PluginsInternals {
     },
     stopAll: function () {
       entries.forEach(function (_e, id) { stop(id); });
+    },
+    settingsOf: settingsOf,
+    setRuntimeSettings: function (id, page) {
+      const entry = entries.get(id);
+      if (entry) entry.runtimeSettings = page;
+    },
+    restart: function (id) {
+      const entry = entries.get(id);
+      if (!entry || !entry.running) return false;
+      stop(id);
+      return start(id);
     },
   };
 }

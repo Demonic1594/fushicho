@@ -284,10 +284,36 @@
       if (children.length) p.children = children.length === 1 ? children[0] : children;
       return { $$typeof: "react.element", type: el.type, props: p };
     },
+    // With a hook context (set by the test renderer, helpers/harness.mjs)
+    // state and effects persist between renders of the same component;
+    // without one, useState returns the initial value and effects never run.
     useState: function (initial) {
-      return [initial, function () { T.stateUpdates = (T.stateUpdates || 0) + 1; }];
+      var ctx = T.hookCtx;
+      if (!ctx) return [initial, function () { T.stateUpdates = (T.stateUpdates || 0) + 1; }];
+      var store = ctx.store;
+      var idx = ctx.i++;
+      if (!(idx in store)) store[idx] = { value: typeof initial === "function" ? initial() : initial };
+      var slot = store[idx];
+      return [slot.value, function (v) {
+        slot.value = typeof v === "function" ? v(slot.value) : v;
+        T.stateUpdates = (T.stateUpdates || 0) + 1;
+      }];
     },
-    useEffect: function () {},
+    useEffect: function (fn, deps) {
+      var ctx = T.hookCtx;
+      if (!ctx) return;
+      var idx = ctx.i++;
+      var prev = ctx.store[idx];
+      var changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length ||
+        deps.some(function (d, i) { return d !== prev.deps[i]; });
+      if (!changed) return;
+      var slot = ctx.store[idx] = { deps: deps, cleanup: prev ? prev.cleanup : undefined };
+      ctx.effects.push(function () {
+        if (typeof slot.cleanup === "function") slot.cleanup();
+        var c = fn();
+        slot.cleanup = typeof c === "function" ? c : undefined;
+      });
+    },
     memo: function (c) { return { $$typeof: "react.memo", type: c }; },
   };
 })();

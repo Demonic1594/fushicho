@@ -21,6 +21,8 @@ import { createTweaks, type TweakContext } from "./tweaks/index";
 import { createNativeTweaks } from "./tweaks/native";
 import { createNoTrack } from "./tweaks/noTrack";
 import { createStartNotice } from "./tweaks/startNotice";
+import { normalizePage, valueFor } from "./ui/pages";
+import { pluginPageId } from "./ui/screens";
 import { createSettingsUi } from "./ui/settings";
 import { createToast } from "./ui/toast";
 import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
@@ -218,6 +220,7 @@ function main(): void {
       const scope = makeScope("plugin " + id);
       let alive = true;
       scope.onDispose(function () { alive = false; });
+      const storage = createStorage(config, id);
       const scoped = {
         id: id,
         version: VERSION,
@@ -242,7 +245,8 @@ function main(): void {
         patcher: Object.freeze(scope.patcher),
         plugins: api.plugins,
         tweaks: api.tweaks,
-        storage: Object.freeze(createStorage(config, id)),
+        storage: Object.freeze(storage),
+        settings: Object.freeze(makePluginSettings(id, scope, storage)),
         bridge: api.bridge,
         ui: api.ui,
         app: api.app,
@@ -250,6 +254,39 @@ function main(): void {
       return { api: Object.freeze(scoped), scope: scope };
     },
   });
+
+  // `api.settings`: the plugin's settings page and its values (ui/pages.ts).
+  function currentPage(id: string) {
+    const raw = plugins.settingsOf(id);
+    return raw == null ? null : normalizePage(raw, id);
+  }
+  function makePluginSettings(id: string, scope: { onDispose(fn: () => void): void }, storage: ReturnType<typeof createStorage>) {
+    return {
+      /** Replaces the plugin's settings page until it stops; returns the problems found (empty when fine). */
+      define: function (page: unknown): string[] {
+        if (page === null || typeof page !== "object") throw new TypeError("settings.define needs a page object like { title, items: [...] }");
+        const checked = normalizePage(page, id);
+        if (checked.errors.length) log.warn("plugin " + id + ": problems in its settings page: " + checked.errors.join("; "));
+        plugins.setRuntimeSettings(id, page);
+        scope.onDispose(function () {
+          if (plugins.settingsOf(id) === page) plugins.setRuntimeSettings(id, undefined);
+        });
+        return checked.errors.slice();
+      },
+      /** The value of a setting: stored, else its default from the settings page. */
+      get: function (key: string): any {
+        return valueFor(currentPage(id), storage, key);
+      },
+      set: function (key: string, value: unknown): void {
+        storage.set(key, value);
+      },
+      /** Opens this plugin's page in Settings > Fushicho, or one of its sub pages ("a/b"). */
+      open: function (subPage?: string): boolean {
+        const path = typeof subPage === "string" && subPage ? subPage.split("/") : [];
+        return settings.openSettings(pluginPageId(id, path));
+      },
+    };
+  }
 
   // ---------------------------------------------------------------- app
   function setSafeMode(on: boolean): void {
@@ -335,6 +372,8 @@ function main(): void {
         pluginsPath: native.paths.plugins,
         plugins: plugins.api.list(),
         tweaks: tweaks.api.list(),
+        moduleCount: metro.moduleCount,
+        pathCount: metro.pathCount,
       };
     },
     setSafeMode: setSafeMode,
@@ -342,6 +381,11 @@ function main(): void {
     setPlugin: function (id, on) { plugins.api.setEnabled(id, on); },
     restart: restart,
     shareLog: shareLog,
+    pluginSettings: plugins.settingsOf,
+    pluginStorage: function (id) { return createStorage(config, id); },
+    restartPlugin: plugins.restart,
+    recentLog: recentLog,
+    toast: toast,
   });
 
   // ---------------------------------------------------------------- app.info

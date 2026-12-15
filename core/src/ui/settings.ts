@@ -1,9 +1,8 @@
-import type { Logger } from "../logger";
 import type { Metro } from "../metro";
-import type { PluginInfo } from "../plugins";
 import type { Scope } from "../scope";
-import type { TweakInfo } from "../tweaks/index";
 import { later } from "../util";
+import { createKit } from "./kit";
+import { createScreens, parsePageId, TITLE, type ScreenDeps, type SettingsSnapshot } from "./screens";
 
 /**
  * "Fushicho" entry in Discord's settings, plus `openSettings()`.
@@ -19,6 +18,10 @@ import { later } from "../util";
  *    tree holding `sections: [{ label, settings: [keys] }]`. We add a section
  *    with our key after the one that contains "ACCOUNT".
  *  - `getRootNavigationRef()` (found by that prop) can navigate to our route.
+ *  - The row's `IconComponent` returns `<TableRow.Icon .../>` with the flame
+ *    (Discord's own fire icon if this build has one, else ours; see kit.ts).
+ *  - A second route, PAGE_ROUTE, carries every sub page; screens push it
+ *    with React Navigation's `navigation.push` (see screens.ts).
  * Every step is optional and checked: if a step doesn't match this Discord
  * build we log it and leave Discord's UI as it is. The section is only added
  * when our row config is in place, so Discord never sees an unknown key.
@@ -27,44 +30,17 @@ import { later } from "../util";
  */
 
 export const ROUTE = "FUSHICHO_SETTINGS";
+/** Route of every sub page (Plugins, a plugin's page, ...); the page id is a route param. */
+export const PAGE_ROUTE = "FUSHICHO_SETTINGS_PAGE";
 const RENDERER_KEY = "SETTING_RENDERER_CONFIG";
-const TITLE = "Fushicho";
 // Source paths Discord's modules report (see metro.waitForPath).
 const OVERVIEW_PATH = "modules/user_settings/overview/native/SettingsOverviewScreen.tsx";
 
-const COLORS = {
-  bg: "#1e1f22",
-  card: "#2b2d31",
-  text: "#f2f3f5",
-  muted: "#b5bac1",
-  danger: "#f23f43",
-  accent: "#5865f2",
-  ok: "#23a55a",
-};
+export type { SettingsSnapshot };
 
-export interface SettingsSnapshot {
-  version: string;
-  loaderVersion: string | null;
-  discordVersion: string | null;
-  safeMode: boolean;
-  safeModeReason: string | null;
-  bridgeProblem: string | null;
-  pluginsPath: string | null;
-  plugins: PluginInfo[];
-  tweaks: TweakInfo[];
-}
-
-export interface SettingsDeps {
+export interface SettingsDeps extends ScreenDeps {
   metro: Metro;
-  log: Logger;
   scope: Scope;
-  snapshot(): SettingsSnapshot;
-  setSafeMode(on: boolean): void;
-  setTweak(id: string, on: boolean): void;
-  setPlugin(id: string, on: boolean): void;
-  restart(): void;
-  /** Shares (or copies) one of Fushicho's log files: "loader" or "core". */
-  shareLog?(which: "loader" | "core"): void;
 }
 
 export function createSettingsUi(deps: SettingsDeps) {
@@ -75,109 +51,34 @@ export function createSettingsUi(deps: SettingsDeps) {
   let createListPatched = false;
   let sectionShown = false;
   let installed = false;
-  let Screen: any = null;
 
   function react(): any {
     return metro.find(metro.filters.byProps("createElement", "useState", "Component"));
   }
 
-  function rn(): any {
-    return metro.find(metro.filters.byProps("View", "Text", "ScrollView", "Switch"));
+  const getKit = createKit(metro, log);
+  const screens = createScreens(deps, getKit, {
+    page: PAGE_ROUTE,
+    canPush: function () { return rowInstalled; },
+  });
+  function getScreen(): any {
+    return screens.getScreen();
   }
 
-  // ------------------------------------------------------------ the screen
-  function buildScreen(): any {
-    const React = react();
-    const RN = rn();
-    if (!React || !RN) {
-      log.warn("settings: React or React Native not found; can't build the screen");
+  // The row's icon: Discord renders IconComponent in the row's icon slot.
+  // A failing icon renders nothing instead of breaking Discord's list.
+  let iconFailed = false;
+  function FushichoIcon(): any {
+    if (iconFailed) return null;
+    try {
+      const k = getKit();
+      if (!k) return null;
+      return k.h(k.Boundary, { quiet: true, what: "Fushicho's settings icon" }, k.flameRowIcon());
+    } catch (e) {
+      iconFailed = true;
+      log.warn("settings: the row icon failed, showing none:", e);
       return null;
     }
-    const h = React.createElement;
-    const Touchable = RN.Pressable || RN.TouchableOpacity;
-
-    function Boundary(this: any, props: any) {
-      React.Component.call(this, props);
-      this.state = { error: null };
-    }
-    Boundary.prototype = Object.create(React.Component.prototype);
-    Boundary.prototype.constructor = Boundary;
-    (Boundary as any).getDerivedStateFromError = function (error: unknown) { return { error: error }; };
-    Boundary.prototype.componentDidCatch = function (error: unknown) { log.error("settings screen crashed:", error); };
-    Boundary.prototype.render = function () {
-      if (!this.state.error) return this.props.children;
-      return h(RN.View, { style: { flex: 1, padding: 16, backgroundColor: COLORS.bg } },
-        h(RN.Text, { style: { color: COLORS.danger } }, "The Fushicho screen failed to render: " + String(this.state.error)));
-    };
-
-    function label(text: string, style?: any) {
-      return h(RN.Text, { style: [{ color: COLORS.text, fontSize: 16 }, style] }, text);
-    }
-    function sub(text: string, color?: string) {
-      return text ? h(RN.Text, { style: { color: color || COLORS.muted, fontSize: 13, marginTop: 2 } }, text) : null;
-    }
-    function card(title: string, children: any[]) {
-      return h(RN.View, { key: title, style: { marginBottom: 20 } },
-        h(RN.Text, { style: { color: COLORS.muted, fontSize: 12, fontWeight: "bold", marginBottom: 6 } }, title.toUpperCase()),
-        h(RN.View, { style: { backgroundColor: COLORS.card, borderRadius: 12, overflow: "hidden" } }, children));
-    }
-    function switchRow(key: string, title: string, note: string, value: boolean, onChange: (v: boolean) => void, noteColor?: string, disabled?: boolean) {
-      return h(RN.View, { key: key, style: { flexDirection: "row", alignItems: "center", padding: 14 } },
-        h(RN.View, { style: { flex: 1, paddingRight: 12 } }, label(title), sub(note, noteColor)),
-        h(RN.Switch, { value: value, onValueChange: onChange, disabled: !!disabled }));
-    }
-    function button(key: string, text: string, onPress: () => void, color?: string) {
-      return h(Touchable, { key: key, onPress: onPress, accessibilityRole: "button", style: { padding: 14 } },
-        label(text, { color: color || COLORS.accent, fontWeight: "bold" }));
-    }
-
-    function Content() {
-      const state = React.useState(0);
-      const rerender = function () { state[1](function (n: number) { return n + 1; }); };
-      const s = deps.snapshot();
-      const status = [
-        "Core " + s.version + (s.loaderVersion ? " · loader " + s.loaderVersion : ""),
-        s.discordVersion ? "Discord " + s.discordVersion : "",
-        s.bridgeProblem ? "Settings can't be saved: " + s.bridgeProblem : "",
-      ].filter(Boolean).join("\n");
-
-      const safeNote = s.safeMode
-        ? (s.safeModeReason === "crash-loop" ? "On because Discord kept crashing. "
-          : s.safeModeReason === "config-unreadable" ? "On for this start because Fushicho's config file could not be read; restart Discord to try again. "
-          : "On. ") + "Plugins and tweaks are off."
-        : "Turns plugins and tweaks off.";
-
-      const tweakRows = s.tweaks.length ? s.tweaks.map(function (t) {
-        const note = t.error ? "Error: " + t.error : [t.description, t.status].filter(Boolean).join("\n");
-        return switchRow("t:" + t.id, t.name, note, t.enabled, function (v) { deps.setTweak(t.id, v); rerender(); }, t.error ? COLORS.danger : undefined);
-      }) : [h(RN.View, { key: "none", style: { padding: 14 } }, sub("No tweaks."))];
-
-      const pluginRows = s.plugins.length ? s.plugins.map(function (p) {
-        const note = p.error ? "Error: " + p.error : [p.description, p.version ? "v" + p.version : ""].filter(Boolean).join(" · ");
-        return switchRow("p:" + p.id, p.name, note, p.enabled, function (v) { deps.setPlugin(p.id, v); rerender(); }, p.error ? COLORS.danger : undefined);
-      }) : [h(RN.View, { key: "none", style: { padding: 14 } },
-        sub("No plugins yet. Put .js files in " + (s.pluginsPath || "Discord's files/fushicho/plugins folder") + " and restart Discord."))];
-
-      return h(RN.ScrollView, { style: { flex: 1, backgroundColor: COLORS.bg }, contentContainerStyle: { padding: 16 } },
-        h(RN.View, { style: { marginBottom: 20 } }, label(TITLE, { fontSize: 22, fontWeight: "bold" }), sub(status, s.bridgeProblem ? COLORS.danger : undefined)),
-        card("Safe mode", [switchRow("safe", "Safe mode", safeNote, s.safeMode, function (v) { deps.setSafeMode(v); rerender(); }, s.safeMode ? COLORS.danger : undefined)]),
-        card("Tweaks", tweakRows),
-        card("Plugins", pluginRows),
-        card("Logs", deps.shareLog ? [
-          button("log-loader", "Share loader log", function () { deps.shareLog!("loader"); }),
-          button("log-core", "Share core log", function () { deps.shareLog!("core"); }),
-        ] : [h(RN.View, { key: "none", style: { padding: 14 } }, sub("Not available."))]),
-        card("App", [button("restart", "Restart Discord", deps.restart)]));
-    }
-
-    return function FushichoSettingsScreen() {
-      return h(Boundary, null, h(Content, null));
-    };
-  }
-
-  function getScreen(): any {
-    if (!Screen) Screen = buildScreen();
-    return Screen;
   }
 
   // ------------------------------------------------------------ the row
@@ -187,7 +88,26 @@ export function createSettingsUi(deps: SettingsDeps) {
     // Discord renamed title to useTitle (a hook) in 2026; both are given.
     title: function () { return TITLE; },
     useTitle: function () { return TITLE; },
+    IconComponent: FushichoIcon,
+    // How many plugins are installed, at the row's end like Discord's own values.
+    useTrailing: function () {
+      try {
+        const n = deps.snapshot().plugins.length;
+        return n ? n + (n === 1 ? " plugin" : " plugins") : undefined;
+      } catch (_) {
+        return undefined;
+      }
+    },
     screen: { route: ROUTE, getComponent: function () { return getScreen(); } },
+  };
+  // Sub pages are pushed on this route; it is never shown in a list or search.
+  const pageRow = {
+    type: "route",
+    parent: ROUTE,
+    unsearchable: true,
+    title: function () { return TITLE; },
+    useTitle: function () { return TITLE; },
+    screen: { route: PAGE_ROUTE, getComponent: function () { return getScreen(); } },
   };
 
   function installRow(mod: any): void {
@@ -207,6 +127,7 @@ export function createSettingsUi(deps: SettingsDeps) {
       const out: any = {};
       Object.keys(base).forEach(function (k) { out[k] = base[k]; });
       out[ROUTE] = row;
+      out[PAGE_ROUTE] = pageRow;
       return out;
     };
     if (!original.configurable) {
@@ -475,13 +396,18 @@ export function createSettingsUi(deps: SettingsDeps) {
   }
 
   // ------------------------------------------------------------ open
-  function openSettings(): boolean {
+  /** Opens Settings > Fushicho, or one of its pages (see screens.ts for page ids). */
+  function openSettings(page?: unknown): boolean {
+    if (page !== undefined && page !== null && !parsePageId(page)) {
+      throw new TypeError("openSettings: unknown page " + JSON.stringify(page) + " (use \"plugins\", \"plugin:<id>\", \"tweaks\", \"logs\" or \"about\")");
+    }
     if (rowInstalled) {
       try {
         const nav = metro.find(metro.filters.byProps("getRootNavigationRef"));
         const ref = nav && nav.getRootNavigationRef();
         if (ref && typeof ref.navigate === "function" && (typeof ref.isReady !== "function" || ref.isReady())) {
-          ref.navigate(ROUTE);
+          if (typeof page === "string" && page !== "main") ref.navigate(ROUTE, { fushichoPage: page });
+          else ref.navigate(ROUTE);
           return true;
         }
       } catch (e) {

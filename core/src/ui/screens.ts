@@ -1,0 +1,518 @@
+import type { Logger } from "../logger";
+import type { PluginInfo } from "../plugins";
+import type { Storage } from "../storage";
+import type { TweakInfo } from "../tweaks/index";
+import { errorMessage } from "../util";
+import type { Kit } from "./kit";
+import { normalizePage, PAGE_ID_RE, renderPage, subPage, valueItems, type Page, type PageEnv } from "./pages";
+
+/**
+ * The screens behind Settings > Fushicho.
+ *
+ * Every page has an id: "main", "plugins", "tweaks", "logs", "about",
+ * "plugin:<id>" and "plugin:<id>:<page>/<sub page>/..." for a plugin's
+ * settings. Opening a page pushes a new screen on Discord's navigation stack
+ * (React Navigation's `navigation.push` with our second route), so Android's
+ * back gesture and the header's back arrow work like in Discord's own
+ * settings. When that isn't possible (no navigation object, or the push
+ * throws) the screen keeps its own stack instead and shows a Back row, and
+ * Android's back button pops it.
+ */
+
+export interface SettingsSnapshot {
+  version: string;
+  loaderVersion: string | null;
+  discordVersion: string | null;
+  safeMode: boolean;
+  safeModeReason: string | null;
+  bridgeProblem: string | null;
+  pluginsPath: string | null;
+  plugins: PluginInfo[];
+  tweaks: TweakInfo[];
+  moduleCount?: number;
+  pathCount?: number;
+}
+
+export interface ScreenDeps {
+  log: Logger;
+  snapshot(): SettingsSnapshot;
+  setSafeMode(on: boolean): void;
+  setTweak(id: string, on: boolean): void;
+  setPlugin(id: string, on: boolean): void;
+  restart(): void;
+  shareLog?(which: "loader" | "core"): void;
+  /** A plugin's settings page definition (unchecked), or undefined. */
+  pluginSettings?(id: string): unknown;
+  /** The storage a plugin's settings are saved in. */
+  pluginStorage?(id: string): Storage;
+  restartPlugin?(id: string): boolean;
+  recentLog?(): string[];
+  toast?(text: string): void;
+}
+
+export const TITLE = "Fushicho";
+const PLUGIN_PAGE_RE = /^plugin:([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?::(.+))?$/;
+const FIXED_PAGES = ["main", "plugins", "tweaks", "logs", "about"];
+const RECENT_LINES = 80;
+
+export interface PageRef {
+  kind: string;
+  pluginId: string;
+  path: string[];
+}
+
+/** Parses a page id; null when it isn't one. */
+export function parsePageId(id: unknown): PageRef | null {
+  if (typeof id !== "string") return null;
+  if (FIXED_PAGES.indexOf(id) !== -1) return { kind: id, pluginId: "", path: [] };
+  const m = PLUGIN_PAGE_RE.exec(id);
+  if (!m) return null;
+  const path = m[2] === undefined ? [] : m[2].split("/");
+  for (let i = 0; i < path.length; i++) if (!PAGE_ID_RE.test(path[i])) return null;
+  return { kind: "plugin", pluginId: m[1], path: path };
+}
+
+export function pluginPageId(pluginId: string, path: string[]): string {
+  return "plugin:" + pluginId + (path.length ? ":" + path.join("/") : "");
+}
+
+function statusOf(p: PluginInfo, safeMode: boolean): { text: string; failed: boolean } {
+  if (p.error) return { text: "Failed: " + p.error, failed: true };
+  if (!p.enabled) return { text: "Off", failed: false };
+  if (p.running) return { text: "Running", failed: false };
+  return { text: safeMode ? "Not running: safe mode is on" : "Not running yet", failed: false };
+}
+
+function plural(n: number, word: string): string {
+  return n + " " + word + (n === 1 ? "" : "s");
+}
+
+export function pluginSummary(plugins: PluginInfo[]): string {
+  const running = plugins.filter(function (p) { return p.running; }).length;
+  const failed = plugins.filter(function (p) { return !!p.error; }).length;
+  return [plural(plugins.length, "plugin"), running + " running", failed ? failed + " failed" : ""].filter(Boolean).join(" · ");
+}
+
+interface Nav {
+  open(id: string): void;
+  back(): void;
+  rerender(): void;
+  /** The title of the page below this one in the in-screen stack, when there is one. */
+  backTo: string | null;
+}
+
+export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes: { page: string; canPush(): boolean }) {
+  const log = deps.log;
+  const warnedPages: Record<string, true> = {};
+  let pushWarned = false;
+
+  function toast(text: string): void {
+    if (deps.toast) deps.toast(text);
+  }
+
+  function pluginInfo(id: string): PluginInfo | null {
+    const list = deps.snapshot().plugins;
+    for (let i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+
+  function pluginPage(id: string, info: PluginInfo | null): Page | null {
+    if (!deps.pluginSettings) return null;
+    let raw: unknown;
+    try {
+      raw = deps.pluginSettings(id);
+    } catch (e) {
+      raw = undefined;
+      log.warn("reading " + id + "'s settings failed:", errorMessage(e));
+    }
+    if (raw == null) return null;
+    const page = normalizePage(raw, info ? info.name : id);
+    if (page.errors.length && !warnedPages[id]) {
+      warnedPages[id] = true;
+      log.warn("plugin " + id + " has " + plural(page.errors.length, "problem") + " in its settings: " + page.errors.join("; "));
+    }
+    return page;
+  }
+
+  /** The title of a page, for headers and the in-screen Back row. */
+  function titleOf(id: string): string {
+    const ref = parsePageId(id);
+    if (!ref) return "Not found";
+    switch (ref.kind) {
+      case "main": return TITLE;
+      case "plugins": return "Plugins";
+      case "tweaks": return "Tweaks";
+      case "logs": return "Logs";
+      case "about": return "About";
+    }
+    const info = pluginInfo(ref.pluginId);
+    const name = info ? info.name : ref.pluginId;
+    if (!ref.path.length) return name;
+    const root = pluginPage(ref.pluginId, info);
+    const sub = root && subPage(root, ref.path);
+    return sub ? sub.title : name;
+  }
+
+  // ------------------------------------------------------------ pages
+  function makePages(k: Kit) {
+    const h = k.h;
+    const React = k.React;
+
+    function backRow(nav: Nav): any {
+      if (!nav.backTo) return null;
+      return k.group("back", undefined, [k.row({ key: "back", label: "Back", subLabel: "To " + nav.backTo, icon: k.icon("ArrowLargeLeftIcon"), onPress: nav.back })]);
+    }
+
+    function header(s: SettingsSnapshot): any {
+      const lines = [
+        "Core " + s.version + (s.loaderVersion ? " · loader " + s.loaderVersion : ""),
+        s.discordVersion ? "Discord " + s.discordVersion : "",
+      ].filter(Boolean).join("\n");
+      return k.block("head", [
+        h(k.RN.View, { key: "row", style: { flexDirection: "row", alignItems: "center" } },
+          h(k.RN.View, { style: { marginRight: 12 } }, k.flame(40)),
+          h(k.RN.View, { style: { flex: 1 } },
+            k.text(TITLE, "title", "t"),
+            k.text(lines, "muted", "v"),
+            s.bridgeProblem ? k.text("Settings can't be saved: " + s.bridgeProblem, "danger", "b") : null)),
+      ]);
+    }
+
+    function safeModeNote(s: SettingsSnapshot): string {
+      if (!s.safeMode) return "Turns plugins and tweaks off.";
+      return (s.safeModeReason === "crash-loop" ? "On because Discord kept crashing. "
+        : s.safeModeReason === "config-unreadable" ? "On for this start because Fushicho's config file could not be read; restart Discord to try again. "
+        : "On. ") + "Plugins and tweaks are off.";
+    }
+
+    function MainPage(props: { nav: Nav }) {
+      const nav = props.nav;
+      const s = deps.snapshot();
+      const tweaksOn = s.tweaks.filter(function (t) { return t.enabled; }).length;
+      const failed = s.plugins.some(function (p) { return !!p.error; });
+      return k.page([
+        backRow(nav),
+        k.group("plugins", "Plugins", [
+          k.row({
+            key: "plugins", label: "Plugins", subLabel: s.plugins.length ? pluginSummary(s.plugins) : "None installed yet",
+            icon: k.icon(failed ? "CircleErrorIcon" : "PuzzlePieceIcon"), arrow: true, onPress: function () { nav.open("plugins"); },
+          }),
+        ]),
+        k.group("tweaks", "Tweaks", [
+          k.switchRow({
+            key: "safe", label: "Safe mode", subLabel: safeModeNote(s), icon: k.icon("ShieldIcon"), value: s.safeMode,
+            onValueChange: function (v) { deps.setSafeMode(v); nav.rerender(); },
+          }),
+          k.row({
+            key: "tweaks", label: "Tweaks", subLabel: tweaksOn + " of " + s.tweaks.length + " on" + (s.safeMode ? " (off in safe mode)" : ""),
+            icon: k.icon("WrenchIcon"), arrow: true, onPress: function () { nav.open("tweaks"); },
+          }),
+        ]),
+        k.group("logs", "Logs", [
+          k.row({ key: "logs", label: "Logs", subLabel: "Share or read Fushicho's logs", icon: k.icon("FileIcon"), arrow: true, onPress: function () { nav.open("logs"); } }),
+        ]),
+        k.group("about", "About", [
+          k.row({ key: "about", label: "About", subLabel: "Versions and what Fushicho found in this Discord", icon: k.icon("CircleInformationIcon"), arrow: true, onPress: function () { nav.open("about"); } }),
+          k.row({ key: "restart", label: "Restart Discord", icon: k.icon("RetryIcon"), onPress: deps.restart }),
+        ]),
+      ].filter(Boolean), header(s));
+    }
+
+    function PluginsPage(props: { nav: Nav }) {
+      const nav = props.nav;
+      const q = React.useState("");
+      const query: string = typeof q[0] === "string" ? q[0] : "";
+      const s = deps.snapshot();
+      const needle = query.trim().toLowerCase();
+      const shown = s.plugins.filter(function (p) {
+        if (!needle) return true;
+        return [p.name, p.id, p.description, p.authors.join(" ")].join("\n").toLowerCase().indexOf(needle) !== -1;
+      });
+      const rows = shown.map(function (p) {
+        const st = statusOf(p, s.safeMode);
+        const meta = [p.version ? "v" + p.version : "", p.authors.length ? "by " + p.authors.join(", ") : ""].filter(Boolean).join(" · ");
+        return k.row({
+          key: "p:" + p.id,
+          label: p.name,
+          subLabel: [meta, p.description, st.text].filter(Boolean).join("\n"),
+          icon: k.icon(st.failed ? "CircleErrorIcon" : "PuzzlePieceIcon", st.failed ? "danger" : undefined),
+          trailing: k.switch_(p.enabled, function (v) { deps.setPlugin(p.id, v); nav.rerender(); }, false, "sw"),
+          onPress: function () { nav.open(pluginPageId(p.id, [])); },
+        });
+      });
+      const parts: any[] = [backRow(nav)];
+      if (s.plugins.length) {
+        parts.push(k.field({ key: "search", label: "Search", value: query, placeholder: "Name, author or description", search: true, onChange: function (v) { q[1](typeof v === "string" ? v : ""); } }));
+        parts.push(k.block("summary", [k.text(pluginSummary(s.plugins) + (s.safeMode ? " · safe mode is on" : ""), "muted")]));
+        parts.push(k.group("list", "Installed", rows.length ? rows : [k.row({ key: "none", label: "No plugin matches \"" + query.trim() + "\"" })]));
+      } else {
+        parts.push(k.group("list", "Installed", [k.row({
+          key: "none", label: "No plugins yet",
+          subLabel: "Put .js files in " + (s.pluginsPath || "Discord's files/fushicho/plugins folder") + " and restart Discord.",
+        })]));
+      }
+      return k.page(parts.filter(Boolean));
+    }
+
+    function PluginPage(props: { nav: Nav; pluginId: string; path: string[] }) {
+      const nav = props.nav;
+      const id = props.pluginId;
+      const s = deps.snapshot();
+      const info = pluginInfo(id);
+      if (!info) {
+        return k.page([backRow(nav), k.group("missing", undefined, [k.row({ key: "missing", label: "Plugin \"" + id + "\" is not installed", subLabel: "It may have been removed. Restart Discord after adding it again." })])].filter(Boolean));
+      }
+      const root = pluginPage(id, info);
+      const storage = deps.pluginStorage ? deps.pluginStorage(id) : null;
+      const env: PageEnv | null = root && storage ? {
+        pluginId: id, storage: storage, root: root, path: props.path, log: log,
+        open: function (path) { nav.open(pluginPageId(id, path)); },
+        rerender: nav.rerender,
+        toast: toast,
+      } : null;
+
+      if (props.path.length) {
+        const sub = root && subPage(root, props.path);
+        if (!sub || !env) return k.page([backRow(nav), k.group("missing", undefined, [k.row({ key: "missing", label: "This settings page doesn't exist any more" })])].filter(Boolean));
+        return k.page([backRow(nav)].concat(renderPage(k, sub, env)).filter(Boolean));
+      }
+
+      const st = statusOf(info, s.safeMode);
+      const meta = [info.version ? "Version " + info.version : "", info.authors.length ? "By " + info.authors.join(", ") : ""].filter(Boolean).join(" · ");
+      const parts: any[] = [backRow(nav)];
+      parts.push(k.block("head", [
+        k.text(info.name, "title", "n"),
+        meta ? k.text(meta, "muted", "m") : null,
+        info.description ? k.text(info.description, "body", "d") : null,
+        k.text("ID: " + info.id, "muted", "id"),
+      ]));
+      const status = [
+        k.switchRow({
+          key: "enabled", label: "Enabled", subLabel: s.safeMode ? "Safe mode is on: plugins don't run until you turn it off." : undefined,
+          icon: k.icon("PuzzlePieceIcon"), value: info.enabled, onValueChange: function (v) { deps.setPlugin(id, v); nav.rerender(); },
+        }),
+        k.row({ key: "status", label: "Status", subLabel: st.text, icon: k.icon(st.failed ? "CircleErrorIcon" : "CircleInformationIcon", st.failed ? "danger" : undefined), danger: st.failed }),
+      ];
+      if (info.running && deps.restartPlugin) {
+        status.push(k.row({
+          key: "restart-plugin", label: "Restart plugin", subLabel: "Stops it and starts it again", icon: k.icon("RetryIcon"),
+          onPress: function () { deps.restartPlugin!(id); nav.rerender(); },
+        }));
+      }
+      parts.push(k.group("status", "Plugin", status));
+      if (root && root.errors.length) {
+        parts.push(k.group("problems", "Problems in this plugin's settings", root.errors.slice(0, 20).map(function (e, i) {
+          return k.row({ key: "e" + i, label: e, danger: true, icon: k.icon("WarningIcon", "danger") });
+        })));
+      }
+      if (root && env && root.items.length) {
+        parts.push.apply(parts, renderPage(k, root, env));
+      } else {
+        parts.push(k.group("settings", "Settings", [k.row({ key: "none", label: "This plugin has no settings" })]));
+      }
+      const keys = root ? valueItems(root).map(function (it) { return it.key; }) : [];
+      if (keys.length && storage) {
+        parts.push(k.group("actions", "Actions", [k.row({
+          key: "reset", label: "Reset settings", subLabel: "Puts all of this plugin's settings back to their defaults", danger: true,
+          icon: k.icon("TrashIcon", "danger"),
+          onPress: function () {
+            const reset = function () {
+              keys.forEach(function (key) {
+                try {
+                  storage.remove(key);
+                } catch (e) {
+                  log.warn("resetting " + id + "'s setting " + key + " failed:", errorMessage(e));
+                }
+              });
+              log.info("reset the settings of plugin " + id);
+              toast(info.name + ": settings reset");
+              nav.rerender();
+            };
+            if (k.Alert && typeof k.Alert.alert === "function") {
+              k.Alert.alert("Reset " + info.name + "?", "All of its settings go back to their defaults.", [
+                { text: "Cancel", style: "cancel" },
+                { text: "Reset", style: "destructive", onPress: reset },
+              ]);
+            } else {
+              reset();
+            }
+          },
+        })]));
+      }
+      return k.page(parts.filter(Boolean));
+    }
+
+    function TweaksPage(props: { nav: Nav }) {
+      const nav = props.nav;
+      const s = deps.snapshot();
+      const rows = s.tweaks.length ? s.tweaks.map(function (t) {
+        const note = t.error ? "Error: " + t.error : [t.description, t.status].filter(Boolean).join("\n");
+        return k.switchRow({
+          key: "t:" + t.id, label: t.name, subLabel: note || undefined, value: t.enabled,
+          onValueChange: function (v) { deps.setTweak(t.id, v); nav.rerender(); },
+        });
+      }) : [k.row({ key: "none", label: "No tweaks" })];
+      return k.page([
+        backRow(nav),
+        k.group("tweaks", "Tweaks", rows, s.safeMode ? "Safe mode is on: tweaks stay off until you turn it off." : "Built-in changes to Discord. Each can be turned off on its own."),
+      ].filter(Boolean));
+    }
+
+    function LogsPage(props: { nav: Nav }) {
+      const nav = props.nav;
+      const share = deps.shareLog;
+      const lines = deps.recentLog ? deps.recentLog().slice(-RECENT_LINES) : [];
+      return k.page([
+        backRow(nav),
+        k.group("share", "Share", share ? [
+          k.row({ key: "log-loader", label: "Share loader log", subLabel: "logs/loader.log: the loader's and the core's lines", icon: k.icon("FileIcon"), onPress: function () { share("loader"); } }),
+          k.row({ key: "log-core", label: "Share core log", subLabel: "logs/core.log: the core's recent lines", icon: k.icon("FileIcon"), onPress: function () { share("core"); } }),
+        ] : [k.row({ key: "none", label: "Sharing logs is not available" })]),
+        k.group("recent", "Recent lines", [k.row({ key: "refresh", label: "Refresh", icon: k.icon("RetryIcon"), onPress: nav.rerender })],
+          lines.length ? "The newest " + lines.length + " lines are below." : undefined),
+        lines.length ? k.block("lines", [k.text(lines.join("\n"), "mono")]) : k.block("lines", [k.text("No lines yet.", "muted")]),
+      ].filter(Boolean));
+    }
+
+    function AboutPage(props: { nav: Nav }) {
+      const nav = props.nav;
+      const s = deps.snapshot();
+      const info = function (key: string, label: string, value: string) {
+        return k.row({ key: key, label: label, trailing: undefined, subLabel: value });
+      };
+      return k.page([
+        backRow(nav),
+        k.group("versions", "Versions", [
+          info("core", "Fushicho core", s.version),
+          info("loader", "Loader", s.loaderVersion || "unknown"),
+          info("discord", "Discord", s.discordVersion || "unknown"),
+        ]),
+        k.group("folders", "Folders", [info("plugins-path", "Plugins folder", s.pluginsPath || "unknown")]),
+        k.group("internals", "What Fushicho found", [
+          info("modules", "Discord modules seen", String(s.moduleCount === undefined ? "?" : s.moduleCount) + (s.pathCount ? " (" + s.pathCount + " with paths)" : "")),
+          info("ui", "Settings screens", k.native ? "Drawn with Discord's components" : "Drawn with plain views (Discord's components were not found)"),
+          info("parts", "Discord parts", (k.found.length ? "Found: " + k.found.join(", ") : "None found") + (k.missing.length ? "\nMissing: " + k.missing.join(", ") : "")),
+          info("icon", "Fushicho icon", k.flameRoute()),
+        ]),
+      ].filter(Boolean));
+    }
+
+    return { MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, LogsPage: LogsPage, AboutPage: AboutPage };
+  }
+
+  // ------------------------------------------------------------ the screen
+  let Screen: any = null;
+
+  function build(): any {
+    const kit = getKit();
+    if (!kit) return null;
+    const k: Kit = kit;
+    const React = k.React;
+    const h = k.h;
+    const pages = makePages(k);
+    const N = k.NavigationNative;
+    const useNavigation = N && typeof N.useNavigation === "function" ? N.useNavigation : null;
+
+    function componentFor(id: string): { C: any; props: any } {
+      const ref = parsePageId(id) || { kind: "main", pluginId: "", path: [] };
+      switch (ref.kind) {
+        case "plugins": return { C: pages.PluginsPage, props: {} };
+        case "tweaks": return { C: pages.TweaksPage, props: {} };
+        case "logs": return { C: pages.LogsPage, props: {} };
+        case "about": return { C: pages.AboutPage, props: {} };
+        case "plugin": return { C: pages.PluginPage, props: { pluginId: ref.pluginId, path: ref.path } };
+      }
+      return { C: pages.MainPage, props: {} };
+    }
+
+    function FushichoSettingsScreen(props: any) {
+      // React Navigation passes `navigation` and `route` to screens; the hook is
+      // the fallback. It is called on every render (when it exists) to keep the
+      // hook order stable, and may throw outside a navigator.
+      let hooked: any = null;
+      if (useNavigation) {
+        try {
+          hooked = useNavigation();
+        } catch (_) {
+          hooked = null;
+        }
+      }
+      const navigation = (props && props.navigation) || hooked;
+      const params = props && props.route && props.route.params;
+      const requested = params && typeof params.fushichoPage === "string" && parsePageId(params.fushichoPage) ? params.fushichoPage : "main";
+      const st = React.useState(null);
+      const tick = React.useState(0);
+      let state: { base: string; stack: string[] } = st[0] && st[0].base === requested ? st[0] : { base: requested, stack: [requested] };
+      const pageId = state.stack[state.stack.length - 1];
+      const title = titleOf(pageId);
+
+      const rerender = function () { tick[1](function (n: number) { return n + 1; }); };
+      const setStack = function (stack: string[]) {
+        state = { base: requested, stack: stack };
+        st[1](state);
+      };
+      const back = function () { if (state.stack.length > 1) setStack(state.stack.slice(0, -1)); };
+      const open = function (id: string) {
+        if (!parsePageId(id)) {
+          log.warn("settings: no page " + JSON.stringify(id));
+          return;
+        }
+        if (navigation && typeof navigation.push === "function" && routes.canPush()) {
+          try {
+            navigation.push(routes.page, { fushichoPage: id, title: titleOf(id) });
+            return;
+          } catch (e) {
+            if (!pushWarned) log.warn("settings: opening a page on Discord's navigation failed, using the in-screen stack:", errorMessage(e));
+            pushWarned = true;
+          }
+        }
+        setStack(state.stack.concat([id]));
+      };
+
+      React.useEffect(function () {
+        if (!navigation || typeof navigation.setOptions !== "function") return;
+        try {
+          navigation.setOptions({ title: title });
+        } catch (_) {
+          /* the header keeps Discord's title */
+        }
+      }, [navigation, title]);
+
+      const depth = state.stack.length;
+      React.useEffect(function () {
+        const BH = k.BackHandler;
+        if (depth < 2 || !BH || typeof BH.addEventListener !== "function") return undefined;
+        let sub: any;
+        const onBack = function () { back(); return true; };
+        try {
+          sub = BH.addEventListener("hardwareBackPress", onBack);
+        } catch (_) {
+          return undefined;
+        }
+        return function () {
+          try {
+            if (sub && typeof sub.remove === "function") sub.remove();
+            else if (typeof BH.removeEventListener === "function") BH.removeEventListener("hardwareBackPress", onBack);
+          } catch (_) {
+            /* ignore */
+          }
+        };
+      }, [depth]);
+
+      const nav: Nav = { open: open, back: back, rerender: rerender, backTo: depth > 1 ? titleOf(state.stack[depth - 2]) : null };
+      const target = componentFor(pageId);
+      const pageProps: any = { nav: nav, tick: tick[0] };
+      Object.keys(target.props).forEach(function (key) { pageProps[key] = target.props[key]; });
+      return h(k.Boundary, { key: pageId, what: "The " + title + " page" }, h(target.C, pageProps));
+    }
+    return FushichoSettingsScreen;
+  }
+
+  return {
+    getScreen: function (): any {
+      if (!Screen) Screen = build();
+      return Screen;
+    },
+    titleOf: titleOf,
+  };
+}

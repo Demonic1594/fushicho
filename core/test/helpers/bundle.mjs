@@ -30,6 +30,14 @@ export const IDS = {
   accessibility: 18,
   esmComponent: 19,
   fakeStore: 20,
+  design: 21,
+  tokens: 22,
+  themeStore: 23,
+  navigationNative: 24,
+  assets: 25,
+  svg: 26,
+  fireIcon: 27,
+  formSwitch: 28,
   segmentModule: 100,
 };
 
@@ -55,6 +63,15 @@ const MODULES = {
       get Alert() { return require(${IDS.alert}); },
       get AccessibilityInfo() { return require(${IDS.accessibility}).default; },
       View: "View", Text: "Text", ScrollView: "ScrollView", Switch: "Switch", Pressable: "Pressable",
+      Image: "Image", TextInput: "TextInput", Platform: { OS: "android" },
+      Linking: { openURL: function (url) { (__test.opened || (__test.opened = [])).push(url); return Promise.resolve(true); } },
+      BackHandler: {
+        addEventListener: function (ev, fn) {
+          var list = __test.backHandlers || (__test.backHandlers = []);
+          list.push(fn);
+          return { remove: function () { var i = list.indexOf(fn); if (i !== -1) list.splice(i, 1); } };
+        },
+      },
       get Share() {
         if (__test.options.noShare) return undefined;
         return { share: function (o) { (__test.shared || (__test.shared = [])).push(o); return Promise.resolve({ action: "sharedAction" }); } };
@@ -115,12 +132,72 @@ const MODULES = {
     exports.helper = 1;`,
   [IDS.fakeStore]: `
     module.exports = { getName: function () { throw new Error("not a store"); } };`,
+  // Discord's design system barrel (design/native.tsx): components that render
+  // host elements named after them, so tests can find them in the tree.
+  [IDS.design]: `
+    var React = require(${IDS.react});
+    function host(name) { var c = function (props) { return React.createElement(name, props); }; c.displayName = name; return c; }
+    if (__test.options.noDesign) { module.exports = { unrelated: 1 }; } else {
+      var TableRow = host("TableRow");
+      TableRow.Icon = host("TableRowIcon");
+      module.exports = {
+        TableRow: TableRow, TableRowGroup: host("TableRowGroup"), TableSwitchRow: host("TableSwitchRow"),
+        TableRadioGroup: host("TableRadioGroup"), TableRadioRow: host("TableRadioRow"), Stack: host("Stack"),
+        Text: host("DText"), TextInput: host("DTextInput"), Button: host("Button"),
+      };
+    }`,
+  [IDS.formSwitch]: `
+    var React = require(${IDS.react});
+    module.exports = __test.options.noDesign ? {} : { FormSwitch: function (p) { return React.createElement("FormSwitch", p); } };`,
+  [IDS.tokens]: `
+    function tok(n) { return { token: n }; }
+    module.exports = __test.options.noTokens ? {} : {
+      colors: { TEXT_DEFAULT: tok("TEXT_DEFAULT"), TEXT_MUTED: tok("TEXT_MUTED"), INTERACTIVE_ICON_DEFAULT: tok("INTERACTIVE_ICON_DEFAULT"),
+        TEXT_FEEDBACK_CRITICAL: tok("TEXT_FEEDBACK_CRITICAL"), BACKGROUND_BASE_LOWER: tok("BACKGROUND_BASE_LOWER"), CARD_BACKGROUND_DEFAULT: tok("CARD_BACKGROUND_DEFAULT") },
+      unsafe_rawColors: {},
+      internal: { resolveSemanticColor: function (theme, t) { return theme + ":" + t.token; } },
+    };`,
+  [IDS.themeStore]: `
+    function ThemeStore() { this.theme = "dark"; }
+    ThemeStore.prototype.getName = function () { return "ThemeStore"; };
+    module.exports = new ThemeStore();`,
+  [IDS.navigationNative]: `
+    __test.navigation = {
+      pushes: [], options: [],
+      push: function (route, params) { if (__test.options.pushThrows) throw new Error("no such route"); this.pushes.push({ route: route, params: params }); },
+      setOptions: function (o) { this.options.push(o); },
+    };
+    module.exports = __test.options.noNavigation ? {} : {
+      NavigationContainer: {},
+      useNavigation: function () { if (__test.options.navThrows) throw new Error("not in a navigator"); return __test.navigation; },
+      useRoute: function () { return { params: {} }; },
+    };`,
+  [IDS.assets]: `
+    var list = [];
+    module.exports = {
+      registerAsset: function (a) { list.push(a); return list.length; },
+      getAssetByID: function (id) { return list[id - 1]; },
+    };
+    ["PuzzlePieceIcon", "ShieldIcon", "WrenchIcon", "FileIcon", "CircleInformationIcon", "RetryIcon", "TrashIcon", "CircleErrorIcon", "LinkIcon"].forEach(function (n) {
+      module.exports.registerAsset({ name: n, type: "png" });
+      module.exports.registerAsset({ name: n, type: "svg" });
+    });
+    if (__test.options.fireAsset) module.exports.registerAsset({ name: "FireIcon", type: "svg" });`,
+  [IDS.svg]: `
+    var React = require(${IDS.react});
+    function host(name) { return function (props) { return React.createElement(name, props); }; }
+    var Svg = host("Svg");
+    module.exports = __test.options.noSvg ? {} : { Svg: Svg, Path: host("Path"), Circle: host("Circle"), G: host("G"), default: Svg };`,
+  [IDS.fireIcon]: `
+    var React = require(${IDS.react});
+    module.exports = __test.options.fireComponent ? { FireIcon: function FireIcon(p) { return React.createElement("DiscordFireIcon", p); } } : {};`,
 };
 
 const MAIN_REQUIRES = [
   IDS.reactNative, IDS.xhr, IDS.react, IDS.rendererConfig, IDS.overview, IDS.navigation, IDS.userStore,
   IDS.primitive, IDS.nullExports, IDS.hostileProxy, IDS.globalExport, IDS.alert, IDS.accessibility,
-  IDS.esmComponent, IDS.fakeStore,
+  IDS.esmComponent, IDS.fakeStore, IDS.design, IDS.formSwitch, IDS.tokens, IDS.themeStore, IDS.navigationNative,
+  IDS.assets, IDS.svg, IDS.fireIcon,
 ];
 
 /**
