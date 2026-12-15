@@ -78,7 +78,8 @@ it was re-signed or patched. The root method does not change the APK.
 5. Tap **Install Fushicho** and confirm. Patching takes a minute or two and needs free storage:
    about five times the size of Discord, plus 200 MB. The manager checks this first and tells
    you how much to free up.
-6. Android asks to let the manager install apps. Allow it, then come back.
+6. Android asks to let the manager install apps. Allow it, then come back; the install continues
+   by itself.
 7. The manager asks you to **uninstall the official Discord**. This is required: Android only
    lets an app be replaced by one signed with the same key, and only Discord has Discord's key.
    Uninstalling deletes Discord's data on this phone (you're signed out; messages and servers

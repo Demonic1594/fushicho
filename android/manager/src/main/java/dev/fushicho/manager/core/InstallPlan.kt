@@ -133,3 +133,13 @@ object InstallStatus {
         }
     }
 }
+
+/**
+ * After the manager sends the user to Android's "install unknown apps" screen, coming back should
+ * finish the install of the APKs that are already patched. Without this the user tends to tap
+ * "Install Fushicho" again, which patches everything a second time.
+ */
+object ResumeInstall {
+    fun shouldContinue(awaitingPermission: Boolean, canInstall: Boolean, hasPending: Boolean, busy: Boolean): Boolean =
+        awaitingPermission && canInstall && hasPending && !busy
+}

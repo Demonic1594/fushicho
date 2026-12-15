@@ -7,7 +7,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
-First alpha, planned as 0.1.0. Not yet tested on a real device.
+First alpha, planned as 0.1.0. Patched and installed on a phone with Discord 357.17;
+not yet confirmed working inside Discord.
 
 ### Added
 
@@ -38,5 +39,12 @@ First alpha, planned as 0.1.0. Not yet tested on a real device.
   `clean-links`, with Node tests against a fake of the plugin API.
 - Documentation: README, install guide, plugin guide, architecture contract,
   credits.
+
+### Fixed
+
+- Manager: coming back from Android's "install unknown apps" screen now
+  continues the install by itself, and tapping **Install Fushicho** while a
+  patched copy is waiting offers to install that copy instead of patching
+  Discord a second time.
 
 [Unreleased]: #unreleased

@@ -32,6 +32,7 @@ import dev.fushicho.manager.core.InstallPlans
 import dev.fushicho.manager.core.InstallStatus
 import dev.fushicho.manager.core.LSPatchLayout
 import dev.fushicho.manager.core.LoaderUpdate
+import dev.fushicho.manager.core.ResumeInstall
 import dev.fushicho.manager.core.Versions
 import java.io.File
 import java.util.concurrent.Executors
@@ -60,6 +61,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        awaitingInstallPermission = savedInstanceState?.getBoolean(KEY_AWAITING_PERMISSION) ?: false
         setContentView(buildUi())
         State.listener = { main.post(::renderProgress) }
         handleResult(intent)
@@ -73,6 +75,21 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        if (awaitingInstallPermission) {
+            awaitingInstallPermission = false
+            val resume = ResumeInstall.shouldContinue(
+                awaitingPermission = true,
+                canInstall = packageManager.canRequestPackageInstalls(),
+                hasPending = Pending.load(this) != null,
+                busy = State.busy,
+            )
+            if (resume) continueInstall()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_AWAITING_PERMISSION, awaitingInstallPermission)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -84,6 +101,23 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- actions
 
     private fun startFromInstalled() {
+        if (State.busy) return
+        if (Pending.load(this) != null) {
+            // The last run already patched Discord and is only waiting to be installed. Patching
+            // again would redo the same work, so offer the ready copy first.
+            AlertDialog.Builder(this).setTitle("Patched Discord is ready")
+                .setMessage("The last run already made a patched Discord that isn't installed yet. Install that one, " +
+                    "or patch again (for example after changing the options above)?")
+                .setPositiveButton("Install it") { _, _ -> continueInstall() }
+                .setNeutralButton("Patch again") { _, _ -> confirmPatchFromInstalled() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        confirmPatchFromInstalled()
+    }
+
+    private fun confirmPatchFromInstalled() {
         val found = DiscordInfo.find(packageManager, workspace.scratch)
         val state = InstallPlans.state(found?.summary, currentKeySha())
         val message = when (state) {
@@ -162,7 +196,8 @@ class MainActivity : Activity() {
         val pending = Pending.load(this) ?: return toast("Nothing to install. Patch first.")
         if (!packageManager.canRequestPackageInstalls()) {
             confirm("Allow installing apps", "Android needs your permission for this manager to install apps. " +
-                "Turn on \"Allow from this source\", come back, and tap \"Install patched Discord\".") {
+                "Turn on \"Allow from this source\" and come back. The install then continues by itself.") {
+                awaitingInstallPermission = true
                 startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             }
             return
@@ -298,6 +333,9 @@ class MainActivity : Activity() {
     private class Snapshot(val found: FoundDiscord?, val state: DiscordState, val bundledLoader: String?, val pending: Boolean)
 
     private var snapshot: Snapshot? = null
+
+    /** Set while the user is on Android's "install unknown apps" screen for this manager. */
+    private var awaitingInstallPermission = false
 
     private fun refreshStatus() {
         val app = applicationContext
@@ -461,6 +499,7 @@ class MainActivity : Activity() {
     companion object {
         private const val TAG = "FushichoManager"
         private const val REQUEST_PICK = 1
+        private const val KEY_AWAITING_PERMISSION = "awaitingInstallPermission"
         private val EXECUTOR = Executors.newSingleThreadExecutor()
         private val STATUS_EXECUTOR = Executors.newSingleThreadExecutor()
         private const val TOS_NOTE = "\n\nClient mods break Discord's Terms of Service; accounts can be banned."

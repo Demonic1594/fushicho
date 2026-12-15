@@ -70,4 +70,14 @@ class InstallPlanTest {
         assertEquals("Installation failed: boom", InstallStatus.describe(1, "boom"))
         assertEquals("Installation failed.", InstallStatus.describe(42, null))
     }
+
+    @Test fun resumeInstallOnlyAfterThePermissionScreen() {
+        assertTrue(ResumeInstall.shouldContinue(awaitingPermission = true, canInstall = true, hasPending = true, busy = false))
+        // Not sent to the permission screen: an ordinary resume never starts an install.
+        assertFalse(ResumeInstall.shouldContinue(false, true, true, false))
+        // Permission still off, nothing patched, or a job already running: wait for a tap.
+        assertFalse(ResumeInstall.shouldContinue(true, false, true, false))
+        assertFalse(ResumeInstall.shouldContinue(true, true, false, false))
+        assertFalse(ResumeInstall.shouldContinue(true, true, true, true))
+    }
 }
