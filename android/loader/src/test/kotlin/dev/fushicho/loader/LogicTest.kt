@@ -6,6 +6,7 @@ import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.PayloadBuilder
 import dev.fushicho.loader.logic.ScriptPlan
 import dev.fushicho.loader.logic.Tweak
+import dev.fushicho.loader.logic.TweakResult
 import dev.fushicho.loader.logic.TweakRunner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -73,7 +74,8 @@ class LogicTest {
 
     @Test fun payloadShapeMatchesTheContract() {
         val parsed = parsePayload(payload())
-        assertEquals(setOf("loaderVersion", "config", "discord", "paths", "safeModeReason", "bridge"), parsed.keys)
+        assertEquals(setOf("loaderVersion", "config", "discord", "paths", "safeModeReason", "bridge", "nativeTweaks"), parsed.keys)
+        assertEquals(emptyMap<String, Any?>(), parsed["nativeTweaks"])
         assertEquals("0.1.0", parsed["loaderVersion"])
         assertEquals(mapOf("versionName" to "300.0 - Stable", "versionCode" to 300000), parsed["discord"])
         assertEquals(mapOf("version" to 1), parsed["bridge"])
@@ -143,9 +145,10 @@ class LogicTest {
 
     private class FakeTweak(override val id: String, override val default: Boolean, val fail: Boolean = false) : Tweak {
         var applied = 0
-        override fun apply(classLoader: ClassLoader) {
+        override fun apply(classLoader: ClassLoader): TweakResult {
             if (fail) throw NoClassDefFoundError("com/discord/Missing")
             applied++
+            return TweakResult(found = listOf("$id.target"))
         }
     }
 
@@ -159,7 +162,7 @@ class LogicTest {
         val outcomes = TweakRunner.applyAll(listOf(on, off, forcedOff, broken, last), config, javaClass.classLoader!!)
         assertEquals(listOf(1, 0, 0, 0, 1), listOf(on, off, forcedOff, broken, last).map { it.applied })
         assertEquals(listOf(true, false, false, true, true), outcomes.map { it.enabled })
-        assertEquals(listOf(true, false, false, false, true), outcomes.map { it.applied })
+        assertEquals(listOf("active", "off", "off", "error", "active"), outcomes.map { it.state })
         assertEquals("com/discord/Missing", outcomes[3].error)
     }
 
