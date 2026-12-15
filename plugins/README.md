@@ -11,7 +11,7 @@ core and before Discord's own code. Each file calls
 | [`template.js`](template.js) | Commented starter to copy for a new plugin. | an example module |
 | [`silent-typing.js`](silent-typing.js) | Others no longer see "… is typing" while you write. | `startTyping` on the typing module |
 | [`silent-call.js`](silent-call.js) | Starts DM and group DM calls without ringing the other people. | `ring` on the call module |
-| [`clean-links.js`](clean-links.js) | Removes tracking parameters (`utm_*`, `fbclid`, `gclid`, …) from links you send or edit. | `sendMessage`, `editMessage` |
+| [`clean-links.js`](clean-links.js) | Removes tracking parameters (`utm_*`, `fbclid`, `gclid`, …) from links you send or edit. Has a settings page with a sub page and a sub sub page (an example of nested settings). | `sendMessage`, `editMessage` |
 
 > [!WARNING]
 > The three feature samples target Discord modules by property name, based on

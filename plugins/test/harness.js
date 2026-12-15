@@ -12,6 +12,10 @@
  *   - scoping: patches and waits made through a plugin's `api` are undone,
  *     newest first, after the plugin's stop().
  *   - log / ui.toast / storage: recorded so tests can inspect them.
+ *   - settings: get (stored value, else the default from the plugin's
+ *     settings page), set, define (undone on stop) and open (recorded).
+ *     The real core also checks the page; core/test/settings-ui.test.mjs
+ *     renders the sample plugins' pages with it.
  *   - bridge / app: plugins are not sandboxed, so their `api` has the core's
  *     bridge and app objects too; here calls are only recorded (bridge.call
  *     resolves to null, app.restart and app.setSafeMode do nothing else).
@@ -170,6 +174,27 @@ function createFakeCore() {
     return out;
   }
 
+  // Default values from a settings page definition, through every sub page.
+  function defaultsOf(page, out = {}) {
+    if (!page || !Array.isArray(page.items)) return out;
+    for (const item of page.items) {
+      if (!item) continue;
+      if (typeof item.key === "string" && !(item.key in out)) {
+        if (item.default !== undefined) out[item.key] = item.default;
+        else if (item.type === "switch") out[item.key] = false;
+        else if (item.type === "text") out[item.key] = "";
+        else if (item.type === "select" && Array.isArray(item.options) && item.options.length) {
+          const o = item.options[0];
+          out[item.key] = typeof o === "string" ? o : o.value;
+        }
+      }
+      if (item.type === "page") defaultsOf(item.page || item, out);
+    }
+    return out;
+  }
+  const defined = new Map(); // id -> page from api.settings.define
+  const opened = [];
+
   function scopedApi(id, cleanups) {
     const track = (undo) => {
       cleanups.push(undo);
@@ -203,6 +228,24 @@ function createFakeCore() {
           s[k] = v;
           settings.set(id, s);
         },
+      },
+      settings: {
+        define: (page) => {
+          defined.set(id, page);
+          track(() => { if (defined.get(id) === page) defined.delete(id); });
+          return [];
+        },
+        get: (key) => {
+          const stored = (settings.get(id) || {})[key];
+          if (stored !== undefined) return stored;
+          return defaultsOf(defined.get(id) || (registered.get(id) || {}).settings)[key];
+        },
+        set: (key, value) => {
+          const s = settings.get(id) || {};
+          s[key] = value;
+          settings.set(id, s);
+        },
+        open: (sub) => { opened.push({ id, sub }); return true; },
       },
       ui: { toast: (text) => toasts.push(String(text)) },
       plugins: { list: () => [...registered.keys()].map((pid) => ({ id: pid, running: running.has(pid) })) },
@@ -259,7 +302,7 @@ function createFakeCore() {
 
   return {
     filters, loadModule, loadPluginFile, start, stop, activeHooks,
-    registered, logs, toasts, settings, waiters, counters, bridgeCalls, appCalls,
+    registered, logs, toasts, settings, waiters, counters, bridgeCalls, appCalls, opened, defaultsOf,
     isRunning: (id) => running.has(id),
   };
 }

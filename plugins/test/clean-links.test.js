@@ -160,3 +160,64 @@ test("neither method is a function: warns, patches nothing", () => {
   assert.ok(core.logs.some((l) => l.level === "warn"));
   core.stop("clean-links");
 });
+
+test.describe("settings", () => {
+  function withSettings(values) {
+    const r = running();
+    r.core.settings.set("clean-links", { ...values });
+    return r;
+  }
+
+  test("the settings page has a page, a sub page and a sub sub page", () => {
+    const core = createFakeCore();
+    core.loadPluginFile(pluginPath("clean-links.js"));
+    const page = core.registered.get("clean-links").settings;
+    const rules = page.items.find((i) => i.type === "page" && i.id === "rules");
+    assert.ok(rules, "Rules page");
+    const sites = rules.items.find((i) => i.type === "page" && i.id === "sites");
+    assert.ok(sites, "Per-site rules page inside Rules");
+    assert.deepEqual(Array.from(sites.items.filter((i) => i.type === "switch"), (i) => i.key), ["site.youtube", "site.spotify", "site.x", "site.reddit"]);
+    // keys are unique and every default has the right type
+    const d = core.defaultsOf(page);
+    assert.deepEqual(d, {
+      cleanSent: true, cleanEdited: true, mode: "standard", extraParams: "",
+      "site.youtube": true, "site.spotify": true, "site.x": true, "site.reddit": true,
+    });
+    assert.equal(sites.visible((k) => (k === "mode" ? "global" : undefined)), false, "hidden when site rules are skipped");
+    assert.equal(sites.visible(() => "standard"), true);
+  });
+
+  test("turning off sent messages leaves them alone; edits are still cleaned", () => {
+    const { m, send } = withSettings({ cleanSent: false });
+    assert.equal(send("https://ex.com/?utm_source=x"), "https://ex.com/?utm_source=x");
+    m.mod.editMessage("1", "2", { content: "https://ex.com/?utm_source=x" });
+    assert.equal(m.edited[0].content, "https://ex.com/");
+  });
+
+  test("turning off edited messages leaves edits alone", () => {
+    const { m, send } = withSettings({ cleanEdited: false });
+    m.mod.editMessage("1", "2", { content: "https://ex.com/?utm_source=x" });
+    assert.equal(m.edited[0].content, "https://ex.com/?utm_source=x");
+    assert.equal(send("https://ex.com/?utm_source=x"), "https://ex.com/");
+  });
+
+  test("extra parameter names are removed everywhere, case-insensitively", () => {
+    const { send } = withSettings({ extraParams: " Ref , ,source" });
+    assert.equal(send("https://ex.com/?ref=a&SOURCE=b&id=1"), "https://ex.com/?id=1");
+  });
+
+  test("per-site rules can be turned off one by one, or all with the mode", () => {
+    const one = withSettings({ "site.youtube": false });
+    assert.equal(one.send("https://youtu.be/a?si=X"), "https://youtu.be/a?si=X");
+    assert.equal(one.send("https://open.spotify.com/t/1?si=X"), "https://open.spotify.com/t/1");
+    const all = withSettings({ mode: "global" });
+    assert.equal(all.send("https://youtu.be/a?si=X&utm_source=y"), "https://youtu.be/a?si=X");
+  });
+
+  test("a change takes effect on the next message, without a restart", () => {
+    const { core, send } = running();
+    assert.equal(send("https://ex.com/?ref=1"), "https://ex.com/?ref=1");
+    core.settings.set("clean-links", { extraParams: "ref" });
+    assert.equal(send("https://ex.com/?ref=1"), "https://ex.com/");
+  });
+});
