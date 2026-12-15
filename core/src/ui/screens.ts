@@ -49,11 +49,26 @@ export interface ScreenDeps {
   restartPlugin?(id: string): boolean;
   recentLog?(): string[];
   toast?(text: string): void;
+  /** Extra pages and parts (the Vendetta compatibility layer, compat/screens.ts). */
+  extensions?: ScreenExtensions;
+}
+
+/**
+ * Extra pages ("compat:<name>") and extra groups on the Plugins page and on a
+ * plugin's page. `page` runs inside the page component, so it may use hooks;
+ * the other two must not.
+ */
+export interface ScreenExtensions {
+  pageTitle(name: string): string | null;
+  page(name: string, k: Kit, nav: Nav): any[];
+  pluginsPage?(k: Kit, nav: Nav): any[];
+  pluginPage?(id: string, k: Kit, nav: Nav): any[];
 }
 
 export const TITLE = "Fushicho";
 const PLUGIN_PAGE_RE = /^plugin:([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?::(.+))?$/;
 const TWEAK_PAGE_RE = /^tweak:([A-Za-z][A-Za-z0-9_]{0,63})$/;
+const COMPAT_PAGE_RE = /^compat:([a-z][a-z0-9-]{0,40})$/;
 const FIXED_PAGES = ["main", "plugins", "tweaks", "logs", "about"];
 const RECENT_LINES = 80;
 
@@ -70,6 +85,8 @@ export function parsePageId(id: unknown): PageRef | null {
   if (FIXED_PAGES.indexOf(id) !== -1) return { kind: id, pluginId: "", path: [] };
   const t = TWEAK_PAGE_RE.exec(id);
   if (t) return { kind: "tweak", pluginId: t[1], path: [] };
+  const c = COMPAT_PAGE_RE.exec(id);
+  if (c) return { kind: "compat", pluginId: c[1], path: [] };
   const m = PLUGIN_PAGE_RE.exec(id);
   if (!m) return null;
   const path = m[2] === undefined ? [] : m[2].split("/");
@@ -98,7 +115,7 @@ export function pluginSummary(plugins: PluginInfo[]): string {
   return [plural(plugins.length, "plugin"), running + " running", failed ? failed + " failed" : ""].filter(Boolean).join(" · ");
 }
 
-interface Nav {
+export interface Nav {
   open(id: string): void;
   back(): void;
   rerender(): void;
@@ -160,6 +177,10 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         const t = tweakInfo(ref.pluginId);
         return t ? t.name : "Tweak";
       }
+      case "compat": {
+        const title = deps.extensions ? deps.extensions.pageTitle(ref.pluginId) : null;
+        return title || "Not found";
+      }
     }
     const info = pluginInfo(ref.pluginId);
     const name = info ? info.name : ref.pluginId;
@@ -177,6 +198,22 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
     function backRow(nav: Nav): any {
       if (!nav.backTo) return null;
       return k.group("back", undefined, [k.row({ key: "back", label: "Back", subLabel: "To " + nav.backTo, icon: k.icon("ArrowLargeLeftIcon"), onPress: nav.back })]);
+    }
+
+    // Extra groups from the extensions; a failing extension shows its error instead.
+    function extra(what: string, fn: (() => any[]) | null): any[] {
+      if (!fn) return [];
+      try {
+        const out = fn();
+        return Array.isArray(out) ? out : [];
+      } catch (e) {
+        log.error("settings: " + what + " failed:", e);
+        return [k.block("ext-error:" + what, [k.text(what + " failed: " + errorMessage(e), "danger", "t")])];
+      }
+    }
+
+    function kindLabel(p: PluginInfo): string {
+      return p.kind === "vendetta" ? "Vendetta plugin" : "";
     }
 
     function header(s: SettingsSnapshot): any {
@@ -246,7 +283,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       });
       const rows = shown.map(function (p) {
         const st = statusOf(p, s.safeMode);
-        const meta = [p.version ? "v" + p.version : "", p.authors.length ? "by " + p.authors.join(", ") : ""].filter(Boolean).join(" · ");
+        const meta = [kindLabel(p), p.version ? "v" + p.version : "", p.authors.length ? "by " + p.authors.join(", ") : ""].filter(Boolean).join(" · ");
         return k.row({
           key: "p:" + p.id,
           label: p.name,
@@ -267,6 +304,8 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
           subLabel: "Put .js files in " + (s.pluginsPath || "Discord's files/fushicho/plugins folder") + " and restart Discord.",
         })]));
       }
+      const ext = deps.extensions;
+      parts.push.apply(parts, extra("Vendetta plugins", ext && ext.pluginsPage ? function () { return ext.pluginsPage!(k, nav); } : null));
       return k.page(parts.filter(Boolean));
     }
 
@@ -294,7 +333,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       }
 
       const st = statusOf(info, s.safeMode);
-      const meta = [info.version ? "Version " + info.version : "", info.authors.length ? "By " + info.authors.join(", ") : ""].filter(Boolean).join(" · ");
+      const meta = [kindLabel(info), info.version ? "Version " + info.version : "", info.authors.length ? "By " + info.authors.join(", ") : ""].filter(Boolean).join(" · ");
       const parts: any[] = [backRow(nav)];
       parts.push(k.block("head", [
         k.text(info.name, "title", "n"),
@@ -316,6 +355,8 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         }));
       }
       parts.push(k.group("status", "Plugin", status));
+      const ext = deps.extensions;
+      parts.push.apply(parts, extra("This plugin's source", ext && ext.pluginPage ? function () { return ext.pluginPage!(id, k, nav); } : null));
       if (root && root.errors.length) {
         parts.push(k.group("problems", "Problems in this plugin's settings", root.errors.slice(0, 20).map(function (e, i) {
           return k.row({ key: "e" + i, label: e, danger: true, icon: k.icon("WarningIcon", "danger") });
@@ -464,7 +505,14 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       ].filter(Boolean));
     }
 
-    return { MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, TweakPage: TweakPage, LogsPage: LogsPage, AboutPage: AboutPage };
+    function ExtensionPage(props: { nav: Nav; name: string }) {
+      const nav = props.nav;
+      const ext = deps.extensions;
+      const parts = ext && ext.pageTitle(props.name) ? ext.page(props.name, k, nav) : [k.group("missing", undefined, [k.row({ key: "missing", label: "This page doesn't exist" })])];
+      return k.page([backRow(nav)].concat(parts).filter(Boolean));
+    }
+
+    return { ExtensionPage: ExtensionPage, MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, TweakPage: TweakPage, LogsPage: LogsPage, AboutPage: AboutPage };
   }
 
   // ------------------------------------------------------------ the screen
@@ -489,6 +537,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         case "logs": return { C: pages.LogsPage, props: {} };
         case "about": return { C: pages.AboutPage, props: {} };
         case "plugin": return { C: pages.PluginPage, props: { pluginId: ref.pluginId, path: ref.path } };
+        case "compat": return { C: pages.ExtensionPage, props: { name: ref.pluginId } };
       }
       return { C: pages.MainPage, props: {} };
     }

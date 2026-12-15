@@ -254,6 +254,50 @@ warning and still marks Discord as booted and sends `boot.ok`, so this doesn't t
 safe mode. Plugins start, but module finders find nothing (and `waitFor` doesn't call back) until
 modules appear.
 
+### Vendetta compatibility (`core/src/compat/`)
+
+Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); user guide in
+[plugins.md](plugins.md#vendetta-plugins).
+
+- **Install-time conversion.** `install.ts` normalises the URL (https only, named host, no user,
+  query or fragment, no `.`/`..` segments; `manifest.json` or `index.js` at the end is dropped),
+  fetches `manifest.json` (64 KiB cap), checks it (`name`, `description`, `authors[{name,id}]`,
+  relative `main`, optional 64-hex `hash`, `version`, `vendetta.icon`), fetches the code (2 MiB cap),
+  checks the hash against its UTF-8 bytes (own SHA-256, `sha256.ts`) and compiles, without running,
+  `return <code>` as a function body. The result is written through the bridge as
+  `plugins/vd-<slug>.js`: the `// @name/@version/@description/@id` header the manager reads, the
+  source URL and hash in comments, and an IIFE calling
+  `fushicho.vendetta.define(meta, function (vendetta) { return <code> })`. `meta` (JSON) holds
+  `id` (`vd.<slug>`), `slug`, `source`, `hash`, `size`, `manifest`, `installedAt`. There is no
+  separate index: the files in `plugins/` are the list. Nothing is fetched at start-up.
+- **Updates.** `checkUpdate(id)` downloads again and keeps the result in memory when the hash
+  differs; `update(id)` writes only that checked result and only when called (the settings page
+  calls it after a confirmation). Installs and updates apply after a restart.
+- **Running.** `define` registers an ordinary plugin with `kind: "vendetta"`. On start it waits
+  for the finder cache and the plugin's storage file, sets `React`, `ReactNative` and `vendetta`
+  globals if they are free, calls the factory with a per-plugin `vendetta` object, takes
+  `ret.default ?? ret`, calls `onLoad` and defines the plugin's settings page from its `settings`
+  component. Patches and commands go through the plugin's scoped patcher, so stopping undoes them;
+  stop calls `onUnload` and saves storage.
+- **Finders** (`eager.ts`): over the module ids Metro defined (`metro.ts` records them and keeps
+  Metro's `require`), sorted by id; an uninitialised module is required with React Native's global
+  error handler muted; one that throws is skipped for the session. Filters test the default export
+  first when the module is an ES module. Results of keyed filters (`byProps`, `byName`, …) are cached
+  in `vendetta/metro-cache.json` as `{ v, discord, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
+  a cache for another Discord version is replaced, a stale entry falls back to a search. Saved 2 s
+  after a change.
+- **Files** (home-relative): `plugins/vd-<slug>.js`, `vendetta/storage/<slug>.json` (plugin storage),
+  `vendetta/metro-cache.json`, `vendetta/mmkv/<name>.json` and `vendetta/files/<name>` (storage
+  backends). Uninstall deletes the plugin file and its storage file.
+- **API.** `fushicho.vendetta`: `define`, `check(url)`, `install(url)`, `list()`, `checkUpdate(id)`,
+  `update(id)`, `uninstall(id)`, `shared` (a `vendetta` object for the console; patches through it are
+  never undone) and `stats()`. The same install calls are on `fushicho.plugins` as `installVendetta`,
+  `checkVendetta`, `listVendetta`, `checkVendettaUpdate`, `updateVendetta`, `uninstallVendetta`.
+  `plugins.list()` entries carry `kind`.
+- **Settings.** `ui/screens.ts` takes `extensions` (pages `compat:<name>`, extra groups on the
+  Plugins page and on a plugin's page); `compat/screens.ts` provides the add page
+  (`compat:vendetta-add`) and the Vendetta rows. Extension failures are drawn as an error line.
+
 ## 7. Tweaks
 
 Each tweak has an id, a default and its own switch, `config.tweaks[id]` (a sub-switch is

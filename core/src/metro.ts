@@ -90,7 +90,7 @@ const catchAllSeen = new WeakMap<object, boolean>();
  * writing to them throws ("Tried to insert a NativeModule into the bridge's
  * NativeModule proxy"). Checked once per object.
  */
-function isCatchAll(value: any): boolean {
+export function isCatchAll(value: any): boolean {
   if (value == null || (typeof value !== "object" && typeof value !== "function")) return false;
   const known = catchAllSeen.get(value);
   if (known !== undefined) return known;
@@ -171,8 +171,30 @@ export interface MetroStats {
   firstRequireDoneAt: number | null;
 }
 
+/**
+ * What the Vendetta compatibility layer (compat/eager.ts) needs: every module
+ * id Metro was given (also ones not initialised yet) and a way to initialise
+ * one on demand. Fushicho's own API never initialises modules itself.
+ */
+export interface MetroDefined {
+  /** Ids passed to `__d`, in the order they were defined (first definition only). */
+  ids(): unknown[];
+  /** True once the module's factory ran (and returned) under Fushicho's eyes. */
+  initialised(id: unknown): boolean;
+  /** The exports of an initialised module, else undefined. */
+  exportsOf(id: unknown): any;
+  /**
+   * Initialises a module through Metro's own require, with React Native's
+   * global error handler muted for the call. `ok` is false when the factory
+   * threw (Metro keeps that error; the module is never run again) or when
+   * Metro's require was never seen.
+   */
+  load(id: unknown): { ok: boolean; exports: any };
+}
+
 export interface MetroInternals {
   api: Metro;
+  defined: MetroDefined;
   stats(): MetroStats;
   /**
    * Calls fn(id, error) when a module's factory throws during init. The error
@@ -209,6 +231,10 @@ export function createMetro(log: Logger): MetroInternals {
   let firstDefineAt: number | null = null;
   let firstRequireDoneAt: number | null = null;
   let moduleErrorListeners: Array<(id: unknown, error: unknown) => void> = [];
+  // Every defined module id (compat/eager.ts), and Metro's own require.
+  const definedIds: unknown[] = [];
+  const definedSeen = new Set<unknown>();
+  let rawRequire: Function | null = null;
 
   function notify(mod: ModuleObject): void {
     if (!waiters.length) return;
@@ -332,6 +358,10 @@ export function createMetro(log: Logger): MetroInternals {
       if (firstDefineAt === null) firstDefineAt = Date.now();
       const args = Array.prototype.slice.call(arguments);
       if (typeof args[0] === "function") args[0] = wrapFactory(args[0], args[1]);
+      if (args.length > 1 && !definedSeen.has(args[1])) {
+        definedSeen.add(args[1]);
+        definedIds.push(args[1]);
+      }
       return original.apply(this, args);
     });
   }
@@ -408,6 +438,7 @@ export function createMetro(log: Logger): MetroInternals {
 
   function wrapRequire(req: unknown): unknown {
     if (typeof req !== "function" || isOurs(req)) return req;
+    rawRequire = req as Function;
     // The global `__r` is only called by the bundle's last statements (boot
     // modules, then the main module); modules require each other through the
     // `require` argument Metro passes to their factory. A Proxy keeps every
@@ -670,8 +701,55 @@ export function createMetro(log: Logger): MetroInternals {
     get pathCount() { return pathIds.size; },
   };
 
+  function loadModule(id: unknown): { ok: boolean; exports: any } {
+    const known = modules.get(id);
+    if (known) return { ok: true, exports: readExports(known) };
+    if (!rawRequire) return { ok: false, exports: undefined };
+    // A module that throws while being forced must not reach React Native's
+    // fatal error handler (it would close Discord): mute it for this call.
+    let EU: any;
+    let previous: any;
+    let muted = false;
+    try {
+      EU = G.ErrorUtils;
+      if (EU && typeof EU.getGlobalHandler === "function" && typeof EU.setGlobalHandler === "function") {
+        previous = EU.getGlobalHandler();
+        EU.setGlobalHandler(function () {});
+        muted = true;
+      }
+    } catch (_) {
+      muted = false;
+    }
+    let out: { ok: boolean; exports: any };
+    try {
+      const value = rawRequire(id);
+      const mod = modules.get(id);
+      out = { ok: true, exports: mod ? readExports(mod) : value };
+    } catch (_) {
+      out = { ok: false, exports: undefined };
+    } finally {
+      if (muted) {
+        try {
+          EU.setGlobalHandler(previous);
+        } catch (_) {
+          /* ignore */
+        }
+      }
+    }
+    return out;
+  }
+
   return {
     api: api,
+    defined: {
+      ids: function () { return definedIds; },
+      initialised: function (id) { return modules.has(id); },
+      exportsOf: function (id) {
+        const mod = modules.get(id);
+        return mod ? readExports(mod) : undefined;
+      },
+      load: loadModule,
+    },
     stats: function () {
       return {
         modules: initsSeen, ms: Math.round(costMs * 10) / 10, filterCalls: filterCalls,

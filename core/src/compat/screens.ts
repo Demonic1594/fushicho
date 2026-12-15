@@ -1,0 +1,250 @@
+import type { Logger } from "../logger";
+import type { Kit } from "../ui/kit";
+import type { Nav, ScreenExtensions } from "../ui/screens";
+import { errorMessage } from "../util";
+import type { Candidate } from "./install";
+
+/**
+ * The Vendetta parts of Settings > Fushicho: the "Add Vendetta plugin" page
+ * (URL, then a confirmation with what the plugin is and a plain warning), and
+ * on each Vendetta plugin's page its source, Check for update, Update (only
+ * after the user saw what changes) and Uninstall.
+ */
+
+export const ADD_PAGE = "vendetta-add";
+
+export const WARNING = "A plugin runs inside Discord with your account: it can read your messages and your login token and act as you. " +
+  "Fushicho can't check what a plugin does. Only install plugins from people you trust.";
+
+interface VdApi {
+  check(url: string): Promise<Candidate & { installed: boolean }>;
+  install(c: unknown): Promise<any>;
+  list(): any[];
+  checkUpdate(id: string): Promise<any>;
+  update(id: string): Promise<any>;
+  uninstall(id: string): Promise<boolean>;
+  isVendetta(id: string): boolean;
+}
+
+export interface VdScreenDeps {
+  api: VdApi;
+  restart(): void;
+  toast(text: string): void;
+  log: Logger;
+}
+
+function kib(bytes: number): string {
+  return (Math.round(bytes / 102.4) / 10) + " KiB";
+}
+
+type Stage =
+  | { kind: "enter"; error?: string }
+  | { kind: "checking" }
+  | { kind: "confirm"; candidate: Candidate & { installed: boolean } }
+  | { kind: "installing"; candidate: Candidate }
+  | { kind: "done"; name: string };
+
+export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
+  const api = deps.api;
+  const busy: Record<string, string> = {};
+  const notes: Record<string, { text: string; failed: boolean }> = {};
+
+  function confirm(k: Kit, title: string, message: string, action: string, danger: boolean, run: () => void): void {
+    if (k.Alert && typeof k.Alert.alert === "function") {
+      k.Alert.alert(title, message, [
+        { text: "Cancel", style: "cancel" },
+        { text: action, style: danger ? "destructive" : "default", onPress: run },
+      ]);
+    } else {
+      run();
+    }
+  }
+
+  function addPage(k: Kit, nav: Nav): any[] {
+    const React = k.React;
+    const urlState = React.useState("");
+    const stageState = React.useState({ kind: "enter" });
+    const url: string = typeof urlState[0] === "string" ? urlState[0] : "";
+    const stage: Stage = stageState[0] && stageState[0].kind ? stageState[0] : { kind: "enter" };
+    const setStage = function (s: Stage) { stageState[1](s); nav.rerender(); };
+
+    const startCheck = function () {
+      if (!url.trim()) return;
+      setStage({ kind: "checking" });
+      api.check(url).then(function (c) {
+        setStage({ kind: "confirm", candidate: c });
+      }, function (e: unknown) {
+        setStage({ kind: "enter", error: errorMessage(e) });
+      });
+    };
+
+    if (stage.kind === "enter" || stage.kind === "checking") {
+      const parts: any[] = [
+        k.block("intro", [k.text("Paste the link of a Vendetta, Bunny, Revenge or Kettu plugin: the folder that holds its manifest.json, for example https://example.github.io/plugins/my-plugin/", "muted", "t")]),
+        k.field({ key: "url", label: "Plugin URL", value: url, placeholder: "https://…/plugin-name/", onChange: function (v) { urlState[1](typeof v === "string" ? v : ""); }, disabled: stage.kind === "checking" }),
+        k.group("actions", undefined, [k.row({
+          key: "check", label: stage.kind === "checking" ? "Checking…" : "Check plugin",
+          subLabel: stage.kind === "checking" ? "Downloading manifest.json and the code" : "Shows what it is before anything is installed",
+          icon: k.icon("DownloadIcon"), disabled: stage.kind === "checking" || !url.trim(), onPress: startCheck,
+        })]),
+      ];
+      if (stage.kind === "enter" && stage.error) parts.push(k.block("error", [k.text(stage.error, "danger", "e")]));
+      return parts;
+    }
+
+    if (stage.kind === "confirm" || stage.kind === "installing") {
+      const c = stage.candidate;
+      const m = c.manifest;
+      const authors = m.authors.map(function (a) { return a.name; }).join(", ");
+      const rows = [
+        k.row({ key: "name", label: m.name, subLabel: m.description || "No description" }),
+        k.row({ key: "authors", label: "By", subLabel: authors || "Unknown" }),
+        k.row({ key: "source", label: "From", subLabel: c.source }),
+        k.row({ key: "size", label: "Code", subLabel: kib(c.size) + " · version " + c.version + " · sha256 " + c.hash.slice(0, 16) + "…" }),
+      ];
+      const parts: any[] = [
+        k.group("what", "Install this plugin?", rows),
+        k.block("warning", [k.text(WARNING, "danger", "w")]),
+      ];
+      if (c.warnings.length) parts.push(k.block("notes", [k.text(c.warnings.join("\n"), "muted", "n")]));
+      const installed = "installed" in c && (c as any).installed;
+      parts.push(k.group("decide", undefined, [
+        installed
+          ? k.row({ key: "already", label: "Already installed", subLabel: "Open it in the Plugins list to check for updates" })
+          : k.row({
+            key: "install", label: stage.kind === "installing" ? "Installing…" : "Install", subLabel: "Starts after you restart Discord",
+            icon: k.icon("DownloadIcon"), disabled: stage.kind === "installing",
+            onPress: function () {
+              setStage({ kind: "installing", candidate: c });
+              api.install(c).then(function (s) {
+                deps.toast("Installed " + s.name + ". Restart Discord to start it.");
+                setStage({ kind: "done", name: s.name });
+              }, function (e: unknown) {
+                setStage({ kind: "enter", error: "Not installed: " + errorMessage(e) });
+              });
+            },
+          }),
+        k.row({ key: "cancel", label: "Cancel", disabled: stage.kind === "installing", onPress: function () { setStage({ kind: "enter" }); } }),
+      ]));
+      return parts;
+    }
+
+    return [
+      k.block("done", [k.text("Installed " + stage.name + ". It starts after Discord restarts.", "positive", "t")]),
+      k.group("next", undefined, [
+        k.row({ key: "restart", label: "Restart Discord", icon: k.icon("RetryIcon"), onPress: deps.restart }),
+        k.row({ key: "another", label: "Add another plugin", onPress: function () { urlState[1](""); setStage({ kind: "enter" }); } }),
+      ]),
+    ];
+  }
+
+  function pluginsPage(k: Kit, nav: Nav): any[] {
+    let all: any[] = [];
+    try {
+      all = api.list();
+    } catch (e) {
+      deps.log.warn("vendetta: listing plugins failed:", errorMessage(e));
+    }
+    const rows: any[] = [k.row({
+      key: "vd-add", label: "Add Vendetta plugin", subLabel: "Install a Vendetta, Bunny, Revenge or Kettu plugin from its URL",
+      icon: k.icon("DownloadIcon"), arrow: true, onPress: function () { nav.open("compat:" + ADD_PAGE); },
+    })];
+    let restart = false;
+    all.forEach(function (p) {
+      if (!p.restartNeeded) return;
+      restart = true;
+      rows.push(k.row({
+        key: "vd-new:" + p.id, label: p.name,
+        subLabel: p.removed ? "Uninstalled: gone after a restart" : p.loaded ? "Updated: the new version runs after a restart" : "Installed: starts after a restart",
+        icon: k.icon("CircleInformationIcon"),
+      }));
+    });
+    if (restart) rows.push(k.row({ key: "vd-restart", label: "Restart Discord", icon: k.icon("RetryIcon"), onPress: deps.restart }));
+    return [k.group("vendetta", "Vendetta plugins", rows, "Fushicho never updates these by itself: open a plugin to check for an update.")];
+  }
+
+  function pluginPage(id: string, k: Kit, nav: Nav): any[] {
+    if (!api.isVendetta(id)) return [];
+    const p = api.list().filter(function (x) { return x.id === id; })[0];
+    if (!p) return [];
+    const rows: any[] = [
+      k.row({ key: "source", label: "Source", subLabel: p.source }),
+      k.row({ key: "code", label: "Installed code", subLabel: "Version " + p.version + " · " + kib(p.size) + " · sha256 " + p.hash.slice(0, 16) + "…" }),
+    ];
+    const note = notes[id];
+    if (busy[id]) {
+      rows.push(k.row({ key: "busy", label: busy[id] }));
+    } else if (!p.removed) {
+      rows.push(k.row({
+        key: "check", label: "Check for update", subLabel: "Downloads the plugin's manifest and code and compares them; nothing is installed",
+        icon: k.icon("RetryIcon"),
+        onPress: function () {
+          busy[id] = "Checking for an update…";
+          delete notes[id];
+          nav.rerender();
+          api.checkUpdate(id).then(function (u) {
+            notes[id] = { text: u ? "An update is available" : "Up to date", failed: false };
+          }, function (e: unknown) {
+            notes[id] = { text: "Couldn't check: " + errorMessage(e), failed: true };
+          }).then(function () {
+            delete busy[id];
+            nav.rerender();
+          });
+        },
+      }));
+    }
+    if (note && !busy[id]) rows.push(k.row({ key: "note", label: note.text, danger: note.failed }));
+    const u = p.update;
+    if (u && !busy[id] && !p.removed) {
+      rows.push(k.row({
+        key: "update", label: "Update to " + u.newVersion,
+        subLabel: "From " + u.oldVersion + " to " + u.newVersion + " · " + kib(u.oldSize) + " → " + kib(u.newSize) + ". Applies after a restart.",
+        icon: k.icon("DownloadIcon"),
+        onPress: function () {
+          confirm(k, "Update " + p.name + "?", "Version " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ") from " + u.source + ".\n\n" + WARNING, "Update", false, function () {
+            busy[id] = "Updating…";
+            nav.rerender();
+            api.update(id).then(function () {
+              notes[id] = { text: "Updated: restart Discord to run the new version", failed: false };
+              deps.toast(p.name + " updated. Restart Discord to run the new version.");
+            }, function (e: unknown) {
+              notes[id] = { text: "Update failed: " + errorMessage(e), failed: true };
+            }).then(function () {
+              delete busy[id];
+              nav.rerender();
+            });
+          });
+        },
+      }));
+    }
+    if (p.restartNeeded) rows.push(k.row({ key: "restart", label: "Restart Discord", subLabel: "Applies the change", icon: k.icon("RetryIcon"), onPress: deps.restart }));
+    if (!p.removed && !busy[id]) {
+      rows.push(k.row({
+        key: "uninstall", label: "Uninstall", subLabel: "Stops it and deletes its file and its saved settings", danger: true, icon: k.icon("TrashIcon", "danger"),
+        onPress: function () {
+          confirm(k, "Uninstall " + p.name + "?", "Its file and its saved settings are deleted.", "Uninstall", true, function () {
+            busy[id] = "Uninstalling…";
+            nav.rerender();
+            api.uninstall(id).then(function () {
+              notes[id] = { text: "Uninstalled", failed: false };
+              deps.toast(p.name + " uninstalled.");
+            }, function (e: unknown) {
+              notes[id] = { text: "Uninstall failed: " + errorMessage(e), failed: true };
+            }).then(function () {
+              delete busy[id];
+              nav.rerender();
+            });
+          });
+        },
+      }));
+    }
+    return [k.group("vendetta", "Vendetta plugin", rows, "Runs with your Discord account. Updates are only installed when you tap Update.")];
+  }
+
+  return {
+    pageTitle: function (name: string) { return name === ADD_PAGE ? "Add Vendetta plugin" : null; },
+    page: function (name: string, k: Kit, nav: Nav) { return name === ADD_PAGE ? addPage(k, nav) : []; },
+    pluginsPage: pluginsPage,
+    pluginPage: pluginPage,
+  };
+}

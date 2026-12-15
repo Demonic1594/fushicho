@@ -1,0 +1,603 @@
+import type { Bridge } from "../bridge";
+import { G } from "../env";
+import type { Logger } from "../logger";
+import type { Metro, MetroDefined } from "../metro";
+import type { PluginsApi } from "../plugins";
+import type { Kit } from "../ui/kit";
+import { errorMessage, later } from "../util";
+import { createCommands } from "./commands";
+import { createCommon } from "./common";
+import { createEager, vdFilters, type CacheData } from "./eager";
+import {
+  checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, PLUGIN_ID_PREFIX, STORAGE_DIR, versionOf,
+  type Candidate, type FetchText, type VdMeta,
+} from "./install";
+import { createVdPatcher } from "./patcher";
+import { createVdScreens } from "./screens";
+import {
+  awaitSyncWrapper, createProxy, fileBackend, loadStorage, makeUseProxy, safeName, wrapSync,
+  type Backend, type FileIo, type StoredProxy,
+} from "./storage";
+import { createUi } from "./ui";
+import { findInReactTree, findInTree, makeConstants, safeFetch, unfreeze, without } from "./utils";
+
+/**
+ * Vendetta-format plugin compatibility (docs/plugins.md "Vendetta plugins").
+ *
+ * Fushicho implements the public API that Vendetta, Bunny, Revenge and Kettu
+ * give their plugins (the `vendetta` object: same names, argument orders and
+ * behaviour) with its own code, on top of its metro, patcher, bridge and
+ * settings kit. Installed plugins are ordinary Fushicho plugin files
+ * (install.ts) that call `fushicho.vendetta.define(meta, factory)`; each one
+ * is registered as a Fushicho plugin whose start() builds its own `vendetta`
+ * object, runs the factory and calls `onLoad`, and whose stop() calls
+ * `onUnload`, after which Fushicho undoes every patch it left.
+ */
+
+export const METRO_CACHE_FILE = "vendetta/metro-cache.json";
+
+export interface CompatDeps {
+  log: Logger;
+  makeLogger(name: string): Logger;
+  metro: Metro;
+  defined: MetroDefined;
+  plugins: PluginsApi;
+  bridge: Bridge;
+  version: string;
+  discordVersion: string;
+  toast(text: string): unknown;
+  getKit(): Kit | null;
+  restart(): void;
+  appInfo(): any;
+  /** For tests: a fetch that replaces the global one. */
+  fetchText?: FetchText;
+}
+
+interface Defined {
+  meta: VdMeta;
+  factory: (vendetta: any) => any;
+  instance: any;
+  storage: StoredProxy | null;
+  removed: boolean;
+}
+
+export interface VdPluginSummary {
+  id: string;
+  name: string;
+  source: string;
+  version: string;
+  hash: string;
+  size: number;
+  authors: string[];
+  description: string;
+  /** Its file ran this start (it is in the Plugins list). */
+  loaded: boolean;
+  /** Installed, updated or removed since Discord started: a restart applies it. */
+  restartNeeded: boolean;
+  removed: boolean;
+  update: VdUpdate | null;
+}
+
+export interface VdUpdate {
+  id: string;
+  name: string;
+  oldVersion: string;
+  newVersion: string;
+  oldHash: string;
+  newHash: string;
+  oldSize: number;
+  newSize: number;
+  source: string;
+}
+
+export function createCompat(deps: CompatDeps) {
+  const log = deps.log;
+  const bridge = deps.bridge;
+  const fetchText = deps.fetchText || makeFetchText();
+  let bridgeWarned = false;
+
+  const io: FileIo = {
+    read: function (path) {
+      if (!bridge.available) {
+        if (!bridgeWarned) log.warn("vendetta: the loader's bridge isn't available; storage is kept in memory only");
+        bridgeWarned = true;
+        return Promise.resolve(null);
+      }
+      return bridge.call("fs.read", path);
+    },
+    write: function (path, text) {
+      if (!bridge.available) return Promise.resolve(false);
+      return bridge.call("fs.write", path, text);
+    },
+  };
+
+  const eager = createEager(deps.defined, log, deps.discordVersion, {
+    load: function () { return io.read(METRO_CACHE_FILE).then(function (t) { return t ? JSON.parse(t) : null; }); },
+    save: function (data: CacheData) {
+      io.write(METRO_CACHE_FILE, JSON.stringify(data)).then(undefined, function (e) { log.warn("vendetta: writing the module cache failed:", errorMessage(e)); });
+    },
+  });
+  const commonParts = createCommon({ eager: eager, metro: deps.metro, log: log });
+  const uiParts = createUi({
+    eager: eager,
+    log: log,
+    React: commonParts.React,
+    ReactNative: commonParts.ReactNative,
+    tokens: commonParts.tokens,
+    toastsModule: function () { return commonParts.common.toasts; },
+    getKit: deps.getKit,
+    androidToast: deps.toast,
+  });
+
+  const defs = new Map<string, Defined>();
+  const sessionInstalls = new Map<string, Candidate>(); // installed or updated since start (file written)
+  const pendingUpdates = new Map<string, Candidate>();
+  const removedIds = new Set<string>();
+
+  // ------------------------------------------------------------ shared vendetta object
+  const f = vdFilters;
+  const metroApi = Object.freeze({
+    find: function (filter: any) { return eager.find(filter); },
+    findAll: function (filter: any) { return eager.findAll(filter); },
+    findByProps: function (...props: any[]) { return eager.find(f.byProps.apply(null, props)); },
+    findByPropsAll: function (...props: any[]) { return eager.findAll(f.byProps.apply(null, props)); },
+    findByName: function (name: string, defaultExp?: boolean) { return eager.find(f.byName(name, defaultExp)); },
+    findByNameAll: function (name: string, defaultExp?: boolean) { return eager.findAll(f.byName(name, defaultExp)); },
+    findByDisplayName: function (name: string, defaultExp?: boolean) { return eager.find(f.byDisplayName(name, defaultExp)); },
+    findByDisplayNameAll: function (name: string, defaultExp?: boolean) { return eager.findAll(f.byDisplayName(name, defaultExp)); },
+    findByTypeName: function (name: string, defaultExp?: boolean) { return eager.find(f.byTypeName(name, defaultExp)); },
+    findByTypeNameAll: function (name: string, defaultExp?: boolean) { return eager.findAll(f.byTypeName(name, defaultExp)); },
+    findByStoreName: function (name: string) { return eager.find(f.byStoreName(name)); },
+    findLazy: function (filter: any) { return eager.lazy(function () { return eager.find(filter); }, "A module"); },
+    findByPropsLazy: function (...props: any[]) { return eager.lazy(function () { return eager.find(f.byProps.apply(null, props)); }, "A module with " + props.join(", ")); },
+    findByNameLazy: function (name: string, defaultExp?: boolean) { return eager.lazy(function () { return eager.find(f.byName(name, defaultExp)); }, "A module named " + name); },
+    findByDisplayNameLazy: function (name: string, defaultExp?: boolean) { return eager.lazy(function () { return eager.find(f.byDisplayName(name, defaultExp)); }, "A module named " + name); },
+    findByTypeNameLazy: function (name: string, defaultExp?: boolean) { return eager.lazy(function () { return eager.find(f.byTypeName(name, defaultExp)); }, "A module named " + name); },
+    findByStoreNameLazy: function (name: string) { return eager.lazy(function () { return eager.find(f.byStoreName(name)); }, "The store " + name); },
+    filters: vdFilters,
+    modules: eager.modules,
+    common: commonParts.common,
+  });
+
+  const useProxy = makeUseProxy(commonParts.React);
+  const storageApi = Object.freeze({
+    createProxy: function (target?: any) { return createProxy(target, log); },
+    useProxy: useProxy,
+    createStorage: function (backend: Backend) {
+      if (!backend || typeof backend.get !== "function" || typeof backend.set !== "function") return Promise.reject(new TypeError("createStorage needs a backend with get() and set()"));
+      return loadStorage(backend, log).then(function (s) { return s.proxy; });
+    },
+    wrapSync: wrapSync,
+    awaitSyncWrapper: awaitSyncWrapper,
+    createMMKVBackend: function (name: string) { return fileBackend(io, "vendetta/mmkv/" + safeName(name) + ".json", log); },
+    purgeStorage: function (name: string) {
+      if (!bridge.available) return Promise.resolve();
+      return bridge.call("fs.delete", "vendetta/mmkv/" + safeName(name) + ".json").then(function () {});
+    },
+    createFileBackend: function (path: string) { return fileBackend(io, "vendetta/files/" + safeName(path), log); },
+  });
+
+  function bySource(source: unknown): Defined | undefined {
+    let hit: Defined | undefined;
+    defs.forEach(function (d) { if (d.meta.source === source || d.meta.id === source) hit = d; });
+    return hit;
+  }
+
+  function notHere(what: string) {
+    return function () { return Promise.reject(new Error(what + " isn't supported by Fushicho: install and remove Vendetta plugins in Settings > Fushicho > Plugins.")); };
+  }
+
+  const pluginsApi: any = {
+    fetchPlugin: notHere("vendetta.plugins.fetchPlugin"),
+    installPlugin: notHere("vendetta.plugins.installPlugin"),
+    removePlugin: notHere("vendetta.plugins.removePlugin"),
+    startPlugin: function (id: string) {
+      const d = bySource(id);
+      if (!d) return Promise.reject(new Error("No Vendetta plugin " + String(id)));
+      later(function () { deps.plugins.setEnabled(d.meta.id, true); }, 0);
+      return Promise.resolve();
+    },
+    stopPlugin: function (id: string, disable?: boolean) {
+      const d = bySource(id);
+      if (!d) return;
+      // Later, so a plugin stopping itself from onLoad isn't stopped half way through starting.
+      later(function () {
+        if (disable === false) deps.plugins.stop(d.meta.id);
+        else deps.plugins.setEnabled(d.meta.id, false);
+      }, 0);
+    },
+    getSettings: function (id: string) {
+      const d = bySource(id);
+      return d && d.instance ? d.instance.settings : undefined;
+    },
+  };
+  Object.defineProperty(pluginsApi, "plugins", {
+    enumerable: true,
+    get: function () {
+      const out: any = {};
+      const infos = deps.plugins.list();
+      defs.forEach(function (d) {
+        const info = infos.filter(function (p) { return p.id === d.meta.id; })[0];
+        out[d.meta.source] = { id: d.meta.source, manifest: d.meta.manifest, enabled: !!(info && info.enabled), update: false, js: "" };
+      });
+      return out;
+    },
+  });
+  Object.freeze(pluginsApi);
+
+  function rejectThemes() { return Promise.reject(new Error("Themes aren't supported by Fushicho.")); }
+
+  const sharedLogger = {
+    log: function () { log.info.apply(null, arguments as any); },
+    info: function () { log.info.apply(null, arguments as any); },
+    warn: function () { log.warn.apply(null, arguments as any); },
+    error: function () { log.error.apply(null, arguments as any); },
+    verbose: function () { log.debug.apply(null, arguments as any); },
+    trace: function () { log.debug.apply(null, arguments as any); },
+    time: function () { log.debug.apply(null, arguments as any); },
+  };
+
+  const shared: any = {
+    metro: metroApi,
+    constants: Object.freeze(makeConstants()),
+    utils: Object.freeze({ findInReactTree: findInReactTree, findInTree: findInTree, safeFetch: safeFetch, unfreeze: unfreeze, without: without }),
+    debug: Object.freeze({
+      getDebugInfo: function () {
+        const info = deps.appInfo() || {};
+        const RN = commonParts.ReactNative();
+        return {
+          vendetta: { version: "fushicho-" + deps.version, loader: "Fushicho" },
+          discord: { version: info.discordVersionName, build: info.discordVersionCode },
+          os: { name: RN && RN.Platform ? RN.Platform.OS : "android", version: RN && RN.Platform ? RN.Platform.Version : undefined },
+          fushicho: { core: deps.version, loader: info.loaderVersion },
+        };
+      },
+      connectToDebugger: function () { log.warn("vendetta: connectToDebugger isn't supported by Fushicho"); },
+    }),
+    ui: uiParts.ui,
+    plugins: pluginsApi,
+    themes: Object.freeze({
+      themes: Object.freeze({}),
+      fetchTheme: rejectThemes, installTheme: rejectThemes, selectTheme: rejectThemes, removeTheme: rejectThemes, updateThemes: rejectThemes,
+      getCurrentTheme: function () { return null; },
+    }),
+    commands: Object.freeze({ registerCommand: function () { throw new Error("registerCommand: use the vendetta object a plugin is given"); } }),
+    storage: storageApi,
+    settings: {},
+    loader: Object.freeze({ identity: Object.freeze({ type: "fushicho", version: deps.version }), config: {} }),
+    logger: Object.freeze(sharedLogger),
+    version: "fushicho-" + deps.version,
+    unload: function () {},
+  };
+  // Patches through the global object belong to no plugin and are never undone automatically.
+  shared.patcher = null;
+
+  function ensureGlobals(): void {
+    const set = function (name: string, value: any) {
+      if (value === undefined) return;
+      try {
+        if (G[name] === undefined) Object.defineProperty(G, name, { value: value, writable: true, configurable: true, enumerable: false });
+      } catch (_) {
+        /* leave it */
+      }
+    };
+    set("React", commonParts.React());
+    set("ReactNative", commonParts.ReactNative());
+    set("vendetta", sharedObject());
+  }
+
+  let sharedFrozen: any = null;
+  let sharedPatcher: any = null;
+  function sharedObject(): any {
+    if (sharedFrozen) return sharedFrozen;
+    const o: any = {};
+    Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
+    // `vendetta.patcher` outside a plugin: Fushicho's patcher with the Vendetta argument order (not undone on any stop).
+    o.patcher = sharedPatcher;
+    sharedFrozen = Object.freeze(o);
+    return sharedFrozen;
+  }
+
+  function vendettaFor(api: any, d: Defined, storage: any): any {
+    const plog: Logger = api.log;
+    const o: any = {};
+    Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
+    o.patcher = Object.freeze(createVdPatcher(api.patcher));
+    o.commands = Object.freeze(createCommands(eager, api.patcher, plog));
+    o.plugin = Object.freeze({ id: d.meta.source, manifest: d.meta.manifest, storage: storage });
+    o.logger = Object.freeze({
+      log: plog.info, info: plog.info, warn: plog.warn, error: plog.error,
+      verbose: plog.debug, trace: plog.debug, time: plog.debug,
+    });
+    return Object.freeze(o);
+  }
+
+  function callUnload(d: Defined): void {
+    const inst = d.instance;
+    d.instance = null;
+    if (!inst || typeof inst.onUnload !== "function") return;
+    try {
+      const r = inst.onUnload();
+      if (r && typeof r.then === "function") r.then(undefined, function (e: unknown) { log.error("vendetta plugin " + d.meta.manifest.name + ": onUnload failed:", e); });
+    } catch (e) {
+      log.error("vendetta plugin " + d.meta.manifest.name + ": onUnload failed:", e);
+    }
+  }
+
+  function startPlugin(d: Defined, api: any): Promise<void> {
+    if (d.removed) return Promise.reject(new Error("uninstalled; restart Discord to remove it from the list"));
+    let stopped = false;
+    api.onStop(function () { stopped = true; });
+    const before = eager.stats();
+    const name = d.meta.manifest.name;
+    return Promise.all([
+      eager.ready(),
+      loadStorage(fileBackend(io, STORAGE_DIR + d.meta.slug + ".json", log), log),
+    ]).then(function (results) {
+      const stored = results[1];
+      d.storage = stored;
+      if (stopped) return undefined;
+      ensureGlobals();
+      const vendetta = vendettaFor(api, d, stored.proxy);
+      let instance: any;
+      try {
+        const raw = d.factory.call(undefined, vendetta);
+        const ret = typeof raw === "function" ? raw() : raw;
+        instance = ret != null && ret.default != null ? ret.default : ret != null ? ret : {};
+      } catch (e) {
+        throw new Error("the plugin's code failed to run: " + errorMessage(e));
+      }
+      d.instance = instance;
+      if (typeof instance.onLoad !== "function" && typeof instance.settings !== "function") {
+        log.warn("vendetta plugin " + name + ": its code returned no onLoad and no settings, so it may do nothing");
+      }
+      if (stopped) {
+        callUnload(d);
+        return undefined;
+      }
+      const loaded = typeof instance.onLoad === "function" ? instance.onLoad() : undefined;
+      return Promise.resolve(loaded).then(function () {
+        if (stopped) return;
+        const Settings = instance.settings;
+        if (typeof Settings === "function") {
+          api.settings.define({
+            title: name,
+            items: [{
+              type: "custom",
+              render: function (React: any) {
+                const comps = uiParts.components();
+                const Boundary = comps ? comps.ErrorBoundary : null;
+                const inner = React.createElement(Settings, {});
+                return Boundary ? React.createElement(Boundary, null, inner) : inner;
+              },
+            }],
+          });
+        }
+        const after = eager.stats();
+        log.info("vendetta plugin " + name + " started (" + (after.finds - before.finds) + " finds, " + (after.cacheHits - before.cacheHits) +
+          " from the cache, " + (after.initialised - before.initialised) + " modules initialised by finders)");
+      });
+    }).then(undefined, function (e: unknown) {
+      callUnload(d);
+      throw e;
+    });
+  }
+
+  function define(rawMeta: unknown, factory: unknown): boolean {
+    const meta = checkMeta(rawMeta);
+    if (!meta) {
+      log.error("vendetta: a plugin file passed bad metadata to define(); reinstall it");
+      return false;
+    }
+    if (typeof factory !== "function") {
+      log.error("vendetta: plugin " + meta.id + " has no code");
+      return false;
+    }
+    if (defs.has(meta.id)) {
+      log.warn("vendetta: plugin " + meta.id + " is defined twice; keeping the first");
+      return false;
+    }
+    const d: Defined = { meta: meta, factory: factory as any, instance: null, storage: null, removed: false };
+    defs.set(meta.id, d);
+    try {
+      return deps.plugins.register({
+        id: meta.id,
+        name: meta.manifest.name,
+        description: meta.manifest.description,
+        version: versionOf(meta.manifest, meta.hash),
+        authors: meta.manifest.authors.map(function (a) { return a.name; }),
+        kind: "vendetta",
+        start: function (api: any) { return startPlugin(d, api); },
+        stop: function () {
+          callUnload(d);
+          const s = d.storage;
+          if (s) s.flush();
+        },
+      });
+    } catch (e) {
+      defs.delete(meta.id);
+      log.error("vendetta: registering " + meta.id + " failed:", e);
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------ install / update / uninstall
+  function summaryOf(meta: VdMeta, loaded: boolean): VdPluginSummary {
+    const pending = pendingUpdates.get(meta.id);
+    return {
+      id: meta.id,
+      name: meta.manifest.name,
+      source: meta.source,
+      version: versionOf(meta.manifest, meta.hash),
+      hash: meta.hash,
+      size: meta.size,
+      authors: meta.manifest.authors.map(function (a) { return a.name; }),
+      description: meta.manifest.description,
+      loaded: loaded,
+      restartNeeded: sessionInstalls.has(meta.id) || removedIds.has(meta.id),
+      removed: removedIds.has(meta.id),
+      update: pending ? updateOf(meta, pending) : null,
+    };
+  }
+
+  function updateOf(meta: VdMeta, c: Candidate): VdUpdate {
+    return {
+      id: meta.id, name: c.manifest.name, source: meta.source,
+      oldVersion: versionOf(meta.manifest, meta.hash), newVersion: c.version,
+      oldHash: meta.hash, newHash: c.hash, oldSize: meta.size, newSize: c.size,
+    };
+  }
+
+  /** The newest known metadata: a file written this session wins over the one that ran. */
+  function currentMeta(id: string): VdMeta | null {
+    const s = sessionInstalls.get(id);
+    if (s) return s;
+    const d = defs.get(id);
+    return d ? d.meta : null;
+  }
+
+  function list(): VdPluginSummary[] {
+    const out: VdPluginSummary[] = [];
+    const seen: Record<string, true> = {};
+    defs.forEach(function (d, id) {
+      seen[id] = true;
+      out.push(summaryOf(currentMeta(id) || d.meta, true));
+    });
+    sessionInstalls.forEach(function (c, id) {
+      if (!seen[id] && !removedIds.has(id)) out.push(summaryOf(c, false));
+    });
+    return out;
+  }
+
+  function check(url: unknown): Promise<Candidate & { installed: boolean }> {
+    return fetchCandidate(url, fetchText).then(function (c) {
+      const installed = !removedIds.has(c.id) && (defs.has(c.id) || sessionInstalls.has(c.id));
+      const out: any = {};
+      Object.keys(c).forEach(function (k) { out[k] = (c as any)[k]; });
+      out.installed = installed;
+      return out;
+    });
+  }
+
+  function writeFile(path: string, text: string): Promise<void> {
+    if (!bridge.available) return Promise.reject(new Error("Fushicho can't write files: " + (errorMessage("the loader's bridge isn't available"))));
+    return bridge.call("fs.write", path, text).then(function (ok: unknown) {
+      if (ok !== true) throw new Error("writing " + path + " failed");
+    });
+  }
+
+  function install(urlOrCandidate: unknown): Promise<VdPluginSummary> {
+    const get = urlOrCandidate !== null && typeof urlOrCandidate === "object" && typeof (urlOrCandidate as any).source === "string"
+      ? check((urlOrCandidate as any).source)
+      : check(urlOrCandidate);
+    return get.then(function (c) {
+      if (c.installed) throw new Error(c.manifest.name + " is already installed. Use Check for update on its page.");
+      return writeFile(c.file, c.wrapper).then(function () {
+        sessionInstalls.set(c.id, c);
+        removedIds.delete(c.id);
+        try {
+          deps.plugins.setEnabled(c.id, true);
+        } catch (_) {
+          /* only clears an old "off" switch */
+        }
+        log.info("vendetta: installed " + c.manifest.name + " from " + c.source + " (" + c.size + " bytes, sha256 " + c.hash.slice(0, 12) + "…) as " + c.file + "; it starts after a restart");
+        return summaryOf(c, defs.has(c.id));
+      });
+    });
+  }
+
+  function checkUpdate(id: string): Promise<VdUpdate | null> {
+    const meta = currentMeta(id);
+    if (!meta || removedIds.has(id)) return Promise.reject(new Error("No installed Vendetta plugin " + String(id)));
+    return fetchCandidate(meta.source, fetchText).then(function (c) {
+      if (c.hash === meta.hash) {
+        pendingUpdates.delete(id);
+        return null;
+      }
+      pendingUpdates.set(id, c);
+      log.info("vendetta: update found for " + meta.manifest.name + ": " + versionOf(meta.manifest, meta.hash) + " -> " + c.version + " (" + c.size + " bytes)");
+      return updateOf(meta, c);
+    });
+  }
+
+  function update(id: string): Promise<VdPluginSummary> {
+    const c = pendingUpdates.get(id);
+    if (!c) return Promise.reject(new Error("Check for an update first: only an update you have seen is installed."));
+    if (removedIds.has(id)) return Promise.reject(new Error("This plugin was uninstalled."));
+    return writeFile(c.file, c.wrapper).then(function () {
+      pendingUpdates.delete(id);
+      sessionInstalls.set(id, c);
+      log.info("vendetta: updated " + c.manifest.name + " to " + c.version + " (sha256 " + c.hash.slice(0, 12) + "…); it applies after a restart");
+      return summaryOf(c, defs.has(id));
+    });
+  }
+
+  function uninstall(id: string): Promise<boolean> {
+    const meta = currentMeta(id);
+    if (typeof id !== "string" || id.indexOf(PLUGIN_ID_PREFIX) !== 0 || !meta) return Promise.reject(new Error("No installed Vendetta plugin " + String(id)));
+    const d = defs.get(id);
+    if (d) {
+      d.removed = true;
+      try {
+        deps.plugins.stop(id);
+      } catch (e) {
+        log.warn("vendetta: stopping " + id + " failed:", e);
+      }
+    }
+    if (!bridge.available) return Promise.reject(new Error("Fushicho can't delete files: the loader's bridge isn't available"));
+    return bridge.call("fs.delete", FILE_PREFIX + meta.slug + ".js").then(function () {
+      return bridge.call("fs.delete", STORAGE_DIR + meta.slug + ".json");
+    }).then(function () {
+      removedIds.add(id);
+      pendingUpdates.delete(id);
+      sessionInstalls.delete(id);
+      log.info("vendetta: uninstalled " + meta.manifest.name + " (" + id + ")");
+      return true;
+    });
+  }
+
+  const api = Object.freeze({
+    define: define,
+    check: check,
+    install: install,
+    list: list,
+    checkUpdate: checkUpdate,
+    update: update,
+    uninstall: uninstall,
+    /** The `vendetta` object without a plugin (for the console; patches made through it are never undone). */
+    get shared() { return sharedObject(); },
+    /** How the finders did this session. */
+    stats: function () { return eager.stats(); },
+  });
+
+  // Fushicho's own patcher for the shared object (owner "vendetta"): set by index.ts.
+  function setSharedPatcher(p: any): void {
+    sharedPatcher = Object.freeze(createVdPatcher(p));
+  }
+
+  const screens = createVdScreens({
+    api: {
+      check: check, install: install, list: list, checkUpdate: checkUpdate, update: update, uninstall: uninstall,
+      isVendetta: function (id: string) { return defs.has(id) || sessionInstalls.has(id); },
+    },
+    restart: deps.restart,
+    toast: function (t: string) { deps.toast(t); },
+    log: log,
+  });
+
+  return {
+    api: api,
+    /** Added to fushicho.plugins. */
+    pluginApi: {
+      installVendetta: install,
+      checkVendetta: check,
+      listVendetta: list,
+      checkVendettaUpdate: checkUpdate,
+      updateVendetta: update,
+      uninstallVendetta: uninstall,
+    },
+    screens: screens,
+    setSharedPatcher: setSharedPatcher,
+    flushCache: eager.flushCache,
+  };
+}

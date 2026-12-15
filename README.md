@@ -67,6 +67,11 @@ Discord would otherwise do.
   API: find Discord's modules (including ones that load late), patch functions
   with `before`/`after`/`instead`, store settings. Everything a plugin patches
   is undone when it stops.
+- **Vendetta plugins.** Plugins made for Vendetta, Bunny, Revenge and Kettu
+  can be added from their URL in Settings > Fushicho > Plugins. Fushicho shows
+  what you are installing first, updates them only when you tap Update, and
+  runs them through its own implementation of the Vendetta plugin API. See
+  [Vendetta plugins](docs/plugins.md#vendetta-plugins).
 - **Safe mode and crash-loop protection.** If Discord fails to finish starting
   twice in a row, the third start is in safe mode: plugins and JS tweaks stay
   off for that start, and the settings page stays reachable. You can also turn
