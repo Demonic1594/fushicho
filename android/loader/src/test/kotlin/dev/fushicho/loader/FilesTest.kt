@@ -110,13 +110,49 @@ class FilesTest {
         val stored = """{"safeMode":true,"custom":1}"""
         file.writeText(stored)
         val failing = ConfigStore(file) { throw IOException("EIO") }
+        assertFalse(failing.unreadable)
         val config = failing.load()
+        // The payload gets the defaults (the stored safeMode is unknown), but the store is
+        // marked unreadable, which makes the boot safe mode "config-unreadable" (see below).
         assertEquals(false, config["safeMode"])
         assertNull(config["custom"])
+        assertTrue(failing.unreadable)
         assertEquals(stored, file.readText()) // untouched
         assertFalse(failing.corruptFile.exists())
+        // Saving the defaults (what the core would send back) is refused; the file is kept.
+        assertThrows(ConfigStore.UnreadableException::class.java) { failing.save(config) }
+        assertThrows(ConfigStore.UnreadableException::class.java) { failing.save(mapOf("safeMode" to false)) }
+        assertEquals(stored, file.readText())
         // Once reading works again, the stored config is still there.
         assertEquals(true, ConfigStore(file).load()["safeMode"])
+    }
+
+    @Test fun unreadableIsClearedOnlyByALaterSuccessfulLoad() {
+        val file = File(tmp.root, "home/config.json")
+        file.parentFile.mkdirs()
+        file.writeText("""{"safeMode":true}""")
+        var fail = true
+        val s = ConfigStore(file) { if (fail) throw IOException("EIO") else it.readText() }
+        s.load()
+        assertTrue(s.unreadable)
+        fail = false
+        // The file is readable again, but whoever got the defaults still must not save them.
+        assertThrows(ConfigStore.UnreadableException::class.java) { s.save(mapOf("safeMode" to false)) }
+        assertEquals("""{"safeMode":true}""", file.readText())
+        assertEquals(true, s.load()["safeMode"]) // a successful read clears the flag
+        assertFalse(s.unreadable)
+        s.save(mapOf("safeMode" to false))
+        assertEquals(false, JsonValues.parseObject(file.readText())["safeMode"])
+    }
+
+    @Test fun missingOrCorruptedConfigIsNotUnreadable() {
+        val s = store()
+        s.load()
+        assertFalse(s.unreadable)
+        s.file.writeText("{broken")
+        s.load()
+        assertFalse(s.unreadable)
+        s.save(mapOf("safeMode" to true)) // saving works
     }
 
     @Test fun configThatIsAFolderFallsBackToDefaults() {
@@ -148,6 +184,30 @@ class FilesTest {
         assertEquals(SafeModePolicy.Decision(false, null, 0), SafeModePolicy.decide(false, 0, countable = false))
         assertEquals(SafeModePolicy.Decision(false, null, 2), SafeModePolicy.decide(false, 2, countable = false))
         assertEquals(SafeModePolicy.Decision(true, "user", 0), SafeModePolicy.decide(true, 2, countable = false))
+        // An unreadable config.json: safe mode for this boot, counter reset, whether countable or not.
+        assertEquals(SafeModePolicy.Decision(true, "config-unreadable", 0), SafeModePolicy.decide(false, 1, configUnreadable = true))
+        assertEquals(SafeModePolicy.Decision(true, "config-unreadable", 0), SafeModePolicy.decide(false, 2, countable = false, configUnreadable = true))
+    }
+
+    @Test fun unreadableConfigStartsInSafeModeForThatBootOnly() {
+        val home = File(tmp.root, "home")
+        val file = File(home, "config.json")
+        home.mkdirs()
+        file.writeText("""{"safeMode":false,"plugins":{"disabled":["p"]}}""")
+        var fail = true
+        val store = ConfigStore(file) { if (fail) throw IOException("EIO") else it.readText() }
+        val guard = BootGuard(File(home, "boot-count"))
+        guard.onInject(false)
+        val config = store.load()
+        val decision = guard.onInject(config["safeMode"] == true, configUnreadable = store.unreadable)
+        assertEquals(SafeModePolicy.Decision(true, "config-unreadable", 0), decision)
+        assertEquals(decision, guard.lastDecision)
+        assertEquals(0, guard.readCount())
+        // Next boot, the file reads fine: normal start, and config.json was never changed.
+        fail = false
+        val next = store.load()
+        assertEquals(SafeModePolicy.Decision(false, null, 1), guard.onInject(next["safeMode"] == true, configUnreadable = store.unreadable))
+        assertEquals(listOf("p"), (next["plugins"] as Map<*, *>)["disabled"])
     }
 
     @Test fun onlyConfirmableStartsCount() {

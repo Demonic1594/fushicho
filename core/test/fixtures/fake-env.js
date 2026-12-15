@@ -33,16 +33,49 @@
 
   // ------------------------------------------------------------- timers
   var nextTimerId = 1;
+  function fakeSetTimeout(fn, ms) {
+    var id = nextTimerId++;
+    var delay = typeof ms === "number" && ms > 0 ? ms : 0;
+    T.timers.push({ id: id, at: T.now + delay, fn: fn, args: Array.prototype.slice.call(arguments, 2) });
+    return id;
+  }
+  function fakeClearTimeout(id) {
+    T.timers = T.timers.filter(function (t) { return t.id !== id; });
+  }
+  // React Native's polyfillGlobal (old architecture, Libraries/Utilities/PolyfillFunctions):
+  // Object.defineProperty with a lazy getter, so an accessor already on the
+  // global is replaced without its setter being called.
+  function polyfillGlobal(name, getValue) {
+    var desc = Object.getOwnPropertyDescriptor(g, name);
+    if (desc && desc.configurable === false) return;
+    var value;
+    var valueSet = false;
+    Object.defineProperty(g, name, {
+      configurable: true,
+      enumerable: true,
+      get: function () {
+        if (!valueSet) {
+          valueSet = true;
+          value = getValue();
+        }
+        return value;
+      },
+      set: function (v) {
+        valueSet = true;
+        value = v;
+      },
+    });
+  }
+  // How timers appear: a plain assignment (default) or, with the option
+  // timersVia: "polyfillGlobal", the way old-architecture React Native does it.
   T.installTimers = function () {
-    g.setTimeout = function (fn, ms) {
-      var id = nextTimerId++;
-      var delay = typeof ms === "number" && ms > 0 ? ms : 0;
-      T.timers.push({ id: id, at: T.now + delay, fn: fn, args: Array.prototype.slice.call(arguments, 2) });
-      return id;
-    };
-    g.clearTimeout = function (id) {
-      T.timers = T.timers.filter(function (t) { return t.id !== id; });
-    };
+    if (T.options.timersVia === "polyfillGlobal") {
+      polyfillGlobal("setTimeout", function () { return fakeSetTimeout; });
+      polyfillGlobal("clearTimeout", function () { return fakeClearTimeout; });
+      return;
+    }
+    g.setTimeout = fakeSetTimeout;
+    g.clearTimeout = fakeClearTimeout;
   };
   // Advances fake time, running due timers in order (also ones they schedule).
   T.tick = function (ms) {
@@ -110,6 +143,20 @@
   };
   if (T.options.nativeModuleLocation === "proxy") {
     g.nativeModuleProxy = { FileReaderModule: T.fileReaderModule };
+  } else if (T.options.nativeModuleLocation === "legacy") {
+    // Old architecture: nativeModuleProxy exists before the bundle, but a
+    // module can only be built once React Native's NativeModules has set
+    // global.__fbGenNativeModule (it throws before that, like JSINativeModules).
+    g.nativeModuleProxy = {};
+    Object.defineProperty(g.nativeModuleProxy, "FileReaderModule", {
+      enumerable: true,
+      get: function () {
+        if (typeof g.__fbGenNativeModule !== "function") {
+          throw new Error("getPropertyAsFunction: property '__fbGenNativeModule' is undefined, expected a Function");
+        }
+        return T.fileReaderModule;
+      },
+    });
   } else if (T.options.nativeModuleLocation === "turbo") {
     g.__turboModuleProxy = function (name) { return name === "FileReaderModule" ? T.fileReaderModule : null; };
   }

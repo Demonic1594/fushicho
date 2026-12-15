@@ -239,3 +239,54 @@ test("timers that exist before the core: probes before the bundle don't mark rea
   assert.equal(w.fushicho.ready, true);
   assert.equal(w.T.mainRan, true);
 });
+
+// Old-architecture React Native installs timers with polyfillGlobal
+// (Object.defineProperty with a lazy getter): the core's setTimeout accessor is
+// replaced without its setter running, so only the bridge answer can start the
+// Metro probe. With Hermes, a Metro prefix and metro >= 0.88, no `__r` is seen either.
+for (const location of ["legacy", "proxy"]) {
+  test("old architecture (timers via polyfillGlobal, bridge " + location + "): ready and boot.ok without __r", async () => {
+    const w = createWorld({ options: { nativeModuleLocation: location, timersVia: "polyfillGlobal" } }).loadCore();
+    let started = 0;
+    w.fushicho.plugins.register({ id: "p", start() { started++; } });
+    w.loadBundle({ hermesVars: true, prefix: "dc_", modern: true });
+    assert.equal(w.T.mainRan, true);
+    assert.equal(typeof Object.getOwnPropertyDescriptor(w.context, "setTimeout").get, "function", "timers came from polyfillGlobal");
+    w.tick(0);
+    assert.equal(w.fushicho.ready, false, "no timer path: the setter never ran");
+    // React Native delivers the bridge answer in a later task, after the bundle.
+    await w.settle();
+    w.tick(0);
+    assert.equal(w.fushicho.ready, true);
+    assert.equal(started, 1);
+    assert.ok(!w.hasLog(/was not found .*starting anyway/), "Metro was found, not degraded");
+    w.tick(11000);
+    await w.settle();
+    assert.equal(w.T.bootOk, 1);
+  });
+}
+
+test("old architecture without Metro: the bridge-started probe still reaches degraded ready and boot.ok", async () => {
+  const w = createWorld({ options: { nativeModuleLocation: "proxy", timersVia: "polyfillGlobal" } }).loadCore();
+  w.run("__test.installTimers();");
+  await w.settle();
+  w.tick(16000);
+  assert.equal(w.fushicho.ready, true);
+  assert.ok(w.hasLog(/module system \(Metro\) was not found .*starting anyway/, 2));
+  w.tick(60000);
+  await w.settle();
+  assert.equal(w.T.bootOk, 1);
+});
+
+test("the probe started by both the timer path and the bridge answer runs once", async () => {
+  const w = createWorld({ options: { nativeModuleLocation: "proxy" } }).loadCore();
+  w.run("__test.installTimers();"); // plain assignment: the timer path starts the probe
+  await w.settle(); // the bridge answer tries to start it again
+  w.tick(16000);
+  assert.equal(w.fushicho.ready, true);
+  assert.equal(w.logs(2).filter((t) => /was not found .*starting anyway/.test(t)).length, 1);
+  w.tick(60000);
+  await w.settle();
+  assert.equal(w.T.bootOk, 1);
+  assert.equal(w.T.timers.length, 0, "no second probe loop left running");
+});

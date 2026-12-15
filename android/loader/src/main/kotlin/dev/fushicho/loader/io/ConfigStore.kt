@@ -4,12 +4,16 @@ import dev.fushicho.loader.logic.ConfigModel
 import dev.fushicho.loader.logic.JsonValues
 import dev.fushicho.loader.logic.Logger
 import java.io.File
+import java.io.IOException
 
 /**
  * Reads and writes `home/config.json`. A missing or empty file gives the defaults (and they are
  * written); a corrupted one is kept as `config.json.corrupt` (so nothing is silently lost) and
  * replaced by the defaults. A file that exists but cannot be read (an I/O error) gives the
- * defaults for this call only and is never overwritten, so a transient error loses nothing.
+ * defaults for this call only and is never overwritten, so a transient error loses nothing:
+ * [unreadable] is then true, and [save] refuses until a later [load] reads the file again
+ * (whoever saves would otherwise write back the defaults it was given). The loader starts that
+ * boot in safe mode with the reason "config-unreadable" (docs/architecture.md section 5).
  *
  * @param readText how the file is read; replaceable in tests to simulate I/O errors.
  */
@@ -17,7 +21,19 @@ class ConfigStore(
     val file: File,
     private val readText: (File) -> String = { it.readText(Charsets.UTF_8) },
 ) {
+    /** Thrown by [save] while the stored file could not be read. */
+    class UnreadableException(message: String) : IOException(message)
+
     val corruptFile: File get() = File(file.parentFile, file.name + ".corrupt")
+
+    /**
+     * True when the last [load] found the file but could not read it. The defaults it returned
+     * stand in for a config that still exists, so nothing may write over the file until a
+     * later [load] succeeds.
+     */
+    @Volatile
+    var unreadable: Boolean = false
+        private set
 
     @Synchronized
     fun load(): MutableMap<String, Any?> {
@@ -25,8 +41,10 @@ class ConfigStore(
             if (file.isFile) readText(file) else null
         } catch (t: Throwable) {
             Logger.w("Could not read ${file.name}; using the defaults without touching the file", t)
+            unreadable = true
             return ConfigModel.defaults()
         }
+        unreadable = false
 
         val parsed: Map<String, Any?>? = if (text.isNullOrBlank()) {
             null
@@ -55,9 +73,13 @@ class ConfigStore(
         return result.config
     }
 
-    /** Normalizes and writes [config] atomically. Returns what was written. */
+    /**
+     * Normalizes and writes [config] atomically. Returns what was written.
+     * @throws UnreadableException while [unreadable]: the file is kept as it is.
+     */
     @Synchronized
     fun save(config: Map<String, Any?>): MutableMap<String, Any?> {
+        if (unreadable) throw UnreadableException(UNREADABLE_MESSAGE)
         val normalized = ConfigModel.normalize(config).config
         write(normalized)
         return normalized
@@ -65,5 +87,10 @@ class ConfigStore(
 
     private fun write(config: Map<String, Any?>) {
         AtomicFiles.writeText(file, JsonValues.stringify(config, indent = 2) + "\n")
+    }
+
+    companion object {
+        const val UNREADABLE_MESSAGE =
+            "config.json could not be read when Discord started; it is not overwritten in this session (restart Discord to try again)"
     }
 }

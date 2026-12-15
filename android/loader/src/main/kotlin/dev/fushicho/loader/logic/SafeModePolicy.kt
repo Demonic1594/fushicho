@@ -19,6 +19,7 @@ object SafeModePolicy {
     const val THRESHOLD = 3
     const val REASON_CRASH_LOOP = "crash-loop"
     const val REASON_USER = "user"
+    const val REASON_CONFIG_UNREADABLE = "config-unreadable"
 
     data class Decision(val safeMode: Boolean, val reason: String?, val newCount: Int)
 
@@ -31,9 +32,11 @@ object SafeModePolicy {
     /**
      * @param countable whether this start can send `boot.ok` (see [countsTowardCrashLoop]).
      *   User safe mode is honoured either way.
+     * @param configUnreadable whether `config.json` exists but could not be read for this start.
      */
-    fun decide(userSafeMode: Boolean, count: Int, countable: Boolean = true): Decision = when {
+    fun decide(userSafeMode: Boolean, count: Int, countable: Boolean = true, configUnreadable: Boolean = false): Decision = when {
         userSafeMode -> Decision(true, REASON_USER, 0)
+        configUnreadable -> Decision(true, REASON_CONFIG_UNREADABLE, 0)
         !countable -> Decision(false, null, count)
         count >= THRESHOLD - 1 -> Decision(true, REASON_CRASH_LOOP, 0)
         else -> Decision(false, null, count + 1)

@@ -21,15 +21,18 @@ class BootGuard(val counterFile: File) {
     /**
      * Called once per injection, before any script runs. [countable] is false when this start
      * can never send `boot.ok` (no bridge or no core): the counter is then left alone.
+     * [configUnreadable] is true when `config.json` exists but could not be read.
      */
     @Synchronized
-    fun onInject(userSafeMode: Boolean, countable: Boolean = true): SafeModePolicy.Decision {
+    fun onInject(userSafeMode: Boolean, countable: Boolean = true, configUnreadable: Boolean = false): SafeModePolicy.Decision {
         val count = readCount()
-        val decision = SafeModePolicy.decide(userSafeMode, count, countable)
+        val decision = SafeModePolicy.decide(userSafeMode, count, countable, configUnreadable)
         if (decision.newCount != count || !counterFile.isFile) writeCount(decision.newCount)
         lastDecision = decision
         if (decision.reason == SafeModePolicy.REASON_CRASH_LOOP) {
             Logger.w("Discord did not finish booting ${SafeModePolicy.THRESHOLD} times in a row: starting in safe mode")
+        } else if (decision.reason == SafeModePolicy.REASON_CONFIG_UNREADABLE) {
+            Logger.w("config.json could not be read: starting in safe mode, and config.json is not written in this session")
         }
         return decision
     }

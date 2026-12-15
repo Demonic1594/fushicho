@@ -21,12 +21,14 @@ import { createTweaks, type TweakContext } from "./tweaks/index";
 import { createNoTrack } from "./tweaks/noTrack";
 import { createSettingsUi } from "./ui/settings";
 import { createToast } from "./ui/toast";
-import { flushParkedTimers, hasTimers, later } from "./util";
+import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
 
 declare const __FUSHICHO_VERSION__: string;
 
 const VERSION = typeof __FUSHICHO_VERSION__ === "string" ? __FUSHICHO_VERSION__ : "0.0.0-dev";
 const BOOT_OK_DELAY_MS = 10000;
+/** native.safeModeReason when the loader could not read config.json (contract section 5). */
+const CONFIG_UNREADABLE = "config-unreadable";
 // Fallback ready path (see startMetroProbe): how often to look for Metro and
 // how long before starting without it.
 const METRO_PROBE_INTERVAL_MS = 250;
@@ -49,7 +51,11 @@ function main(): void {
   const patcher = patcherCore.create("");
   const bridgeInternals = createBridge(native, metro, log);
   const bridge = bridgeInternals.api;
-  const config = createConfigStore(native.config, bridgeInternals, log);
+  // The loader could not read config.json: native.config is the defaults, and
+  // writing them back would replace the user's config (the loader refuses
+  // config.set then too). Safe mode for this boot, nothing persisted.
+  const configUnreadable = native.safeModeReason === CONFIG_UNREADABLE;
+  const config = createConfigStore(native.config, bridgeInternals, log, !configUnreadable);
 
   // ---------------------------------------------------------------- state
   let ready = false;
@@ -58,7 +64,9 @@ function main(): void {
   // Effective safe mode for this boot. config.data.safeMode stays the STORED
   // value (it is what every config save writes back); crash-loop safe mode
   // comes only from native.safeModeReason and is never persisted. Only
-  // app.setSafeMode changes the stored value.
+  // app.setSafeMode changes the stored value. Any non-null reason from the
+  // loader ("crash-loop", "config-unreadable", "user", or one added later)
+  // means safe mode.
   let safeMode = native.safeModeReason != null || config.data.safeMode === true;
   let safeModeReason: string | null = native.safeModeReason || (config.data.safeMode ? "user" : null);
 
@@ -146,6 +154,15 @@ function main(): void {
   // ---------------------------------------------------------------- app
   function setSafeMode(on: boolean): void {
     const value = !!on;
+    if (configUnreadable) {
+      // The stored config is unknown (it may have safe mode on or plugins
+      // disabled) and can't be saved: stay in safe mode until a restart.
+      if (!value) {
+        log.warn("safe mode can't be turned off: config.json could not be read when Discord started");
+        toast("Fushicho can't turn safe mode off: its config file could not be read when Discord started. Restart Discord to try again.");
+      }
+      return;
+    }
     config.setSafeMode(value);
     if (value === safeMode) return;
     safeMode = value;
@@ -274,7 +291,9 @@ function main(): void {
     if (safeMode) {
       toast(safeModeReason === "crash-loop"
         ? "Fushicho: Discord kept crashing, so safe mode is on and plugins are off. Turn it off in Settings > Fushicho."
-        : "Fushicho safe mode is on: plugins are off.");
+        : configUnreadable
+          ? "Fushicho: its config file (config.json) could not be read, so safe mode is on for this start, plugins are off and settings aren't saved. Restart Discord to try again."
+          : "Fushicho safe mode is on: plugins are off.");
     } else {
       plugins.startAll();
     }
@@ -399,6 +418,79 @@ function main(): void {
     }
   }
   whenTimersExist(startMetroProbe);
+
+  // Old-architecture React Native installs timers with polyfillGlobal, which
+  // uses Object.defineProperty: that replaces the accessor above without
+  // calling its setter, so the timer path never fires there. A bridge answer
+  // needs no timers: the loader answers on the native side, and React Native
+  // delivers it in a later JS task, after the scripts already queued (Discord's
+  // bundle) have run. Starting the probe from there is safe to repeat
+  // (startMetroProbe runs once), and it only starts once timers exist, since
+  // a probe step without timers would wait until "ready".
+  // On the old architecture the bridge's native module can't be reached
+  // before Discord's bundle defines React Native's NativeModules (it sets the
+  // global __fbGenNativeModule), so a call that fails without timers is made
+  // once more after that assignment, from a promise job, which runs after the
+  // bundle's synchronous code.
+  let bridgeProbeRetried = false;
+  function startMetroProbeFromBridge(): void {
+    const settled = function (): void {
+      if (ready || probeStarted) return;
+      if (hasTimers()) {
+        startMetroProbe();
+        return;
+      }
+      if (bridgeProbeRetried || typeof Promise !== "function") return;
+      bridgeProbeRetried = true;
+      whenGlobalAssigned("__fbGenNativeModule", function () {
+        Promise.resolve().then(startMetroProbeFromBridge);
+      });
+    };
+    try {
+      bridge.call("bridge.info").then(settled, function (e: unknown) {
+        log.debug("bridge.info at start failed (" + errorMessage(e) + ")");
+        settled();
+      });
+    } catch (e) {
+      log.debug("bridge.info at start failed (" + errorMessage(e) + ")");
+    }
+  }
+
+  // Calls fn once when a script assigns `name` on the global object (a plain
+  // assignment; defineProperty replaces the accessor silently, as above).
+  function whenGlobalAssigned(name: string, fn: () => void): void {
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(G, name);
+    } catch (_) {
+      desc = undefined;
+    }
+    if (desc) return; // already there: nothing to wait for
+    let current: unknown;
+    try {
+      Object.defineProperty(G, name, {
+        configurable: true,
+        enumerable: true,
+        get: function () { return current; },
+        set: function (v) {
+          current = v;
+          try {
+            Object.defineProperty(G, name, { value: v, writable: true, configurable: true, enumerable: true });
+          } catch (_) {
+            /* keep the accessor; it still returns the value */
+          }
+          try {
+            fn();
+          } catch (e) {
+            log.error("ready fallback failed:", e);
+          }
+        },
+      });
+    } catch (e) {
+      log.debug("cannot watch " + name + ": " + errorMessage(e));
+    }
+  }
+  if (typeof Promise === "function") startMetroProbeFromBridge();
 
   // ---------------------------------------------------------------- start
   if (!safeMode) tweaks.applyEnabled();

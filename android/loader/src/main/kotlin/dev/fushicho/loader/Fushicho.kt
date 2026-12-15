@@ -69,8 +69,10 @@ class Fushicho(
     /** Runs right before Discord's bundle loads into a React instance. */
     private fun prepareScripts(): List<ScriptPlan.Script> {
         // The payload carries config.json exactly as stored; the effective safe mode for this
-        // boot is passed only as safeModeReason ("user" or "crash-loop"), from which the core
-        // derives it. Nothing here writes safe mode into the config.
+        // boot is passed only as safeModeReason ("user", "crash-loop" or "config-unreadable"),
+        // from which the core derives it. Nothing here writes safe mode into the config. If
+        // config.json exists but could not be read, `config` is the defaults, this boot runs in
+        // safe mode and the store refuses to save until it can read the file again.
         val config = loadConfig()
 
         val devCore = devCorePath(config)
@@ -79,7 +81,7 @@ class Fushicho(
         // toward the crash loop, or a healthy Discord would end up in safe mode.
         val countable = SafeModePolicy.countsTowardCrashLoop(bridgeInstalled, devCore, packagedCore)
         if (!countable) Logger.w("This start cannot confirm boot.ok (bridge installed: $bridgeInstalled); not counted toward crash-loop protection")
-        val decision = bootGuard.onInject(ConfigModel.isSafeMode(config), countable)
+        val decision = bootGuard.onInject(ConfigModel.isSafeMode(config), countable, configStore.unreadable)
         if (decision.safeMode) {
             Logger.w("Safe mode (${decision.reason}): native.js and the packaged core only, no plugins or dev core")
         }

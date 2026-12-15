@@ -20,7 +20,8 @@ First alpha, planned as 0.1.0. Not yet tested on a real device.
 - Crash-loop protection: if Discord fails to finish starting twice in a row,
   the third start is in safe mode (that start only; `config.json` is not
   changed). User safe mode is a config setting, switchable from Discord's
-  settings.
+  settings. A `config.json` that exists but can't be read starts that boot in
+  safe mode (reason `config-unreadable`) and is never overwritten.
 - Native tweak `blockCrashReporting`: turns off Discord's Sentry crash
   reporting.
 - Core (JavaScript, runs in Hermes): Metro module finder with lazy `waitFor`,

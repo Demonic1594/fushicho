@@ -56,11 +56,13 @@ class BridgeMethods(
         }
         "fs.write" -> {
             expectArgs(method, args, 2, "path, text")
+            refuseConfigFileWhileUnreadable(args[0])
             fs.writeText(args[0], args[1])
             true
         }
         "fs.delete" -> {
             expectArgs(method, args, 1, "path")
+            refuseConfigFileWhileUnreadable(args[0])
             fs.delete(args[0])
         }
         "fs.exists" -> {
@@ -78,6 +80,8 @@ class BridgeMethods(
         "config.set" -> {
             expectArgs(method, args, 1, "config")
             val value = args[0] as? Map<*, *> ?: throw BridgeException("config.set expects an object")
+            // The caller's config came from the defaults the loader used instead of the stored one.
+            if (config.unreadable) throw BridgeException(ConfigStore.UNREADABLE_MESSAGE)
             @Suppress("UNCHECKED_CAST")
             config.save(JsonValues.toPlain(value) as Map<String, Any?>)
             true
@@ -103,6 +107,18 @@ class BridgeMethods(
             )
         }
         else -> throw BridgeException("unknown method: $method")
+    }
+
+    /** While config.json can't be read, it may not be replaced or deleted through `fs.*` either. */
+    private fun refuseConfigFileWhileUnreadable(path: Any?) {
+        if (!config.unreadable) return
+        val target = fs.resolve(path)
+        val same = try {
+            target.canonicalFile == config.file.canonicalFile
+        } catch (_: Throwable) {
+            target.absoluteFile == config.file.absoluteFile
+        }
+        if (same) throw BridgeException(ConfigStore.UNREADABLE_MESSAGE)
     }
 
     private fun expectArgs(method: String, args: List<Any?>, count: Int, names: String = "") {

@@ -201,6 +201,11 @@ Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core sti
   `config.json`. Discord shows a short message when it happens. Fix or remove the plugin that
   caused it. Starts are not counted when the Fushicho core or its bridge to the loader is
   missing, since no good start could be recorded then.
+- **Config file unreadable.** If `files/fushicho/config.json` exists but can't be read (for
+  example a storage error), that start is in safe mode, Discord shows a message saying the
+  config file couldn't be read, and Fushicho doesn't save settings until a restart, so the file
+  is never replaced by defaults. Restart Discord; if it keeps happening, check the file's owner
+  and permissions (see the commands below).
 - **In Discord.** Fushicho adds a **Fushicho** page to Discord's settings (**Settings >
   Fushicho**), with a safe-mode switch. This is how you turn safe mode off again. The page
   depends on Discord's internals and may not appear in every Discord version.

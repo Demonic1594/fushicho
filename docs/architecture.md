@@ -44,7 +44,7 @@ In a *before* hook, once per React instance, it runs these with the original
    (or `home/dev/fushicho.js` if `config.devCore` is true, for local testing)
 3. every `home/plugins/*.js`, sorted by file name
 
-In safe mode (`config.safeMode` true, reason `"user"`, or crash-loop safe mode from section 5) the
+In safe mode (`config.safeMode` true, reason `"user"`; crash-loop safe mode, or an unreadable `config.json`, from section 5) the
 loader runs `native.js` and the **packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
 off, so the user can still open the Fushicho settings and switch safe mode off. Native tweaks still apply.
 
@@ -56,7 +56,7 @@ globalThis.__fushicho_native = {
   config: { ...contents of home/config.json... },
   discord: { versionName: "x", versionCode: 123 },
   paths: { home: "/data/user/0/com.discord/files/fushicho", plugins: ".../plugins" },
-  safeModeReason: null | "crash-loop" | "user",
+  safeModeReason: null | "user" | "crash-loop" | "config-unreadable",
   bridge: { version: 1 }
 };
 ```
@@ -64,6 +64,10 @@ globalThis.__fushicho_native = {
 ## 3. Config (`home/config.json`)
 
 Created with defaults by the loader if missing. Unknown keys are kept.
+If the file exists but can't be read (an I/O error), the loader uses the defaults for that
+boot, starts it in safe mode (reason `"config-unreadable"`, section 5) and never writes the
+file: `config.set` (and `fs.write`/`fs.delete` of `config.json`) answer with an error until
+the loader has read the file again.
 
 ```json
 {
@@ -101,7 +105,7 @@ Methods (all paths relative to `home`; reject absolute paths and `..`):
 | `fs.exists` | `path` | boolean |
 | `fs.list` | `dir` | array of names |
 | `config.get` | – | config object |
-| `config.set` | `config object` | true (writes config.json atomically) |
+| `config.set` | `config object` | true (writes config.json atomically); an error while config.json can't be read (section 3) |
 | `boot.ok` | – | true (resets the crash-loop counter, see 5) |
 | `app.restart` | – | true (restarts Discord's process) |
 | `app.info` | – | `{ versionName, versionCode, safeMode, safeModeReason }` |
@@ -116,6 +120,18 @@ payload's `safeModeReason: "crash-loop"`: the payload's `config` is `config.json
 as it is (it does not force `config.safeMode`), and `config.json` is not changed,
 so the start after it is normal again. The core treats a non-null `safeModeReason`
 as safe mode, shows a toast and keeps plugins and JS tweaks off.
+
+Reasons in `safeModeReason`:
+
+- `"user"`: `config.safeMode` is true. Turned off from Discord with `app.setSafeMode(false)`.
+- `"crash-loop"`: as above, for one boot. The user can still turn it off for that boot.
+- `"config-unreadable"`: `config.json` exists but could not be read (section 3). The payload's
+  `config` is the defaults (the stored one, which may have safe mode on or plugins disabled, is
+  unknown), so plugins must not run on it. The loader refuses `config.set` for that boot, and the
+  core does not write the config at all (changes stay in memory, `app.setSafeMode` changes
+  nothing, safe mode can't be turned off) and its toast says that the config file couldn't be
+  read and to restart Discord. Like `"user"` it resets the crash-loop counter; the next start
+  that can read the file is normal.
 
 Closing Discord within about 10 seconds also counts as a start without `boot.ok`.
 Starts are not counted when the bridge or the core isn't present, because no `boot.ok`
@@ -179,10 +195,22 @@ Clarifications (v1, as implemented):
 Discord finished booting = the first zero-delay timer after the first global `__r(...)` call
 (Metro's boot calls), see `core`.
 
-Degraded ready: if the core can't find Metro (for example a Discord build that uses a Metro
-global prefix on Hermes, see the Hermes note above), it logs a warning and still marks Discord
-as booted and sends `boot.ok`, so this doesn't trigger crash-loop safe mode. Plugins start, but
-module finders find nothing (and `waitFor` doesn't call back) until modules appear.
+Ready fallback: if the global `__r` call is never seen (for example a Discord build that uses a
+Metro global prefix on Hermes, see the Hermes note above), the core probes for Metro's globals
+from timers. The probe starts when timers exist: either they already do when the core runs
+(bridgeless React Native), a script assigns `setTimeout` (the core watches it with an accessor),
+or the answer to a `bridge.info` call the core makes at start arrives. That last path is the one
+old-architecture React Native needs: its `polyfillGlobal` installs `setTimeout` with
+`Object.defineProperty`, which replaces the accessor without calling its setter, while a bridge
+answer comes from native in a later task, after the bundle's synchronous code. If that call fails
+because the bridge's native module can't be built yet (old architecture, before the bundle sets
+`__fbGenNativeModule`), it is made once more after that assignment. Starting the probe twice is
+harmless.
+
+Degraded ready: if the probe still can't find Metro after about 15 seconds, the core logs a
+warning and still marks Discord as booted and sends `boot.ok`, so this doesn't trigger crash-loop
+safe mode. Plugins start, but module finders find nothing (and `waitFor` doesn't call back) until
+modules appear.
 
 ## 7. Tweaks
 

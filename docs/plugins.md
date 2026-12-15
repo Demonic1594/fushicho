@@ -78,8 +78,10 @@ Discord starts
 - **Safe mode** loads the packaged core but no plugins and no JS tweaks, so
   the user can still reach **Settings > Fushicho** and turn it off. It turns on
   by itself for one start when Discord failed to finish starting twice in a
-  row (the third start is in safe mode), or stays on while the user has turned
-  it on (`safeMode` in `config.json`).
+  row (the third start is in safe mode), or when `config.json` exists but could
+  not be read (that start only; nothing is saved then), or stays on while the user
+  has turned it on (`safeMode` in `config.json`). `api.app.safeModeReason` is
+  `"crash-loop"`, `"config-unreadable"` or `"user"`.
 
 ## Plugin definition
 

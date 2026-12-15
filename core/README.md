@@ -69,13 +69,14 @@ Without these variables the five engine tests are reported as skipped.
 
 ## Tests
 
-`npm test` runs 143 tests with `node:test` against the built `dist/fushicho.js`. Each test loads the core into a fresh `vm` context with a fake native payload, an in-memory bridge, fake timers and a fake Metro bundle (`test/fixtures`, `test/helpers`). They cover, among others:
+`npm test` runs 153 tests with `node:test` against the built `dist/fushicho.js`. Each test loads the core into a fresh `vm` context with a fake native payload, an in-memory bridge, fake timers and a fake Metro bundle (`test/fixtures`, `test/helpers`). They cover, among others:
 
 - Metro: ready detection, empty and non-empty prefixes, Metro 0.88 globals, Hermes `var` semantics, segments, modules that throw, `null` or hostile exports, lazy modules, the core loading after the bundle, and loading twice.
 - Patcher: stacking, unpatch in any order, constructors, getters, read-only targets, failing hooks, third-party replacement.
 - Plugins and storage: invalid ids, duplicates, async start failures, disable persistence, storage isolation.
 - Bridge: every error path, including timeout and an unhooked `FileReaderModule`.
-- Boot: crash-loop safe mode, `boot.ok`, missing payload, failed config saves, safe mode on and off.
+- Boot: crash-loop and config-unreadable safe mode (nothing written, safe mode stays on), `boot.ok`, missing payload, failed or refused config saves, safe mode on and off.
+- Ready fallback: timers installed with `polyfillGlobal` (old-architecture React Native, `Object.defineProperty` with a getter), where the bridge answer starts the Metro probe, also in the Hermes shell.
 - No Track: 23 analytics URLs that must be blocked and 28 look-alikes that must not (other hosts, ports, user info, other schemes, similar paths), plus `XMLHttpRequest` and `fetch` behaviour.
 - Settings: the row, the section, the screen rendering, navigation and the dialog fallback.
 
@@ -93,6 +94,7 @@ These rely on Discord internals that were researched from other client mods but 
 
 ## Known limits
 
-- If Discord ever uses a non-empty Metro global prefix, modules defined before the first `require` call cannot be seen on Hermes. If the core can't find Metro at all, it logs a warning and still reports a good boot (`boot.ok`) in a degraded mode: plugins start, but module finders find nothing until modules appear.
+- If Discord ever uses a non-empty Metro global prefix, modules defined before the first `require` call cannot be seen on Hermes, and the global `__r` call isn't seen either. The core then probes for Metro from timers; the probe starts once timers exist (already there, assigned to `setTimeout`, or, on old-architecture React Native whose `polyfillGlobal` defines `setTimeout` without our setter running, when the answer to a `bridge.info` call made at start arrives). If the core can't find Metro at all, it logs a warning and still reports a good boot (`boot.ok`) in a degraded mode: plugins start, but module finders find nothing until modules appear.
+- If the loader couldn't read `config.json` (payload `safeModeReason: "config-unreadable"`), the core runs in safe mode for that start, shows a toast saying the config file couldn't be read, never writes the config (changes stay in memory) and can't turn safe mode off until Discord restarts.
 - Plugins are not sandboxed. They get the same `bridge` and `app` objects as the global API and run with Discord's full access to the account, including the login token.
 - Each save rewrites the whole `config.json`. A manager app writing the same file at the same moment can lose one side's change.

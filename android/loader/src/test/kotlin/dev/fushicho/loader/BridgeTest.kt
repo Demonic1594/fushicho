@@ -184,6 +184,39 @@ class BridgeTest {
         assertEquals("config.set expects an object", error("config.set", null))
     }
 
+    @Test fun configWritesAreRefusedWhileConfigJsonIsUnreadable() {
+        val file = File(home, "config.json")
+        val stored = """{"safeMode":true,"plugins":{"disabled":["p"],"settings":{}}}"""
+        file.writeText(stored)
+        var fail = true
+        val store = ConfigStore(file) { if (fail) throw java.io.IOException("EIO") else it.readText() }
+        store.load() // what the loader does before injecting
+        val host = object : AppHost {
+            override fun versionName() = null
+            override fun versionCode() = null
+            override fun restart() {}
+        }
+        val b = BridgeMethods(HomeFs(home), store, boot, host)
+        fun send(method: String, vararg args: Any?): Map<String, Any?> =
+            b.handle(BridgeProtocol.parse(mapOf("fushicho" to mapOf("method" to method, "args" to args.toList()))) as BridgeProtocol.Parsed.Call)
+
+        val defaults = mapOf("safeMode" to false, "devCore" to false, "tweaks" to emptyMap<String, Any?>())
+        assertEquals(ConfigStore.UNREADABLE_MESSAGE, send("config.set", defaults)["error"])
+        assertEquals(ConfigStore.UNREADABLE_MESSAGE, send("fs.write", "config.json", "{}")["error"])
+        assertEquals(ConfigStore.UNREADABLE_MESSAGE, send("fs.write", "./config.json", "{}")["error"])
+        assertEquals(ConfigStore.UNREADABLE_MESSAGE, send("fs.delete", "config.json")["error"])
+        assertEquals(stored, file.readText())
+        // Other files are not affected.
+        assertEquals(true, send("fs.write", "other.json", "{}")["result"])
+
+        // config.get that reads the file again gives the stored config and lifts the refusal.
+        fail = false
+        @Suppress("UNCHECKED_CAST")
+        val read = send("config.get")["result"] as Map<String, Any?>
+        assertEquals(true, read["safeMode"])
+        assertEquals(true, send("config.set", read)["result"])
+    }
+
     @Test fun bootOkAndAppInfo() {
         boot.onInject(false)
         boot.onInject(false)

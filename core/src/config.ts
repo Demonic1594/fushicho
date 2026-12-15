@@ -10,6 +10,11 @@ import { errorMessage, hasOwn, isPlainObject, later, setOwn, type Cancel } from 
  * (`config.set`), debounced. Unknown keys are kept. Without a bridge every
  * change still works in memory for this session; writes are retried on the
  * next change and on `flush()`.
+ *
+ * With `persist` false (the loader could not read config.json and passed the
+ * defaults, safe mode reason "config-unreadable") nothing is ever written:
+ * writing would replace the user's real config with these defaults. Changes
+ * then live in memory for this session only, and `flush()` resolves to false.
  */
 
 export interface ConfigData {
@@ -69,8 +74,10 @@ export interface ConfigStore {
   flush(): Promise<boolean>;
 }
 
-export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Logger): ConfigStore {
+export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Logger, persist?: boolean): ConfigStore {
   const data = normalizeConfig(raw, log);
+  const canPersist = persist !== false;
+  let warnedNoPersist = false;
   let version = 0; // bumped on every change
   let savedVersion = 0;
   let timer: Cancel | null = null;
@@ -83,6 +90,13 @@ export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Lo
       return writing.then(function () { return savedVersion === version ? true : write(); });
     }
     if (savedVersion === version) return Promise.resolve(true);
+    if (!canPersist) {
+      if (!warnedNoPersist) {
+        warnedNoPersist = true;
+        log.warn("config.json could not be read when Discord started, so changes are not saved in this session (restart Discord to try again)");
+      }
+      return Promise.resolve(false);
+    }
     const target = version;
     let snapshot: unknown;
     let size = 0;

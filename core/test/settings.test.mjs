@@ -133,6 +133,13 @@ test("settings stay available in safe mode", () => {
   assert.ok(texts.some((t) => /On because Discord kept crashing/.test(t)), texts.join("|"));
 });
 
+test("settings explain config-unreadable safe mode", () => {
+  const w = createWorld({ native: { ...createWorldNative(), safeModeReason: "config-unreadable" } }).loadCore().boot();
+  const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
+  const texts = textsOf(render(w.T.React.createElement(config[ROUTE].screen.getComponent(), null)));
+  assert.ok(texts.some((t) => /config file could not be read/.test(t)), texts.join("|"));
+});
+
 function createWorldNative() {
   return {
     loaderVersion: "0.1.0",

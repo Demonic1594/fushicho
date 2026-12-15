@@ -123,6 +123,48 @@ for (const timers of [{ name: "timers before the core", code: "__test.installTim
   });
 }
 
+// Old-architecture React Native installs setTimeout with polyfillGlobal
+// (Object.defineProperty with a lazy getter), which replaces the core's
+// accessor without calling its setter, and its bridge module can only be built
+// after the bundle defines __fbGenNativeModule. The bridge answer, which comes
+// after the bundle's synchronous code (here: promise jobs after the script),
+// starts the Metro probe.
+for (const location of ["legacy", "proxy"]) {
+  test("Hermes shell: timers via polyfillGlobal (old architecture, bridge " + location + ") with a Metro prefix still become ready", { skip: hermes ? false : "set HERMES_BIN to run" }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "fushicho-hermes-"));
+    const file = join(dir, "polyfill.js");
+    writeFileSync(file, [
+      "globalThis.__testOptions = { nativeModuleLocation: " + JSON.stringify(location) + ", timersVia: \"polyfillGlobal\" };",
+      readFileSync(join(coreRoot, "test", "fixtures", "fake-env.js"), "utf8"),
+      "delete globalThis.setTimeout; delete globalThis.clearTimeout;",
+      "globalThis.__fushicho_native = " + JSON.stringify(DEFAULT_NATIVE) + ";",
+      readFileSync(distPath, "utf8"),
+      "(0, eval)(" + JSON.stringify(makeBundle({ prefix: "dc_", modern: true })) + ");",
+      `var viaGetter = typeof Object.getOwnPropertyDescriptor(globalThis, "setTimeout").get === "function";
+       __test.tick(0);
+       var readyInScript = fushicho.ready;
+       function later(n, fn) { if (n <= 0) fn(); else Promise.resolve().then(function () { later(n - 1, fn); }); }
+       later(20, function () {
+         __test.tick(0);
+         var readyAfter = fushicho.ready;
+         __test.tick(11000);
+         later(20, function () {
+           print(JSON.stringify({ viaGetter: viaGetter, mainRan: __test.mainRan === true, readyInScript: readyInScript, ready: readyAfter,
+             bootOk: __test.bootOk, degraded: __test.logs.some(function (l) { return /starting anyway/.test(l.text); }) }));
+         });
+       });`,
+    ].join("\n;\n"));
+    const out = execFileSync(hermes, ["-w", file], { encoding: "utf8" });
+    const result = JSON.parse(out.trim().split("\n").pop());
+    assert.equal(result.viaGetter, true, "setTimeout came from polyfillGlobal");
+    assert.equal(result.mainRan, true);
+    assert.equal(result.readyInScript, false, "the timer setter never ran");
+    assert.equal(result.ready, true);
+    assert.equal(result.degraded, false);
+    assert.equal(result.bootOk, 1);
+  });
+}
+
 test("hermesc compiles dist/fushicho.js to bytecode", { skip: hermesc ? false : "set HERMESC_BIN to run" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "fushicho-hermesc-"));
   execFileSync(hermesc, ["-emit-binary", "-out", join(dir, "fushicho.hbc"), distPath], { encoding: "utf8" });

@@ -135,7 +135,9 @@ export function createSettingsUi(deps: SettingsDeps) {
       ].filter(Boolean).join("\n");
 
       const safeNote = s.safeMode
-        ? (s.safeModeReason === "crash-loop" ? "On because Discord kept crashing. " : "On. ") + "Plugins and tweaks are off."
+        ? (s.safeModeReason === "crash-loop" ? "On because Discord kept crashing. "
+          : s.safeModeReason === "config-unreadable" ? "On for this start because Fushicho's config file could not be read; restart Discord to try again. "
+          : "On. ") + "Plugins and tweaks are off."
         : "Turns plugins and tweaks off.";
 
       const tweakRows = s.tweaks.length ? s.tweaks.map(function (t) {

@@ -35,6 +35,7 @@ export const IDS = {
 
 const MODULES = {
   [IDS.initializeCore]: `
+    global.__fbGenNativeModule = function genModule() { return null; };
     __test.installTimers();
     Object.defineProperty(global, "XMLHttpRequest", {
       configurable: true, enumerable: true,

@@ -191,3 +191,67 @@ test("app.info() returns the info object; its fields are also readable on the fu
   assert.equal(info.loaderVersion, "0.1.0", "older property access still works");
   assert.ok(Object.isFrozen(info));
 });
+
+test("config-unreadable safe mode: toast explains it, plugins off, nothing written, safe mode stays on", async () => {
+  // The loader could not read config.json: the payload has the defaults and the reason.
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, safeModeReason: "config-unreadable" } })
+    .loadCore()
+    .loadPlugin(join(repoRoot, "plugins", "hello.js"));
+  w.boot();
+  assert.equal(w.fushicho.app.safeMode, true);
+  assert.equal(w.fushicho.app.safeModeReason, "config-unreadable");
+  assert.equal(w.T.toasts.length, 1);
+  assert.match(w.T.toasts[0], /config file \(config\.json\) could not be read/);
+  assert.match(w.T.toasts[0], /Restart Discord/);
+  assert.equal(w.fushicho.plugins.list()[0].running, false);
+  assert.equal(w.fushicho.tweaks.list().find((t) => t.id === "noTrack").active, false);
+
+  // Changes stay in memory; config.set is never sent (it would write the defaults over the real file).
+  w.fushicho.tweaks.setEnabled("noTrack", false);
+  w.fushicho.storage.set("k", 1);
+  assert.equal(w.fushicho.storage.get("k"), 1);
+  w.tick(1000);
+  await w.settle();
+  assert.equal(await w.fushicho.storage.flush(), false);
+  assert.equal(w.T.bridgeCalls.filter((c) => c.method === "config.set").length, 0);
+  assert.equal(w.savedConfig(), undefined);
+  assert.equal(w.logs(2).filter((t) => /could not be read when Discord started/.test(t)).length, 1, "warned once");
+
+  // Safe mode can't be turned off in this boot, and turning it "on" writes nothing either.
+  w.fushicho.app.setSafeMode(false);
+  assert.equal(w.fushicho.app.safeMode, true);
+  assert.equal(w.fushicho.plugins.list()[0].running, false);
+  assert.match(w.T.toasts[w.T.toasts.length - 1], /can't turn safe mode off/);
+  w.fushicho.app.setSafeMode(true);
+  w.tick(1000);
+  await w.settle();
+  assert.equal(w.savedConfig(), undefined);
+
+  // boot.ok is still sent and restart still works (the unsaved config is only logged).
+  w.tick(11000);
+  await w.settle();
+  assert.equal(w.T.bootOk, 1);
+  w.fushicho.app.restart();
+  await w.settle();
+  assert.equal(w.T.restarts, 1);
+  assert.ok(w.hasLog(/restarting although the config could not be saved/, 2));
+  assert.equal(w.T.bridgeCalls.filter((c) => c.method === "config.set").length, 0);
+});
+
+test("a config.set the loader refuses is logged, not thrown; changes stay in memory", async () => {
+  // What the loader answers while config.json can't be read, if a core still tried to save.
+  const w = createWorld({ options: { bridgeMode: "fail-config" } }).loadCore().boot();
+  assert.doesNotThrow(() => w.fushicho.tweaks.setEnabled("noTrack", false));
+  w.tick(1000);
+  await w.settle();
+  assert.ok(w.hasLog(/config was not saved/, 2));
+  assert.equal(w.fushicho.tweaks.list().find((t) => t.id === "noTrack").enabled, false);
+  assert.equal(w.savedConfig(), undefined);
+});
+
+test("any non-null safeModeReason from the loader means safe mode", () => {
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, safeModeReason: "something-new" } }).loadCore().boot();
+  assert.equal(w.fushicho.app.safeMode, true);
+  assert.equal(w.fushicho.app.safeModeReason, "something-new");
+  assert.match(w.T.toasts[0], /safe mode is on/);
+});
