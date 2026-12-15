@@ -43,6 +43,8 @@ data class StepRow(
     val time: String?,
     /** A failure reason, why a step was skipped, or what a running step is doing now. */
     val note: String?,
+    /** [time] in milliseconds (for group totals on screen); null when [time] is. */
+    val millis: Long? = null,
 )
 
 /** The steps of each kind of run, in the order they are shown. */
@@ -151,12 +153,12 @@ class RunSteps(order: List<StepId>, private val clock: () -> Long = System::curr
     @Synchronized fun rows(): List<StepRow> {
         val now = clock()
         return entries.map { e ->
-            val time = when (e.state) {
-                StepState.RUNNING -> Durations.format(now - e.startedAt)
-                StepState.SUCCESS, StepState.ERROR -> Durations.format(e.endedAt - e.startedAt)
+            val millis = when (e.state) {
+                StepState.RUNNING -> now - e.startedAt
+                StepState.SUCCESS, StepState.ERROR -> e.endedAt - e.startedAt
                 else -> null
             }
-            StepRow(e.id, e.label, e.state, time, e.note)
+            StepRow(e.id, e.label, e.state, millis?.let(Durations::format), e.note, millis?.coerceAtLeast(0))
         }
     }
 

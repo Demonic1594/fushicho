@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The theme of the launch window. Each screen then applies the theme chosen in Settings (ScreenActivity). -->
+<!-- The theme of the launch window. Each screen then applies the theme chosen in Settings (ScreenActivity).
+     The screens draw their own top bar, so the window has none. -->
 <resources>
-    <style name="Theme.Fushicho" parent="@android:style/Theme.DeviceDefault.Light" />
+    <style name="Theme.Fushicho" parent="@android:style/Theme.DeviceDefault.Light">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

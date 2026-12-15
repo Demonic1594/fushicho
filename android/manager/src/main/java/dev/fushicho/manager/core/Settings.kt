@@ -8,6 +8,7 @@ package dev.fushicho.manager.core
 object ManagerKeys {
     const val PREFS = PatchChoiceKeys.PREFS
     const val THEME = "theme"
+    const val COLORS = "colors"
     const val INSTALLER = "installer"
     const val ASKED_NOTIFICATIONS = "askedNotifications"
     const val NOTIFICATION_ASKS = "notificationAsks"
@@ -26,6 +27,19 @@ enum class ThemeChoice(val key: String, val label: String) {
 
     companion object {
         fun fromKey(key: String?): ThemeChoice = entries.firstOrNull { it.key == key } ?: SYSTEM
+    }
+}
+
+/** Fushicho's own colours, or the system's Material You colours (Android 12+). */
+enum class ColorChoice(val key: String, val label: String) {
+    FUSHICHO("fushicho", "Fushicho (phoenix orange)"),
+    SYSTEM("system", "System colours (from your wallpaper)");
+
+    companion object {
+        fun fromKey(key: String?): ColorChoice = entries.firstOrNull { it.key == key } ?: FUSHICHO
+
+        /** System colours only where Android has them (12+) and the user picked them. */
+        fun useSystem(choice: ColorChoice, sdk: Int): Boolean = choice == SYSTEM && Themes.dynamicColors(sdk)
     }
 }
 

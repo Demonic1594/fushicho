@@ -37,6 +37,9 @@ object State {
     /** The steps of the current (or last) run, shown as a list. */
     @Volatile var steps: RunSteps? = null
 
+    /** The package the last successful install went to (the home screen's "Open Discord"). */
+    @Volatile var installedPackage: String? = null
+
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val visible = AtomicInteger()
     private val lines = ArrayDeque<String>()

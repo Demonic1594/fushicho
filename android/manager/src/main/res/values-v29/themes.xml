@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 10+: follow the system's dark theme (Theme.DeviceDefault.DayNight was added in API 29). -->
+<!-- Android 10+: follow the system's dark theme (Theme.DeviceDefault.DayNight was added in API 29).
+     The screens draw their own top bar, so the window has none. -->
 <resources>
-    <style name="Theme.Fushicho" parent="@android:style/Theme.DeviceDefault.DayNight" />
+    <style name="Theme.Fushicho" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

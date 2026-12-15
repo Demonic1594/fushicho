@@ -2,16 +2,14 @@
 package dev.fushicho.manager
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,33 +17,28 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.InputFilter
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
 import android.util.Log
-import android.util.TypedValue
 import android.view.Gravity
-import android.view.Menu
-import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import dev.fushicho.manager.core.BackgroundRules
 import dev.fushicho.manager.core.BaseTheme
 import dev.fushicho.manager.core.DiscordState
 import dev.fushicho.manager.core.Fushicho
+import dev.fushicho.manager.core.Hero
+import dev.fushicho.manager.core.HeroKind
 import dev.fushicho.manager.core.HomeCards
+import dev.fushicho.manager.core.HomeHero
 import dev.fushicho.manager.core.InstallPlans
 import dev.fushicho.manager.core.InstallStatus
+import dev.fushicho.manager.core.InstalledDiscord
 import dev.fushicho.manager.core.InstallerChoice
 import dev.fushicho.manager.core.ManagerKeys
 import dev.fushicho.manager.core.PatchChoiceKeys
@@ -56,45 +49,64 @@ import dev.fushicho.manager.core.ResumeInstall
 import dev.fushicho.manager.core.RunOutcome
 import dev.fushicho.manager.core.RunPlans
 import dev.fushicho.manager.core.RunSteps
-import dev.fushicho.manager.core.StepGroup
 import dev.fushicho.manager.core.StepId
 import dev.fushicho.manager.core.StepState
 import dev.fushicho.manager.core.Themes
+import dev.fushicho.manager.core.Tone
+import dev.fushicho.manager.core.Versions
+import dev.fushicho.manager.core.LoaderUpdate
+import dev.fushicho.manager.ui.ButtonStyle
+import dev.fushicho.manager.ui.CardTone
+import dev.fushicho.manager.ui.Icon
+import dev.fushicho.manager.ui.Motion
+import dev.fushicho.manager.ui.PhoenixDrawable
+import dev.fushicho.manager.ui.Radius
 import dev.fushicho.manager.ui.ScreenActivity
+import dev.fushicho.manager.ui.Space
+import dev.fushicho.manager.ui.Tab
+import dev.fushicho.manager.ui.TimelineView
+import dev.fushicho.manager.ui.Type
 import java.util.concurrent.Executors
 
 /**
- * Home screen: a card for each installed Discord (official channels and the separate app) with
- * its state and actions, and the steps and progress of a run. Settings, permissions, plugins and
- * help are screens of their own. Plain framework views, no AndroidX.
+ * Home: the main action (install, update, install the ready patched Discord), a card for each
+ * installed Discord (official channels and the separate app) with its state and actions, and,
+ * during and after a run, its steps as a timeline with the live log and the result. Plain
+ * framework views, no AndroidX.
  *
- * Flow: patch options -> patch (background) -> uninstall the differently-signed Discord if needed
- * (system dialog, or `pm` with the root installer) -> install the patched APKs in one session
- * (system dialog, or `pm` with root) -> done.
+ * Flow: patch options (their own screen) -> patch (background) -> uninstall the differently-signed
+ * Discord if needed (system dialog, or `pm` with the root installer) -> install the patched APKs
+ * in one session (system dialog, or `pm` with root) -> done.
  */
 class MainActivity : ScreenActivity() {
 
+    override val tab = Tab.HOME
+
     private val main = Handler(Looper.getMainLooper())
+    private lateinit var versionText: TextView
     private lateinit var bannerBox: LinearLayout
-    private lateinit var pendingBox: LinearLayout
+    private lateinit var heroBox: LinearLayout
+    private lateinit var runBox: LinearLayout
+    private lateinit var resultBox: LinearLayout
     private lateinit var cardsBox: LinearLayout
-    private lateinit var loaderText: TextView
-    private lateinit var filesButton: Button
-    private lateinit var runCard: LinearLayout
-    private lateinit var statusText: TextView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var stepsText: TextView
+    private lateinit var filesRow: View
+    private lateinit var timeline: TimelineView
+    private lateinit var logRow: LinearLayout
+    private lateinit var logChevron: ImageView
+    private lateinit var logBox: LinearLayout
     private lateinit var logText: TextView
-    private lateinit var logToggle: Button
+    private var heroStatus: TextView? = null
+    private var heroBar: ProgressBar? = null
+    private var heroKey: Any? = null
+    private var resultKey: Any? = null
     private val workspace by lazy { Workspace(this) }
     private val prefs by lazy { getSharedPreferences(PatchChoiceKeys.PREFS, MODE_PRIVATE) }
     private val stateListener: () -> Unit = { main.post(::renderProgress) }
 
-    /** A saved patch choice, read the way [options] expects it (see [PatchChoiceKeys]). */
     /** Runs once the notification permission question is answered (see [withNotificationPermission]). */
     private var afterNotificationQuestion: (() -> Unit)? = null
 
-    /** The full log is shown under the steps only when asked for. */
+    /** The live log is shown under the steps only when asked for. */
     private var showLog = false
 
     /** Re-renders step times once a second while a step runs. */
@@ -121,6 +133,7 @@ class MainActivity : ScreenActivity() {
     override fun onDestroy() {
         State.removeListener(stateListener)
         main.removeCallbacks(ticker)
+        if (::timeline.isInitialized) timeline.stopPulses()
         super.onDestroy()
     }
 
@@ -148,7 +161,7 @@ class MainActivity : ScreenActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val followsSystem = Themes.base(themeChoice(), Build.VERSION.SDK_INT) == BaseTheme.DAY_NIGHT
-        if (followsSystem && systemNight(newConfig) != palette.dark && canRecreate()) recreate()
+        if (followsSystem && systemNight(newConfig) != ui.c.dark && canRecreate()) recreate()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -161,24 +174,6 @@ class MainActivity : ScreenActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, MENU_PLUGINS, 0, "Plugins").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, MENU_SETTINGS, 1, "Settings").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, MENU_HELP, 2, "Help").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        val target = when (item.itemId) {
-            MENU_PLUGINS -> PluginsActivity::class.java
-            MENU_SETTINGS -> SettingsActivity::class.java
-            MENU_HELP -> HelpActivity::class.java
-            else -> return super.onOptionsItemSelected(item)
-        }
-        startActivity(Intent(this, target))
-        return true
     }
 
     /** Back while patching or installing: keep working in the background instead of closing. */
@@ -211,30 +206,40 @@ class MainActivity : ScreenActivity() {
         if (Pending.load(this) != null) {
             // The last run already patched Discord and is only waiting to be installed. Patching
             // again would redo the same work, so offer the ready copy first.
-            AlertDialog.Builder(this).setTitle("Patched Discord is ready")
-                .setMessage("The last run already made a patched Discord that isn't installed yet. Install that one, " +
+            dialog().icon(Icon.DOWNLOAD).title("Patched Discord is ready")
+                .message("The last run already made a patched Discord that isn't installed yet. Install that one, " +
                     "or patch again (for example with other patch options)?")
-                .setPositiveButton("Install it") { _, _ -> continueInstall() }
-                .setNeutralButton("Patch again") { _, _ -> showPatchOptions(null, ::confirmPatchFromInstalled) }
-                .setNegativeButton(android.R.string.cancel, null)
+                .button("Cancel")
+                .button("Patch again", ButtonStyle.TEXT) { showPatchOptions(null, REQUEST_OPTIONS_INSTALLED) }
+                .button("Install it", ButtonStyle.PRIMARY) { continueInstall() }
                 .show()
             return
         }
-        showPatchOptions(null, ::confirmPatchFromInstalled)
+        showPatchOptions(null, REQUEST_OPTIONS_INSTALLED)
     }
 
     private fun confirmPatchFromInstalled() {
-        val found = DiscordInfo.find(packageManager, workspace.scratch)
-        val state = InstallPlans.state(found?.summary, currentKeySha())
-        val beside = prefs.getBoolean(PatchChoiceKeys.BESIDE_OFFICIAL, false)
+        if (State.busy) return
+        val choices = patchChoices()
+        val beside = choices.besideOfficial
+        // The source is the official Discord (or, beside it, the newer of it and the separate copy);
+        // the target is what gets installed over: the official app, or the separate copy.
+        val official = DiscordInfo.find(packageManager, workspace.scratch)
+        val target = if (beside) DiscordInfo.findTarget(packageManager, choices, workspace.scratch) else official
+        val state = InstallPlans.state(target?.summary, currentKeySha())
         val message = when {
-            state == DiscordState.NOT_INSTALLED ->
+            official == null && target == null ->
                 return toast("Install Discord from the Play Store first, or use \"Use APK files\".")
-            beside ->
+            beside -> {
+                val pkg = choices.separatePackage.trim()
                 "The manager makes a patched copy of the Discord installed on this phone and installs it as a " +
-                    "separate app (${prefs.getString(PatchChoiceKeys.SEPARATE_PACKAGE, PatchChoices.DEFAULT_SEPARATE_PACKAGE)}). " +
-                    "The official Discord stays as it is.\n\nExperimental: push notifications and Google sign-in " +
-                    "may not work in the separate app."
+                    "separate app ($pkg). The official Discord stays as it is." + when (state) {
+                        DiscordState.NOT_INSTALLED -> ""
+                        DiscordState.FUSHICHO_OURS -> " The separate copy is updated in place and keeps its login."
+                        else -> " The separate copy on this phone is signed with a different key, so it is uninstalled " +
+                            "first (its login and data on this phone are deleted)."
+                    } + "\n\nExperimental: push notifications and Google sign-in may not work in the separate app."
+            }
             state == DiscordState.FUSHICHO_OURS ->
                 "Discord will be re-patched with the loader in this manager and updated in place. Your login and data stay."
             state == DiscordState.OFFICIAL ->
@@ -248,7 +253,7 @@ class MainActivity : ScreenActivity() {
                     "it are re-patched, but the installed app must be uninstalled first, which logs you out and " +
                     "deletes its local data."
         }
-        confirm("Install Fushicho", message + TOS_NOTE) {
+        confirm(if (beside) "Install beside Discord" else "Install Fushicho", message + TOS_NOTE, icon = Icon.DOWNLOAD) {
             runJob("Discord installed on this phone", RunPlans.fromInstalled) { job, opts -> job.fromInstalled(opts) }
         }
     }
@@ -267,12 +272,18 @@ class MainActivity : ScreenActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_OPTIONS_INSTALLED || requestCode == REQUEST_OPTIONS_FILES) {
+            // The patch options were saved by their screen; continue where the user started.
+            if (resultCode != RESULT_OK || State.busy) return
+            if (requestCode == REQUEST_OPTIONS_INSTALLED) confirmPatchFromInstalled() else pickFiles()
+            return
+        }
         if (requestCode != REQUEST_PICK || resultCode != RESULT_OK || data == null) return
         val uris = buildList {
             data.clipData?.let { clip -> for (i in 0 until clip.itemCount) add(clip.getItemAt(i).uri) }
             if (isEmpty()) data.data?.let(::add)
         }
-        confirm("Patch selected files", "Patch ${uris.size} selected file(s) and install them as Discord?\n\n" +
+        confirm("Patch selected files", icon = Icon.FILE, message = "Patch ${uris.size} selected file(s) and install them as Discord?\n\n" +
             "The manager checks that the files are signed with Discord's certificate once it has seen Discord " +
             "installed from the Play Store on this phone. Until then it can't tell, so use APK files from a source " +
             "you trust." + TOS_NOTE) {
@@ -386,8 +397,8 @@ class MainActivity : ScreenActivity() {
         val plan = InstallPlans.forFileSource(found?.summary, currentKeySha())
         val root = installer() == InstallerChoice.ROOT
         if (plan.needsUninstall) {
-            confirm("Uninstall ${pending.packageName}", "The installed Discord is signed with a different key and must " +
-                "be uninstalled first. This deletes its data on this phone and logs you out. Continue?",
+            val (title, message) = uninstallFirstText(pending.packageName)
+            confirm(title, message, ok = "Uninstall", danger = true, icon = Icon.UNINSTALL,
                 onCancel = {
                     steps.fail(StepId.UNINSTALL_OLD, "You chose not to uninstall it")
                     steps.skip(StepId.INSTALL, "The old Discord is still installed")
@@ -476,16 +487,16 @@ class MainActivity : ScreenActivity() {
             return
         }
         playProtectShown = true
-        AlertDialog.Builder(this).setTitle("If Play Protect warns")
-            .setMessage("Google Play Protect may say the patched Discord is unsafe or block it, because it was signed on " +
+        dialog().icon(Icon.SHIELD).title("If Play Protect warns")
+            .message("Google Play Protect may say the patched Discord is unsafe or block it, because it was signed on " +
                 "this phone and Play Protect hasn't seen it before.\n\nIf that happens, tap \"More details\" and then " +
                 "\"Install anyway\". The manager doesn't turn Play Protect off.")
-            .setPositiveButton("Continue") { _, _ -> next() }
-            .setNeutralButton("Don't show again") { _, _ ->
+            .button("Cancel")
+            .button("Don't show again") {
                 prefs.edit().putBoolean(ManagerKeys.PLAY_PROTECT_DISMISSED, true).apply()
                 next()
             }
-            .setNegativeButton(android.R.string.cancel, null)
+            .button("Continue", ButtonStyle.PRIMARY) { next() }
             .show()
     }
 
@@ -578,7 +589,15 @@ class MainActivity : ScreenActivity() {
             }
             status == InstallStatus.SUCCESS -> {
                 steps.succeed(StepId.INSTALL)
-                Pending.load(this)?.let { SignerStore.setLastPatchConfirmed(this, it.packageName, it.signerConfirmed) }
+                val pending = Pending.load(this)
+                if (pending != null) {
+                    SignerStore.setLastPatchConfirmed(this, pending.packageName, pending.signerConfirmed)
+                    State.installedPackage = pending.packageName
+                    // Keep (move) the installed APKs when the run asked for it, before the work files go.
+                    runCatching { PatchJob.keepInstalledApks(this, pending) }
+                        .onSuccess { kept -> if (kept.isNotEmpty()) State.log("Kept ${kept.size} patched APK file(s) to export from Settings") }
+                        .onFailure { State.log("Couldn't keep the patched APKs: ${it.message ?: it.javaClass.simpleName}") }
+                }
                 Pending.clear(this)
                 saveInstallLog(RunOutcome.INSTALLED)
                 EXECUTOR.execute { workspace.clear() }
@@ -604,8 +623,8 @@ class MainActivity : ScreenActivity() {
 
     private fun uninstallApp(pkg: String, title: String) {
         if (State.busy) return
-        confirm("Uninstall $title", "Uninstall $pkg? Its data on this phone is deleted. " +
-            "Afterwards you can install the official app from the Play Store.") {
+        confirm("Uninstall $title?", "Uninstall $pkg? Its data on this phone is deleted. " +
+            "Afterwards you can install the official app from the Play Store.", ok = "Uninstall", danger = true, icon = Icon.UNINSTALL) {
             runCatching { PackageOps.uninstall(this, pkg, thenInstall = false) }
                 .onFailure { toast("Couldn't start uninstall: ${it.message}") }
         }
@@ -635,104 +654,50 @@ class MainActivity : ScreenActivity() {
         toast("Log copied")
     }
 
+    /** Title and text of the "uninstall first" question before installing as [pkg]. */
+    private fun uninstallFirstText(pkg: String): Pair<String, String> {
+        if (pkg in Fushicho.DISCORD_PACKAGES) {
+            return "Uninstall Discord?" to "The installed Discord ($pkg) is signed with a different key, and Android only " +
+                "replaces an app with one signed by the same key. It must be uninstalled first: this deletes its data " +
+                "on this phone and logs you out."
+        }
+        // The separate copy: whatever app holds that package name now is what gets removed.
+        val holder = InstalledApps.label(packageManager, pkg)?.takeIf { it.isNotBlank() } ?: pkg
+        return "Uninstall $holder?" to "The separate copy installs as $pkg. The app installed under that name now " +
+            "($holder) is signed with a different key, and Android only replaces an app with one signed by the same " +
+            "key, so it must be uninstalled first. This deletes its data on this phone and logs you out of it. " +
+            "The official Discord isn't touched."
+    }
+
     // ---------------------------------------------------------------- patch options
 
     /**
-     * The patch options, shown before every run (see [PatchChoices]). They are saved when the user
-     * continues, then [next] starts the run. [beside] non-null presets the "install beside the
-     * official Discord" switch (the separate app's card).
+     * Opens the patch options (shown before every run, see [PatchOptionsActivity]); they are saved
+     * when the user continues, and [onActivityResult] goes on with [request]. [beside] non-null
+     * presets "install beside the official Discord" (the separate app's card).
      */
-    private fun showPatchOptions(beside: Boolean?, next: () -> Unit) {
+    private fun showPatchOptions(beside: Boolean?, request: Int) {
         if (State.busy) return
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(8))
-        }
-        body(column, "App name on the home screen (empty: Discord's own name)", secondary = true)
-        val appName = textField("Discord", prefs.getString(PatchChoiceKeys.APP_NAME, null)).apply {
-            filters = arrayOf(InputFilter.LengthFilter(PatchChoices.MAX_APP_NAME))
-        }
-        column.addView(appName)
-
-        val packageBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val besideOn = beside ?: prefs.getBoolean(PatchChoiceKeys.BESIDE_OFFICIAL, false)
-        val besideSwitch = switchRow(column, "Install beside the official Discord (experimental)",
-            "A separate app with its own package name; the official Discord stays installed.", besideOn) { _, on ->
-            packageBox.visibility = if (on) View.VISIBLE else View.GONE
-        }
-        body(packageBox, "Package name of the separate app", secondary = true)
-        val packageField = textField(PatchChoices.DEFAULT_SEPARATE_PACKAGE,
-            prefs.getString(PatchChoiceKeys.SEPARATE_PACKAGE, PatchChoices.DEFAULT_SEPARATE_PACKAGE))
-        packageBox.addView(packageField)
-        body(packageBox, "Push notifications and Google sign-in may not work in the separate app: they are tied to " +
-            "Discord's own package name. It has its own login, plugins and settings.", size = 13f)
-            .setTextColor(palette.warning)
-        packageBox.visibility = if (besideOn) View.VISIBLE else View.GONE
-        column.addView(packageBox)
-
-        val sig = switchRow(column, "Signature spoofing (recommended)",
-            "Discord sees its original signature, which keeps sign-in and Google services working.",
-            prefs.getBoolean(PatchChoiceKeys.SIG_BYPASS, true)) { _, _ -> }
-        val files = switchRow(column, "Show Discord's files in the Files app",
-            "Lets the Plugins screen add plugins without root.", prefs.getBoolean(PatchChoiceKeys.FILES_ACCESS, false)) { box, on ->
-            if (on) filesAccessWarning(box)
-        }
-        val keep = switchRow(column, "Keep patched APKs",
-            "Keeps the patched APK files after installing, to export them from Settings.",
-            prefs.getBoolean(PatchChoiceKeys.KEEP_PATCHED_APKS, false)) { _, _ -> }
-
-        val dialog = AlertDialog.Builder(this).setTitle("Patch options")
-            .setView(ScrollView(this).apply { addView(column) })
-            .setPositiveButton("Continue", null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val besideNow = besideSwitch.isChecked
-                val pkg = packageField.text.toString().trim()
-                val problem = PatchChoices.packageProblem(pkg)
-                if (besideNow && problem != null) {
-                    packageField.error = problem
-                    packageField.requestFocus()
-                    return@setOnClickListener
-                }
-                val name = PatchChoices.cleanAppName(appName.text.toString())
-                val edit = prefs.edit()
-                if (name == null) edit.remove(PatchChoiceKeys.APP_NAME) else edit.putString(PatchChoiceKeys.APP_NAME, name)
-                if (problem == null) edit.putString(PatchChoiceKeys.SEPARATE_PACKAGE, pkg)
-                edit.putBoolean(PatchChoiceKeys.BESIDE_OFFICIAL, besideNow)
-                    .putBoolean(PatchChoiceKeys.SIG_BYPASS, sig.isChecked)
-                    .putBoolean(PatchChoiceKeys.FILES_ACCESS, files.isChecked)
-                    .putBoolean(PatchChoiceKeys.KEEP_PATCHED_APKS, keep.isChecked)
-                    .apply()
-                dialog.dismiss()
-                next()
-            }
-        }
-        dialog.show()
+        val intent = Intent(this, PatchOptionsActivity::class.java)
+            .putExtra(PatchOptionsActivity.EXTRA_FOR_FILES, request == REQUEST_OPTIONS_FILES)
+        if (beside != null) intent.putExtra(PatchOptionsActivity.EXTRA_BESIDE, beside)
+        startActivityForResult(intent, request)
     }
 
-    private fun filesAccessWarning(box: Switch) {
-        AlertDialog.Builder(this).setTitle("Files access")
-            .setMessage("The patched Discord will show its private folder (including your login data) in the " +
-                "system Files app. The folder becomes readable AND writable by anyone who can unlock this phone " +
-                "and by any app you grant it to. Anything written to files/fushicho/plugins runs inside Discord " +
-                "with full access to your account. Only turn this on if you need to add plugins or edit config.json.")
-            .setPositiveButton("Turn on", null)
-            .setNegativeButton(android.R.string.cancel) { _, _ -> box.isChecked = false }
-            .setOnCancelListener { box.isChecked = false }
-            .show()
-    }
-
-    // ---------------------------------------------------------------- rendering
+    // ---------------------------------------------------------------- reading the phone
 
     /** The phone's state, read off the main thread (it opens APK files and the keystore). */
     private class Snapshot(
         val apps: List<InstalledApp>,
-        /** The Discord that "Install Fushicho" patches (the first of com.discord, .beta, .alpha). */
-        val source: String?,
+        /** The first installed of com.discord, .beta, .alpha (the source "Install Fushicho" patches). */
+        val official: InstalledDiscord?,
+        /** What the next run installs over: the official app, or the separate copy when chosen. */
+        val target: InstalledDiscord?,
+        val targetState: DiscordState,
+        val choices: PatchChoices,
         val bundledLoader: String?,
         val pending: Pending?,
+        val icons: Map<String, Drawable>,
     )
 
     private var snapshot: Snapshot? = null
@@ -745,16 +710,23 @@ class MainActivity : ScreenActivity() {
 
     private fun refreshStatus() {
         val app = applicationContext
+        val choices = patchChoices()
         STATUS_EXECUTOR.execute {
             val keySha = currentKeySha()
-            val found = DiscordInfo.find(app.packageManager, workspace.scratch)
+            val pm = app.packageManager
+            val found = runCatching { DiscordInfo.find(pm, workspace.scratch) }.getOrNull()
             // An official Discord on the phone teaches the manager Discord's signer (for "Use APK files").
             if (found != null) runCatching { SignerStore.learnFromInstalled(app, found, InstallPlans.state(found.summary, keySha)) }
+            val target = if (choices.besideOfficial) {
+                runCatching { DiscordInfo.findTarget(pm, choices, workspace.scratch) }.getOrNull()
+            } else found
+            val apps = runCatching { InstalledApps.read(app, keySha) }.getOrDefault(emptyList())
+            val icons = apps.mapNotNull { a ->
+                runCatching { a.info.packageName to pm.getApplicationIcon(a.info.packageName) }.getOrNull()
+            }.toMap()
             val snap = Snapshot(
-                runCatching { InstalledApps.read(app, keySha) }.getOrDefault(emptyList()),
-                found?.summary?.packageName,
-                runCatching { LoaderInfo.bundledVersion(app) }.getOrNull(),
-                Pending.load(app),
+                apps, found?.summary, target?.summary, InstallPlans.state(target?.summary, keySha), choices,
+                runCatching { LoaderInfo.bundledVersion(app) }.getOrNull(), Pending.load(app), icons,
             )
             main.post {
                 if (isFinishing || isDestroyed) return@post
@@ -764,106 +736,95 @@ class MainActivity : ScreenActivity() {
         }
     }
 
+    // ---------------------------------------------------------------- building the screen
+
     private fun buildUi() {
-        val column = setScreen("Fushicho Manager", up = false)
-        body(column, "Installs Fushicho into Discord on phones without root. Rooted phones can use the loader module " +
-            "in LSPosed/Vector instead.", secondary = true)
-        loaderText = body(column, "", secondary = true, size = 13f).apply { setPadding(0, dp(2), 0, dp(12)) }
-        bannerBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        pendingBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        cardsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(bannerBox)
-        column.addView(pendingBox)
-        column.addView(cardsBox)
+        val column = setHeaderlessScreen()
+        title = "Fushicho Manager"
 
-        filesButton = button("Use APK files…", ButtonStyle.TONAL) { if (!State.busy) showPatchOptions(null, ::pickFiles) }
-        buttonRow(column, filesButton)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(Space.XS), dp(Space.L), 0, dp(Space.M))
+        }
+        header.addView(ImageView(this).apply {
+            setImageDrawable(PhoenixDrawable(dp(44)))
+            contentDescription = "Fushicho"
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        val names = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(Space.M), 0, dp(Space.S), 0)
+        }
+        names.addView(ui.text("Fushicho Manager", Type.HEADLINE, ui.c.onSurface).apply { isAccessibilityHeading = true })
+        versionText = ui.text("Manager ${ManagerDialogs.appVersion(this)}", Type.CAPTION, ui.c.onSurfaceVariant)
+        names.addView(versionText)
+        header.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(ui.iconButton(Icon.HELP, "Help") { startActivity(Intent(this, HelpActivity::class.java)) })
+        column.addView(header)
 
-        runCard = card(column)
-        title(runCard, "Progress", 16f)
-        statusText = body(runCard, "")
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progressTintList = ColorStateList.valueOf(palette.accent)
-            indeterminateTintList = ColorStateList.valueOf(palette.accent)
-        }
-        runCard.addView(progressBar)
-        stepsText = TextView(this).apply {
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextIsSelectable(true)
-            setPadding(0, dp(8), 0, 0)
-        }
-        runCard.addView(stepsText)
-        logToggle = button("Show log", ButtonStyle.TEXT) {
-            showLog = !showLog
-            renderProgress()
-        }
-        buttonRow(runCard, logToggle, button("Copy log", ButtonStyle.TEXT, ::copyLog),
-            button("Install logs", ButtonStyle.TEXT) { ManagerDialogs.installLogs(this) })
-        logText = TextView(this).apply {
-            typeface = Typeface.MONOSPACE
-            setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextIsSelectable(true)
-            setPadding(0, dp(8), 0, 0)
-        }
-        runCard.addView(logText)
-        runCard.visibility = View.GONE
+        bannerBox = box(column)
+        heroBox = box(column)
+        resultBox = box(column)
+        runBox = box(column)
+        buildRunCard()
+        ui.section(column, "Your Discord apps")
+        cardsBox = box(column)
+        ui.section(column, "Other ways to install")
+        val other = ui.card(column, CardTone.SURFACE, paddingDp = Space.XS)
+        filesRow = ui.row(other, Icon.FILE, "Use APK files",
+            "Patch Discord's APK files, or one .apks, .xapk or .apkm bundle, that you downloaded", ui.chevron()) {
+            if (!State.busy) showPatchOptions(null, REQUEST_OPTIONS_FILES)
+        }.view.apply { tag = TAG_BUSY_SENSITIVE }
+        ui.body(column, "Rooted phones can use the loader module in LSPosed or Vector instead.", secondary = true,
+            type = Type.CAPTION, top = Space.S).setPadding(dp(Space.XS), 0, dp(Space.XS), 0)
     }
+
+    private fun box(parent: LinearLayout): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    /** The run's card: the timeline, the collapsible live log and its buttons. Hidden until a run. */
+    private fun buildRunCard() {
+        ui.section(runBox, "Steps")
+        val card = ui.card(runBox)
+        timeline = TimelineView(ui)
+        card.addView(timeline.view)
+        ui.divider(card).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(Space.S) }
+        logChevron = ui.icon(Icon.CHEVRON_DOWN, ui.c.onSurfaceVariant, 20)
+        logRow = ui.row(card, Icon.LOGS, "Live log", null, logChevron) {
+            showLog = !showLog
+            renderLog()
+        }.view.apply { setPadding(dp(Space.XS), dp(Space.S), dp(Space.XS), dp(Space.S)) }
+        logBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ui.shape(ui.c.surfaceVariant, Radius.MEDIUM)
+            setPadding(dp(Space.M), dp(Space.M), dp(Space.M), dp(Space.M))
+        }
+        logText = ui.text("", Type.MONO, ui.c.onSurfaceVariant).apply { setTextIsSelectable(true) }
+        logBox.addView(logText)
+        ui.add(card, logBox, top = Space.XS)
+        ui.buttons(card,
+            ui.button("Copy log", ButtonStyle.TEXT, Icon.COPY, ::copyLog),
+            ui.button("All logs", ButtonStyle.TEXT, Icon.LOGS) { openTab(Tab.LOGS) },
+            top = Space.XS)
+        runBox.visibility = View.GONE
+    }
+
+    // ---------------------------------------------------------------- rendering
 
     private fun renderStatus() {
         if (!::cardsBox.isInitialized) return
         val snap = snapshot ?: return
-        loaderText.text = HomeCards.loaderLine(snap.bundledLoader, null)
+        versionText.text = "Manager ${ManagerDialogs.appVersion(this)} · loader ${snap.bundledLoader ?: "missing"}"
         renderBanner()
-
-        pendingBox.removeAllViews()
-        snap.pending?.let { pending ->
-            val c = card(pendingBox, palette.tonal)
-            title(c, "Patched Discord is ready", 16f).setTextColor(palette.onTonal)
-            body(c, "${pending.outputs.size} APK file(s) for ${pending.packageName}, not installed yet.").setTextColor(palette.onTonal)
-            buttonRow(c, busySensitive(button("Install", ButtonStyle.FILLED, ::continueInstall)))
-        }
-
-        cardsBox.removeAllViews()
-        if (snap.apps.isEmpty()) {
-            val c = card(cardsBox)
-            title(c, "Discord isn't installed")
-            body(c, "Install Discord from the Play Store, then come back. Or patch Discord's APK files with \"Use APK files…\".",
-                secondary = true)
-            buttonRow(c, button("Get Discord", ButtonStyle.FILLED, ::openPlayStore))
-        }
-        for (app in snap.apps) {
-            val model = HomeCards.card(app.info, app.state, snap.bundledLoader, app.info.packageName == snap.source, app.separate, app.label)
-            val c = card(cardsBox)
-            val head = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            title(head, model.title).layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            model.badge?.let { head.addView(badge(it, warn = it == "Update available")) }
-            c.addView(head)
-            body(c, model.versionLine, secondary = true, size = 13f)
-            body(c, model.stateLine)
-            if (app.info.embeddedLoaderVersion != null) {
-                body(c, HomeCards.loaderLine(snap.bundledLoader, app.info.embeddedLoaderVersion), secondary = true, size = 13f)
-            }
-            val primary = model.primary?.let { label ->
-                busySensitive(button(label, ButtonStyle.FILLED) {
-                    if (model.separate) showPatchOptions(true, ::confirmPatchFromInstalled) else startFromInstalled()
-                })
-            }
-            val open = if (model.canOpen) button("Open", ButtonStyle.TONAL) { openApp(model.packageName) } else null
-            val remove = if (model.canUninstall) {
-                busySensitive(button("Uninstall", ButtonStyle.TEXT) { uninstallApp(model.packageName, model.title) })
-            } else null
-            buttonRow(c, primary, open, remove)
-        }
+        heroKey = null
+        renderHero()
+        renderCards(snap)
         renderProgress()
     }
 
-    /** A card at the top while something the manager can't install without is missing. */
+    /** A warning at the top while something the manager can't install without is missing. */
     private fun renderBanner() {
         bannerBox.removeAllViews()
         val facts = PermissionFacts(
@@ -877,37 +838,241 @@ class MainActivity : ScreenActivity() {
             installer = installer(),
         )
         if (!PermissionChecklist.requiredMissing(PermissionChecklist.rows(facts))) return
-        val c = card(bannerBox, palette.tonal)
-        title(c, "Finish setting up", 16f).setTextColor(palette.onTonal)
-        body(c, "Android needs your permission for the manager to install apps.").setTextColor(palette.onTonal)
-        buttonRow(c, button("Open checklist", ButtonStyle.FILLED) {
-            startActivity(Intent(this, PermissionsActivity::class.java))
-        })
+        ui.banner(bannerBox, Tone.WARNING, "Finish setting up", "Android needs your permission for the manager to install apps.",
+            ui.button("Open checklist", ButtonStyle.PRIMARY, Icon.SHIELD) {
+                startActivity(Intent(this, PermissionsActivity::class.java))
+            })
+    }
+
+    private fun hero(snap: Snapshot): Hero = HomeHero.decide(
+        busy = State.busy,
+        pendingPackage = snap.pending?.packageName,
+        official = snap.official,
+        target = snap.target,
+        targetState = snap.targetState,
+        beside = snap.choices.besideOfficial,
+        separatePackage = snap.choices.separatePackage.trim(),
+        bundledLoader = snap.bundledLoader,
+    )
+
+    /** The main action card. Rebuilt only when what it offers changes; the status updates in place. */
+    private fun renderHero() {
+        val snap = snapshot ?: return
+        val hero = hero(snap)
+        if (hero == heroKey) {
+            heroStatus?.text = State.status.ifEmpty { hero.line }
+            heroBar?.let { bar ->
+                bar.isIndeterminate = State.percent < 0
+                if (State.percent >= 0) bar.progress = State.percent
+            }
+            return
+        }
+        heroKey = hero
+        heroBox.removeAllViews()
+        heroStatus = null
+        heroBar = null
+        val card = ui.card(heroBox, CardTone.PRIMARY, paddingDp = Space.XL - Space.XS)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val icon = when (hero.kind) {
+            HeroKind.WORKING -> Icon.CLOCK
+            HeroKind.INSTALL_READY, HeroKind.INSTALL, HeroKind.GET_DISCORD -> Icon.DOWNLOAD
+            HeroKind.INSTALL_SEPARATE -> Icon.ADD
+            HeroKind.UPDATE_LOADER -> Icon.UPDATE
+            HeroKind.UP_TO_DATE -> Icon.CHECK
+            HeroKind.REINSTALL -> Icon.WARNING
+        }
+        head.addView(ui.iconBadge(icon, ui.c.primary, ui.c.onPrimary, 44, 24))
+        head.addView(ui.text(hero.title, Type.TITLE, ui.c.onPrimaryContainer).apply {
+            setPadding(dp(Space.M), 0, 0, 0)
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(head)
+        val line = ui.text(if (hero.kind == HeroKind.WORKING) State.status.ifEmpty { hero.line } else hero.line,
+            Type.BODY, ui.c.onPrimaryContainer)
+        ui.add(card, line, top = Space.M)
+        if (hero.kind == HeroKind.WORKING) {
+            heroStatus = line
+            val bar = ui.progress().apply {
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(ui.alpha(ui.c.onPrimaryContainer, 0.15f))
+                isIndeterminate = State.percent < 0
+                if (State.percent >= 0) progress = State.percent
+            }
+            ui.add(card, bar, top = Space.M)
+            heroBar = bar
+            ui.body(card, "You can leave the manager: the notification shows the progress.", type = Type.CAPTION, top = Space.S)
+                .setTextColor(ui.c.onPrimaryContainer)
+        }
+        val primary = hero.action?.let { label ->
+            busySensitive(ui.button(label, ButtonStyle.PRIMARY, if (hero.kind == HeroKind.UP_TO_DATE) Icon.OPEN else null) {
+                heroAction(hero, snap)
+            })
+        }
+        val secondary: Button? = when (hero.kind) {
+            HeroKind.INSTALL_READY, HeroKind.UP_TO_DATE -> busySensitive(ui.button("Patch again", ButtonStyle.TEXT) {
+                startFromInstalled()
+            })
+            HeroKind.GET_DISCORD -> busySensitive(ui.button("Use APK files", ButtonStyle.TEXT) {
+                showPatchOptions(null, REQUEST_OPTIONS_FILES)
+            })
+            else -> null
+        }
+        if (primary != null || secondary != null) ui.buttons(card, primary, secondary, top = Space.L)
+        Motion.fadeIn(card)
+    }
+
+    private fun heroAction(hero: Hero, snap: Snapshot) {
+        when (hero.kind) {
+            HeroKind.WORKING -> Unit
+            HeroKind.INSTALL_READY -> continueInstall()
+            HeroKind.GET_DISCORD -> openPlayStore()
+            HeroKind.UP_TO_DATE -> (snap.target ?: snap.official)?.let { openApp(it.packageName) }
+            HeroKind.INSTALL, HeroKind.INSTALL_SEPARATE, HeroKind.UPDATE_LOADER, HeroKind.REINSTALL -> startFromInstalled()
+        }
+    }
+
+    /** One card per installed Discord. */
+    private fun renderCards(snap: Snapshot) {
+        cardsBox.removeAllViews()
+        if (snap.apps.isEmpty()) {
+            val card = ui.card(cardsBox, CardTone.OUTLINED)
+            ui.empty(card, Icon.DOWNLOAD, "Discord isn't installed",
+                "Install Discord from the Play Store, then come back. Or patch Discord's APK files with \"Use APK files\".",
+                ui.button("Get Discord", ButtonStyle.TONAL, Icon.OPEN, ::openPlayStore))
+            return
+        }
+        for (app in snap.apps) {
+            val patchSource = app.info.packageName == snap.official?.packageName && !snap.choices.besideOfficial
+            val model = HomeCards.card(app.info, app.state, snap.bundledLoader, patchSource, app.separate, app.label)
+            val card = ui.card(cardsBox)
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val appIcon = snap.icons[app.info.packageName]
+            head.addView(if (appIcon != null) ImageView(this).apply {
+                setImageDrawable(appIcon)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            } else ui.iconBadge(Icon.PLUGINS, ui.c.secondaryContainer, ui.c.onSecondaryContainer), LinearLayout.LayoutParams(dp(44), dp(44)))
+            val names = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(Space.M), 0, 0, 0)
+            }
+            names.addView(ui.text(model.title, Type.TITLE_SMALL, ui.c.onSurface))
+            names.addView(ui.text(model.versionLine, Type.CAPTION, ui.c.onSurfaceVariant))
+            head.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(head)
+
+            val chips = mutableListOf<View>()
+            chips += when (model.badge) {
+                null -> ui.chip("Official")
+                "Update available" -> ui.chip("Update available", Tone.WARNING, Icon.UPDATE)
+                "Fushicho" -> ui.chip("Fushicho", Tone.SUCCESS, Icon.CHECK)
+                else -> ui.chip(model.badge)
+            }
+            if (model.separate) chips += ui.chip("Separate app", Tone.PRIMARY)
+            if (app.filesAccess) chips += ui.chip("Files access", Tone.NEUTRAL, Icon.FOLDER)
+            ui.buttons(card, *chips.toTypedArray(), top = Space.M)
+            ui.body(card, model.stateLine, top = Space.M)
+            app.info.embeddedLoaderVersion?.let { loader ->
+                val update = Versions.loaderUpdate(loader, snap.bundledLoader) == LoaderUpdate.UPDATE_AVAILABLE
+                ui.body(card, HomeCards.loaderLine(snap.bundledLoader, loader), secondary = true, type = Type.CAPTION)
+                    .apply { if (update) setTextColor(ui.c.warning) }
+            }
+            val primary = model.primary?.let { label ->
+                busySensitive(ui.button(label, ButtonStyle.TONAL, if (label == "Update loader") Icon.UPDATE else null) {
+                    if (model.separate) showPatchOptions(true, REQUEST_OPTIONS_INSTALLED) else startFromInstalled()
+                })
+            }
+            val open = if (model.canOpen) ui.button("Open", ButtonStyle.OUTLINED, Icon.OPEN) { openApp(model.packageName) } else null
+            val remove = if (model.canUninstall) {
+                busySensitive(ui.button("Uninstall", ButtonStyle.DANGER, Icon.UNINSTALL) { uninstallApp(model.packageName, model.title) })
+            } else null
+            ui.buttons(card, primary, open, remove, top = Space.L)
+        }
     }
 
     /** Marks a button that starts work: it is disabled while a run is going. */
-    private fun busySensitive(b: Button): Button = b.apply {
+    private fun <T : View> busySensitive(b: T): T = b.apply {
         tag = TAG_BUSY_SENSITIVE
         isEnabled = !State.busy
     }
 
     /** Cheap: called for every log line. */
     private fun renderProgress() {
-        if (!::runCard.isInitialized) return
+        if (!::runBox.isInitialized) return
         val busy = State.busy
-        filesButton.isEnabled = !busy
         setBusyEnabled(cardsBox, !busy)
-        setBusyEnabled(pendingBox, !busy)
-        val hasRun = busy || State.steps != null || State.status.isNotEmpty()
-        runCard.visibility = if (hasRun) View.VISIBLE else View.GONE
-        statusText.text = State.status
-        progressBar.visibility = if (busy) View.VISIBLE else View.GONE
-        progressBar.isIndeterminate = State.percent < 0
-        if (State.percent >= 0) progressBar.progress = State.percent
+        setBusyEnabled(heroBox, !busy)
+        filesRow.isEnabled = !busy
+        filesRow.alpha = if (busy) 0.38f else 1f
+        renderHero()
+        val hasRun = busy || State.steps != null
+        if (hasRun && runBox.visibility != View.VISIBLE) {
+            runBox.visibility = View.VISIBLE
+            Motion.fadeIn(runBox, rise = ui.dpf(12f))
+        } else if (!hasRun) {
+            runBox.visibility = View.GONE
+        }
         renderSteps()
-        logToggle.text = if (showLog) "Hide log" else "Show log"
-        logText.visibility = if (showLog) View.VISIBLE else View.GONE
-        if (showLog) logText.text = State.logText()
+        renderResult()
+        renderLog()
+    }
+
+    private fun renderLog() {
+        if (!::logBox.isInitialized) return
+        logBox.visibility = if (showLog) View.VISIBLE else View.GONE
+        logChevron.setImageDrawable(dev.fushicho.manager.ui.IconDrawable(if (showLog) Icon.CHEVRON_UP else Icon.CHEVRON_DOWN,
+            ui.c.onSurfaceVariant, dp(20)))
+        logRow.contentDescription = if (showLog) "Live log, shown. Tap to hide" else "Live log, hidden. Tap to show"
+        if (showLog) logText.text = State.logText().ifEmpty { "(empty)" }
+    }
+
+    /** The end of a run: success with Open Discord, failure with Share log, or the last message. */
+    private fun renderResult() {
+        val busy = State.busy
+        val outcome = State.outcome
+        val status = State.status
+        val key = Triple(busy, outcome, status)
+        if (key == resultKey) return
+        resultKey = key
+        resultBox.removeAllViews()
+        if (busy || status.isEmpty()) return
+        when (outcome) {
+            RunOutcome.INSTALLED -> {
+                val pkg = State.installedPackage
+                ui.banner(resultBox, Tone.SUCCESS, "Fushicho is installed", status).also { card ->
+                    ui.buttons(card,
+                        pkg?.let { ui.button("Open Discord", ButtonStyle.PRIMARY, Icon.OPEN) { openApp(it) } },
+                        ui.button("Share log", ButtonStyle.TEXT, Icon.SHARE, ::shareNewestLog))
+                    Motion.fadeIn(card, rise = ui.dpf(12f))
+                }
+            }
+            RunOutcome.FAILED -> ui.banner(resultBox, Tone.ERROR, "That didn't work", status).also { card ->
+                ui.buttons(card,
+                    ui.button("Share log", ButtonStyle.PRIMARY, Icon.SHARE, ::shareNewestLog),
+                    ui.button("Help", ButtonStyle.TEXT, Icon.HELP) { startActivity(Intent(this, HelpActivity::class.java)) })
+                Motion.fadeIn(card, rise = ui.dpf(12f))
+            }
+            RunOutcome.CANCELLED -> ui.banner(resultBox, Tone.NEUTRAL, "Cancelled", status)
+            else -> ui.banner(resultBox, Tone.NEUTRAL, null, status)
+        }
+    }
+
+    /** Shares the newest saved install log (the run that just ended). */
+    private fun shareNewestLog() {
+        val app = applicationContext
+        Io.executor.execute {
+            val store = RunRecorder.store(app)
+            val newest = runCatching { store.list().firstOrNull() }.getOrNull()
+            val text = newest?.let { runCatching { store.read(it.id) }.getOrNull() }
+            onUi {
+                if (newest == null || text == null) toast("No install log was saved.")
+                else ManagerDialogs.shareText(this, "Install log ${newest.started ?: newest.id}", text)
+            }
+        }
     }
 
     private fun setBusyEnabled(group: ViewGroup, enabled: Boolean) {
@@ -923,48 +1088,9 @@ class MainActivity : ScreenActivity() {
         main.post(ticker)
     }
 
-    /** The run's steps: group headings, a coloured state symbol, the label, the time and a note. */
     private fun renderSteps() {
-        if (!::stepsText.isInitialized) return
-        val rows = State.steps?.rows()
-        if (rows.isNullOrEmpty()) {
-            stepsText.visibility = View.GONE
-            return
-        }
-        stepsText.visibility = View.VISIBLE
-        val out = SpannableStringBuilder()
-        var group: StepGroup? = null
-        for (row in rows) {
-            if (row.id.group != group) {
-                group = row.id.group
-                if (out.isNotEmpty()) out.append('\n')
-                val start = out.length
-                out.append(group.title).append('\n')
-                out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            out.append("  ")
-            val symbolStart = out.length
-            out.append(row.state.symbol)
-            out.setSpan(ForegroundColorSpan(colorFor(row.state)), symbolStart, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            out.append(' ').append(row.label)
-            if (row.time != null) out.append("  ").append(row.time)
-            if (row.state == StepState.SKIPPED) out.append("  (skipped)")
-            out.append('\n')
-            row.note?.takeIf { it.isNotBlank() }?.let { note ->
-                val noteStart = out.length
-                out.append("      ").append(note.replace("\n", "\n      ")).append('\n')
-                val color = if (row.state == StepState.ERROR) colorFor(StepState.ERROR) else palette.textSecondary
-                out.setSpan(ForegroundColorSpan(color), noteStart, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
-        stepsText.text = out
-    }
-
-    private fun colorFor(state: StepState): Int = when (state) {
-        StepState.SUCCESS -> palette.success
-        StepState.ERROR -> palette.error
-        StepState.RUNNING -> palette.accent
-        StepState.PENDING, StepState.SKIPPED -> palette.textSecondary
+        if (!::timeline.isInitialized) return
+        timeline.bind(State.steps, if (State.busy) State.percent else -1)
     }
 
     // ---------------------------------------------------------------- helpers
@@ -987,11 +1113,10 @@ class MainActivity : ScreenActivity() {
         private const val TAG = "FushichoManager"
         private const val REQUEST_PICK = 1
         private const val REQUEST_NOTIFICATIONS = 3
+        private const val REQUEST_OPTIONS_INSTALLED = 4
+        private const val REQUEST_OPTIONS_FILES = 5
         private const val KEY_AWAITING_PERMISSION = "awaitingInstallPermission"
         private const val KEY_SHOW_LOG = "showLog"
-        private const val MENU_PLUGINS = 1
-        private const val MENU_SETTINGS = 2
-        private const val MENU_HELP = 3
         private const val TAG_BUSY_SENSITIVE = "busySensitive"
         private val EXECUTOR = Executors.newSingleThreadExecutor()
         private val STATUS_EXECUTOR = Executors.newSingleThreadExecutor()

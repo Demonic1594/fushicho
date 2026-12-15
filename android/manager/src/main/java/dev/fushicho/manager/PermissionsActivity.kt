@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.TextView
 import dev.fushicho.manager.core.InstallerChoice
 import dev.fushicho.manager.core.ManagerKeys
 import dev.fushicho.manager.core.PermissionAction
@@ -22,7 +23,13 @@ import dev.fushicho.manager.core.PermissionId
 import dev.fushicho.manager.core.PermissionNeed
 import dev.fushicho.manager.core.PermissionRow
 import dev.fushicho.manager.core.PermissionState
+import dev.fushicho.manager.core.Tone
+import dev.fushicho.manager.ui.ButtonStyle
+import dev.fushicho.manager.ui.CardTone
+import dev.fushicho.manager.ui.Icon
 import dev.fushicho.manager.ui.ScreenActivity
+import dev.fushicho.manager.ui.Space
+import dev.fushicho.manager.ui.Type
 
 /**
  * The permission checklist: each permission the manager uses, whether it is granted, and a
@@ -34,24 +41,31 @@ import dev.fushicho.manager.ui.ScreenActivity
  */
 class PermissionsActivity : ScreenActivity() {
     private lateinit var list: LinearLayout
+    private lateinit var summary: TextView
     private var firstStart = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         firstStart = intent.getBooleanExtra(EXTRA_FIRST_START, false)
-        val column = setScreen("Permissions", up = true)
-        body(column, if (firstStart) {
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ui.c.surface)
+            setPadding(dp(Space.L), dp(Space.M), dp(Space.L), dp(Space.M))
+        }
+        ui.buttons(footer, ui.button(if (firstStart) "Done" else "Close", ButtonStyle.PRIMARY) { finish() }, top = 0, alignEnd = true)
+        val column = setScreen("Permissions", back = true, footer = footer)
+        ui.body(column, if (firstStart) {
             "Before the first install, check what the manager may do. Only installing apps is required; " +
                 "you can change all of this later in Settings › Permissions."
         } else {
             "What the manager may do on this phone. Only installing apps is required."
-        }, secondary = true)
+        }, secondary = true, top = 0)
+        summary = ui.body(column, "", type = Type.LABEL, top = Space.M)
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(Space.M), 0, 0)
         }
         column.addView(list)
-        buttonRow(column, button(if (firstStart) "Done" else "Close", ButtonStyle.FILLED) { finish() })
         settings.edit().putBoolean(ManagerKeys.CHECKLIST_SEEN, true).apply()
     }
 
@@ -75,21 +89,52 @@ class PermissionsActivity : ScreenActivity() {
 
     private fun render() {
         list.removeAllViews()
-        for (row in PermissionChecklist.rows(facts())) {
-            if (row.state == PermissionState.NOT_NEEDED) continue
-            val c = card(list)
+        val rows = PermissionChecklist.rows(facts()).filter { it.state != PermissionState.NOT_NEEDED }
+        val granted = rows.count { it.state == PermissionState.GRANTED }
+        val requiredMissing = rows.any { it.state == PermissionState.MISSING && it.need == PermissionNeed.REQUIRED }
+        summary.text = "$granted of ${rows.size} allowed" + if (requiredMissing) " · installing apps is still needed" else ""
+        summary.setTextColor(if (requiredMissing) ui.c.error else ui.c.onSurfaceVariant)
+        for (row in rows) {
+            val ok = row.state == PermissionState.GRANTED
+            val required = row.need == PermissionNeed.REQUIRED
+            val c = ui.card(list, if (!ok && required) CardTone.OUTLINED else CardTone.SURFACE)
             val head = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            title(head, titleOf(row.id), 16f).layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            head.addView(badge(stateLabel(row), warn = row.state == PermissionState.MISSING && row.need == PermissionNeed.REQUIRED))
+            val badge = when {
+                ok -> ui.iconBadge(Icon.CHECK, ui.c.successContainer, ui.c.onSuccessContainer)
+                required -> ui.iconBadge(Icon.WARNING, ui.c.errorContainer, ui.c.onErrorContainer)
+                else -> ui.iconBadge(iconOf(row.id), ui.c.secondaryContainer, ui.c.onSecondaryContainer)
+            }
+            badge.contentDescription = null
+            head.addView(badge, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(Space.M) })
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            ui.title(texts, titleOf(row.id)).isAccessibilityHeading = true
+            head.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            head.addView(ui.chip(stateLabel(row), when {
+                ok -> Tone.SUCCESS
+                required -> Tone.ERROR
+                row.need == PermissionNeed.RECOMMENDED -> Tone.WARNING
+                else -> Tone.NEUTRAL
+            }))
+            head.contentDescription = "${titleOf(row.id)}: ${stateLabel(row)}"
             c.addView(head)
-            body(c, explain(row), secondary = true)
+            ui.body(c, explain(row), secondary = true, top = Space.S)
             if (row.action != PermissionAction.NONE) {
-                buttonRow(c, button(if (row.action == PermissionAction.ASK) "Allow" else "Open settings", ButtonStyle.TONAL) { act(row) })
+                val label = if (row.action == PermissionAction.ASK) "Allow" else "Open settings"
+                ui.buttons(c, ui.button(label, if (required && !ok) ButtonStyle.PRIMARY else ButtonStyle.TONAL,
+                    if (row.action == PermissionAction.ASK) null else Icon.OPEN) { act(row) }.apply {
+                    contentDescription = "$label: ${titleOf(row.id)}"
+                })
             }
         }
+    }
+
+    private fun iconOf(id: PermissionId) = when (id) {
+        PermissionId.INSTALL_APPS -> Icon.DOWNLOAD
+        PermissionId.NOTIFICATIONS -> Icon.BELL
+        PermissionId.BATTERY -> Icon.BATTERY
     }
 
     private fun titleOf(id: PermissionId) = when (id) {

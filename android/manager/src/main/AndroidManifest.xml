@@ -97,6 +97,19 @@
             android:name=".HelpActivity"
             android:exported="false"
             android:label="Help" />
+        <activity
+            android:name=".PatchOptionsActivity"
+            android:exported="false"
+            android:label="Patch options"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".LogsActivity"
+            android:exported="false"
+            android:label="Install logs" />
+        <activity
+            android:name=".LogViewerActivity"
+            android:exported="false"
+            android:label="Install log" />
 
         <!-- Holds the process at foreground priority while patching and installing (WorkService). -->
         <service

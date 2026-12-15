@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.fushicho.manager
 
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -19,8 +18,16 @@ import dev.fushicho.manager.core.ManagerKeys
 import dev.fushicho.manager.core.PluginFiles
 import dev.fushicho.manager.core.PluginHeader
 import dev.fushicho.manager.core.PluginInfo
+import dev.fushicho.manager.core.Tone
 import dev.fushicho.manager.core.WorkFiles
+import dev.fushicho.manager.ui.ButtonStyle
+import dev.fushicho.manager.ui.CardTone
+import dev.fushicho.manager.ui.Icon
 import dev.fushicho.manager.ui.ScreenActivity
+import dev.fushicho.manager.ui.Space
+import dev.fushicho.manager.ui.Tab
+import dev.fushicho.manager.ui.TopAction
+import dev.fushicho.manager.ui.Type
 
 /**
  * Fushicho's plugins and safe mode in a patched Discord, without root. Works through Discord's
@@ -30,6 +37,7 @@ import dev.fushicho.manager.ui.ScreenActivity
  * `safeMode` in `files/fushicho/config.json` (only that value changes, see [ConfigJson]).
  */
 class PluginsActivity : ScreenActivity() {
+    override val tab = Tab.PLUGINS
     private lateinit var content: LinearLayout
     private var apps: List<InstalledApp> = emptyList()
     private var target: String? = null
@@ -46,12 +54,12 @@ class PluginsActivity : ScreenActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val column = setScreen("Plugins", up = true)
-        body(column, "Plugins are JavaScript files that Fushicho runs inside Discord. Changes apply the next time Discord " +
-            "starts; close Discord first (swipe it away from recent apps).", secondary = true)
+        val column = setScreen("Plugins", back = false, actions = listOf(TopAction(Icon.UPDATE, "Refresh") { reload() }))
+        ui.body(column, "Plugins are JavaScript files that Fushicho runs inside Discord. Changes apply the next time Discord " +
+            "starts; close Discord first (swipe it away from recent apps).", secondary = true, top = 0)
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(Space.L), 0, 0)
         }
         column.addView(content)
         target = savedInstanceState?.getString(KEY_TARGET)
@@ -147,10 +155,10 @@ class PluginsActivity : ScreenActivity() {
     private fun onTreePicked(uri: Uri, flags: Int) {
         val pkg = FushichoFolder.packageOf(uri.authority)
         if (pkg == null || apps.none { it.info.packageName == pkg }) {
-            AlertDialog.Builder(this).setTitle("That isn't Discord's folder")
-                .setMessage("In the picker, open the side menu (☰) and choose the patched Discord, then tap \"Use this folder\".")
-                .setPositiveButton("Try again") { _, _ -> target?.let(::chooseFolder) }
-                .setNegativeButton(android.R.string.cancel, null)
+            dialog().icon(Icon.FOLDER, CardTone.WARNING).title("That isn't Discord's folder")
+                .message("In the picker, open the side menu (☰) and choose the patched Discord, then tap \"Use this folder\".")
+                .button("Cancel")
+                .button("Try again", ButtonStyle.PRIMARY) { target?.let(::chooseFolder) }
                 .show()
             return
         }
@@ -185,46 +193,53 @@ class PluginsActivity : ScreenActivity() {
         content.removeAllViews()
         val app = apps.firstOrNull { it.info.packageName == target }
         if (app == null) {
-            val c = card(content)
-            title(c, "No patched Discord", 16f)
-            body(c, "Install Fushicho from the home screen first. Plugins are managed here once Discord is patched with " +
-                "\"Show Discord's files in the Files app\" on.", secondary = true)
+            ui.empty(content, Icon.PLUGINS, "No patched Discord", "Install Fushicho from the Home tab first. Plugins are " +
+                "managed here once Discord is patched with \"Show Discord's files in the Files app\" on.",
+                ui.button("Go to Home", ButtonStyle.TONAL, Icon.HOME) { openTab(Tab.HOME) })
             return
         }
         if (apps.size > 1) {
-            val c = card(content)
-            actionRow(c, "Discord: ${HomeCards.title(app.info.packageName, app.separate, app.label)}",
-                "${app.info.packageName} · tap to choose another") { chooseTarget() }
+            val c = ui.card(content, CardTone.OUTLINED, paddingDp = 0)
+            ui.row(c, Icon.SETTINGS, HomeCards.title(app.info.packageName, app.separate, app.label),
+                "${app.info.packageName} · tap to choose another", ui.icon(Icon.CHEVRON_DOWN, ui.c.onSurfaceVariant, 20)) { chooseTarget() }
+                .view.contentDescription = "Discord: ${HomeCards.title(app.info.packageName, app.separate, app.label)}. Choose another"
         }
         if (!app.filesAccess) {
-            val c = card(content)
-            title(c, "Files access is off", 16f)
-            body(c, "The manager reaches Fushicho's folder through Discord's own files entry, which is only there when " +
-                "Discord was patched with \"Show Discord's files in the Files app\".\n\nTo turn it on: on the home screen, " +
-                "tap Patch again (or Update loader), switch on \"Show Discord's files in the Files app\" and install. " +
-                "Discord is updated in place, so you stay logged in.", secondary = true)
-            buttonRow(c, button("Back to home", ButtonStyle.TONAL) { finish() })
+            ui.banner(content, Tone.WARNING, "Files access is off", "The manager reaches Fushicho's folder through Discord's own " +
+                "files entry, which is only there when Discord was patched with \"Show Discord's files in the Files app\".\n\n" +
+                "To turn it on: on the Home tab, tap Patch again (or Update loader), switch on \"Show Discord's files in the " +
+                "Files app\" on the Patch options screen and install. Discord is updated in place, so you stay logged in.",
+                ui.button("Go to Home", ButtonStyle.TONAL, Icon.HOME) { openTab(Tab.HOME) })
             return
         }
         when (val l = loaded) {
-            null -> body(content, "Reading Discord's folder…", secondary = true)
+            null -> {
+                val c = ui.card(content)
+                ui.body(c, "Reading Discord's folder…", secondary = true, top = 0)
+                ui.add(c, ui.progress().apply { isIndeterminate = true }, top = Space.M)
+            }
             Loaded.NoGrant -> {
-                val c = card(content)
-                title(c, "Allow access to Discord's folder", 16f)
-                body(c, "Android's folder picker opens on the patched Discord's folder. Tap \"Use this folder\" and then " +
+                val c = ui.card(content, CardTone.PRIMARY)
+                val head = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                head.addView(ui.iconBadge(Icon.FOLDER, ui.c.primary, ui.c.onPrimary).apply { contentDescription = null },
+                    LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(Space.M) })
+                head.addView(ui.text("Allow access to Discord's folder", Type.TITLE, ui.c.onPrimaryContainer),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                c.addView(head)
+                ui.body(c, "Android's folder picker opens on the patched Discord's folder. Tap \"Use this folder\" and then " +
                     "\"Allow\". If it opens somewhere else, open the side menu (☰) and choose Discord.\n\nThe manager " +
                     "only uses files/fushicho in it (plugins and config.json). You can take the access back here at any time.",
-                    secondary = true)
-                buttonRow(c, button("Choose folder", ButtonStyle.FILLED) { chooseFolder(app.info.packageName) })
+                    top = Space.S).setTextColor(ui.c.onPrimaryContainer)
+                ui.buttons(c, ui.button("Choose folder", ButtonStyle.PRIMARY, Icon.FOLDER) { chooseFolder(app.info.packageName) })
             }
             is Loaded.Failed -> {
-                val c = card(content)
-                title(c, "Can't open Fushicho's folder", 16f)
-                body(c, l.message, secondary = true)
-                buttonRow(c,
-                    if (l.repick) button("Choose folder", ButtonStyle.FILLED) { chooseFolder(app.info.packageName) }
-                    else button("Try again", ButtonStyle.FILLED) { reload() },
-                    button("Open Discord", ButtonStyle.TONAL) { openDiscord(app.info.packageName) })
+                ui.banner(content, Tone.ERROR, "Can't open Fushicho's folder", l.message,
+                    if (l.repick) ui.button("Choose folder", ButtonStyle.PRIMARY, Icon.FOLDER) { chooseFolder(app.info.packageName) }
+                    else ui.button("Try again", ButtonStyle.PRIMARY, Icon.UPDATE) { reload() })
+                ui.buttons(content, ui.button("Open Discord", ButtonStyle.OUTLINED, Icon.OPEN) { openDiscord(app.info.packageName) }, top = 0)
             }
             is Loaded.Ok -> renderLoaded(app, l)
         }
@@ -232,56 +247,60 @@ class PluginsActivity : ScreenActivity() {
 
     private fun renderLoaded(app: InstalledApp, l: Loaded.Ok) {
         if (l.safeMode != null || l.configProblem != null) {
-            val c = card(content)
+            val c = ui.card(content, if (l.safeMode == true) CardTone.WARNING else CardTone.SURFACE, paddingDp = 0)
             if (l.safeMode != null) {
-                switchRow(c, "Safe mode", "Starts Discord without plugins and JavaScript tweaks, to get past a plugin " +
-                    "that breaks it. Fushicho's settings stay reachable.", l.safeMode) { box, on -> setSafeMode(l, on, box) }
+                ui.switchRow(c, Icon.SHIELD, "Safe mode", "Starts Discord without plugins and JavaScript tweaks, to get past a " +
+                    "plugin that breaks it. Fushicho's settings stay reachable.", l.safeMode) { box, on -> setSafeMode(l, on, box) }
             }
-            l.configProblem?.let { body(c, it).setTextColor(palette.error) }
+            l.configProblem?.let { problem ->
+                val t = ui.body(c, problem, top = 0)
+                t.setTextColor(ui.c.error)
+                t.setPadding(dp(Space.L), dp(Space.M), dp(Space.L), dp(Space.M))
+            }
         }
 
-        heading(content, "Plugins (${l.plugins.size})")
-        val list = card(content)
-        if (l.plugins.isEmpty()) body(list, "No plugins yet.", secondary = true)
-        l.plugins.forEachIndexed { i, (info, child) ->
-            if (i > 0) list.addView(divider())
-            val head = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(6), 0, 0)
+        ui.section(content, "Installed plugins (${l.plugins.size})")
+        if (l.plugins.isEmpty()) {
+            val c = ui.card(content, CardTone.OUTLINED)
+            ui.empty(c, Icon.CODE, "No plugins yet", "Add a .js plugin file to run it inside Discord.")
+        } else {
+            val list = ui.card(content, paddingDp = 0)
+            l.plugins.forEachIndexed { i, (info, child) ->
+                if (i > 0) ui.divider(list, insetStartDp = 72)
+                val size = if (child.size >= 0) " · ${WorkFiles.human(child.size)}" else ""
+                val r = ui.row(list, Icon.CODE, info.name, listOfNotNull(info.description, child.name + size).joinToString("\n"),
+                    ui.iconButton(Icon.DELETE, "Delete ${info.name}", ui.c.error) { confirmDelete(l, info, child) },
+                    iconColor = ui.c.primary)
+                info.version?.let { v ->
+                    r.texts.addView(ui.chip(v, Tone.NEUTRAL), 1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(Space.XS); bottomMargin = dp(Space.XS) })
+                }
             }
-            title(head, info.name, 16f).layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            info.version?.let { head.addView(badge(it)) }
-            list.addView(head)
-            info.description?.let { body(list, it) }
-            body(list, child.name + if (child.size >= 0) " · ${WorkFiles.human(child.size)}" else "", secondary = true, size = 13f)
-            buttonRow(list, button("Delete", ButtonStyle.TEXT) { confirmDelete(l, info, child) })
         }
-        buttonRow(content,
-            button("Add plugin…", ButtonStyle.FILLED, ::warnThenPick),
-            button("Open Discord", ButtonStyle.TONAL) { openDiscord(app.info.packageName) })
-        buttonRow(content, button("Remove folder access", ButtonStyle.TEXT) {
-            confirm("Remove folder access", "The manager forgets Discord's folder. Plugins stay where they are.", ok = "Remove") {
+        ui.buttons(content,
+            ui.button("Add plugin", ButtonStyle.PRIMARY, Icon.ADD, ::warnThenPick),
+            ui.button("Open Discord", ButtonStyle.OUTLINED, Icon.OPEN) { openDiscord(app.info.packageName) }, top = 0)
+
+        ui.section(content, "Folder access")
+        val c = ui.card(content, paddingDp = 0)
+        ui.row(c, Icon.FOLDER, "Remove folder access", "The manager forgets Discord's folder. Plugins stay where they are.",
+            iconColor = ui.c.error) {
+            confirm("Remove folder access?", "The manager forgets Discord's folder. Plugins stay where they are.",
+                ok = "Remove", danger = true, icon = Icon.FOLDER) {
                 forget(app.info.packageName)
             }
-        })
-    }
-
-    private fun divider() = android.view.View(this).apply {
-        setBackgroundColor((palette.textSecondary and 0x00FFFFFF) or 0x33000000)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(4) }
+        }
     }
 
     private fun chooseTarget() {
-        val labels = apps.map { "${HomeCards.title(it.info.packageName, it.separate, it.label)}\n${it.info.packageName}" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Which Discord?")
-            .setItems(labels) { _, which ->
+        dialog().title("Which Discord?")
+            .items(apps.map { HomeCards.title(it.info.packageName, it.separate, it.label) to it.info.packageName }) { which ->
                 target = apps[which].info.packageName
                 loaded = null
                 render()
                 reload()
             }
-            .setNegativeButton(android.R.string.cancel, null)
+            .button("Cancel")
             .show()
     }
 
@@ -324,11 +343,12 @@ class PluginsActivity : ScreenActivity() {
     // ------------------------------------------------------------ add and delete
 
     private fun warnThenPick() {
-        AlertDialog.Builder(this).setTitle("Add a plugin")
-            .setMessage("Plugins are not sandboxed: a plugin runs inside Discord with full access to your account, " +
+        dialog().icon(Icon.WARNING, CardTone.WARNING).title("Add a plugin")
+            .message("Plugins are not sandboxed: a plugin runs inside Discord with full access to your account, " +
                 "including your login token and your messages. Only add plugins you have read, or that come from someone " +
                 "you trust.\n\nPick a .js file.")
-            .setPositiveButton("Choose file") { _, _ ->
+            .button("Cancel")
+            .button("Choose file", ButtonStyle.PRIMARY) {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 try {
                     startActivityForResult(intent, REQUEST_PLUGIN)
@@ -336,7 +356,6 @@ class PluginsActivity : ScreenActivity() {
                     toast("No file picker is available on this phone.")
                 }
             }
-            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
@@ -382,9 +401,10 @@ class PluginsActivity : ScreenActivity() {
             (info.description?.let { "\n\n$it" } ?: "") +
             (if (replaces) "\n\nA plugin file with this name is already there and is replaced." else "") +
             "\n\nIt runs inside Discord with full access to your account from Discord's next start."
-        AlertDialog.Builder(this).setTitle(if (replaces) "Replace plugin?" else "Add plugin?")
-            .setMessage(message)
-            .setPositiveButton(if (replaces) "Replace" else "Add") { _, _ ->
+        dialog().icon(Icon.CODE).title(if (replaces) "Replace plugin?" else "Add plugin?")
+            .message(message)
+            .button("Cancel")
+            .button(if (replaces) "Replace" else "Add", ButtonStyle.PRIMARY) {
                 Io.executor.execute {
                     val error = runCatching {
                         val dir = l.docs.pluginsDir(l.home)
@@ -396,13 +416,12 @@ class PluginsActivity : ScreenActivity() {
                     }
                 }
             }
-            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
     private fun confirmDelete(l: Loaded.Ok, info: PluginInfo, child: FushichoDocs.Child) {
         confirm("Delete ${info.name}?", "${child.name} is deleted from Discord's plugins folder. Its settings stay in " +
-            "config.json. It stops running the next time Discord starts.", ok = "Delete") {
+            "config.json. It stops running the next time Discord starts.", ok = "Delete", danger = true, icon = Icon.DELETE) {
             Io.executor.execute {
                 val error = runCatching { l.docs.delete(child.id) }.exceptionOrNull()
                 onUi {
