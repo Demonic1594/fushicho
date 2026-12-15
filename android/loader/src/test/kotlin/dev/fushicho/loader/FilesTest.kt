@@ -4,6 +4,8 @@ import dev.fushicho.loader.io.AtomicFiles
 import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
+import dev.fushicho.loader.io.CounterFile
+import dev.fushicho.loader.io.NativeStartGuard
 import dev.fushicho.loader.logic.JsonValues
 import dev.fushicho.loader.logic.SafeModePolicy
 import org.junit.Assert.assertArrayEquals
@@ -159,6 +161,36 @@ class FilesTest {
         val s = store()
         s.file.mkdirs()
         assertEquals(false, s.load()["safeMode"]) // can't read or write, but must not throw
+    }
+
+    // --- Native tweaks' start guard ---
+
+    @Test fun nativeStartGuardCountsOnlyStartsThatDiedBeforeConfirming() {
+        val file = File(tmp.root, "home/native-pending")
+        val counter = CounterFile(file)
+        // Two starts that died soon after applying the tweaks (never confirmed)...
+        assertNull(NativeStartGuard(counter).begin(0))
+        assertEquals(1, counter.read())
+        assertNull(NativeStartGuard(counter).begin(0))
+        assertEquals(2, counter.read())
+        // ...so the third skips them (not counted), and confirming it lets the next one try again.
+        val third = NativeStartGuard(counter)
+        assertTrue(third.begin(0)!!.startsWith("skipped for this start"))
+        assertEquals(2, counter.read())
+        assertTrue(third.confirm())
+        assertEquals(0, counter.read())
+        assertFalse("confirmed once per start", third.confirm())
+        // A start that survived (bundle loaded, or still running after the delay) never adds up,
+        // also when it is a background start that never loads the bundle.
+        repeat(5) {
+            val g = NativeStartGuard(counter)
+            assertNull(g.begin(0))
+            assertTrue(g.confirm())
+        }
+        assertEquals(0, counter.read())
+        // A crash-loop start skips them without counting.
+        assertTrue(NativeStartGuard(counter).begin(2)!!.contains("did not finish starting"))
+        assertEquals(0, counter.read())
     }
 
     // --- Boot counter / safe mode ---

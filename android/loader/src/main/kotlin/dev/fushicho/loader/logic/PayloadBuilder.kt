@@ -15,6 +15,8 @@ object PayloadBuilder {
         safeModeReason: String?,
         /** [TweakReport.payload] of the native tweaks' outcomes. */
         nativeTweaks: Map<String, Any?> = emptyMap(),
+        /** `System.currentTimeMillis()` when the loader started in Discord's process (`Date.now()` in JS). */
+        startedAt: Long? = null,
     ): String {
         val payload = linkedMapOf<String, Any?>(
             "loaderVersion" to loaderVersion,
@@ -24,6 +26,7 @@ object PayloadBuilder {
             "safeModeReason" to safeModeReason,
             "bridge" to linkedMapOf("version" to bridgeVersion),
             "nativeTweaks" to nativeTweaks,
+            "startedAt" to startedAt,
         )
         // Parsed with JSON.parse rather than written as an object literal, so a stored "__proto__"
         // key stays an ordinary key. U+2028/U+2029 are escaped for engines older than ES2019.

@@ -76,11 +76,18 @@ object HookTargets {
  * Skips native tweaks for a start that follows failed ones, so a tweak that breaks Discord's
  * start can still be switched off from Discord (docs/architecture.md section 7).
  *
- * [pendingCount] counts starts that applied native tweaks but never reached Discord's bundle
- * (`home/native-pending`); [bootCount] is the crash-loop counter (`home/boot-count`).
+ * [pendingCount] counts starts that applied native tweaks and then stopped before Discord's bundle
+ * loaded, within [CONFIRM_AFTER_MS] (`home/native-pending`, see `io.NativeStartGuard`);
+ * [bootCount] is the crash-loop counter (`home/boot-count`).
  */
 object NativeTweakGuard {
     const val PENDING_LIMIT = 2
+
+    /**
+     * A start whose process is still running this long after the native tweaks were applied
+     * survived them, even if it never loads Discord's bundle (a background start).
+     */
+    const val CONFIRM_AFTER_MS = 20_000L
 
     fun skipReason(pendingCount: Int, bootCount: Int): String? = when {
         pendingCount >= PENDING_LIMIT ->
