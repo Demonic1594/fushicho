@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IDS } from "./helpers/bundle.mjs";
-import { byKey, collectElements, createWorld, labelsOf, mount, render, textsOf } from "./helpers/harness.mjs";
+import { byKey, collectElements, createWorld, DEFAULT_NATIVE, labelsOf, mount, render, textsOf } from "./helpers/harness.mjs";
 
 const ROUTE = "FUSHICHO_SETTINGS";
 
@@ -62,13 +62,41 @@ test("the main page groups plugins, tweaks, logs and about; safe mode and restar
   assert.equal(w.T.restarts, 1);
 });
 
-test("the tweaks page has a switch per tweak; switches work", () => {
+test("the tweaks page groups tweaks with a switch and a state line each; switches work", () => {
   const w = createWorld().loadCore().boot();
   const m = openPage(w, "tweaks");
-  const switches = collectElements(m.tree).filter((e) => e.type === "TableSwitchRow");
-  assert.deepEqual(switches.map((e) => e.props.label), ["Block tracking", "Start notice", "Block crash reporting"]);
-  switches[0].props.onValueChange(false);
+  const groups = collectElements(m.tree).filter((e) => e.type === "TableRowGroup").map((g) => g.props.title);
+  assert.deepEqual(groups, ["Privacy", "Stability", "Speed", "Other"]);
+  const rows = collectElements(m.tree).filter((e) => e.type === "TableRow" && String(e.props.key).startsWith("t:"));
+  assert.deepEqual(rows.map((e) => e.props.label), [
+    "Block tracking", "Turn off Sentry in Discord's JavaScript", "Block crash reporting", "Block install tracking",
+    "Tweak guard", "Log Discord's crashes", "Try again on Discord's crash screen",
+    "Log start-up timings", "Quiet start-up", "Start notice",
+  ]);
+  const noTrack = byKey(m.tree, "t:noTrack", "TableRow");
+  assert.match(noTrack.props.subLabel, /\n(Waiting for Discord…|Active|Partly active)/);
+  assert.match(byKey(m.tree, "t:blockAttribution", "TableRow").props.subLabel, /State unknown: the loader didn't report it/);
+  const sw = collectElements(noTrack.props.trailing).find((e) => e.props && typeof e.props.onValueChange === "function");
+  sw.props.onValueChange(false);
   assert.equal(w.fushicho.tweaks.list()[0].enabled, false);
+});
+
+test("a tweak's own page shows its report and its sub-switches", () => {
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, nativeTweaks: { blockCrashReporting: { state: "partial", found: ["SentryInitProvider.onCreate"], missing: ["CrashReporting"], note: "methods renamed" } } } }).loadCore().boot();
+  w.tick(31000);
+  const tweaks = openPage(w, "tweaks");
+  byKey(tweaks.tree, "t:quietStartup", "TableRow").props.onPress();
+  const native = openPage(w, "tweak:blockCrashReporting");
+  const labels = labelsOf(native.tree);
+  assert.ok(labels.some((l) => /^Partly active: 1 of 2 \(missing: CrashReporting\)\. methods renamed/.test(l)), labels.join(" | "));
+  assert.ok(labels.includes("SentryInitProvider.onCreate"));
+  const quiet = openPage(w, "tweak:quietStartup");
+  const opt = byKey(quiet.tree, "o:quests", "TableSwitchRow");
+  assert.equal(opt.props.value, true);
+  opt.props.onValueChange(false);
+  assert.equal(w.fushicho.tweaks.list().find((t) => t.id === "quietStartup").options.find((o) => o.key === "quests").enabled, false);
+  assert.ok(labelsOf(openPage(w, "tweak:nope").tree).includes("No tweak \"nope\""));
+  assert.doesNotThrow(() => w.fushicho.ui.openSettings("tweak:noTrack"));
 });
 
 test("the plugins page lists plugins with version, author, status and a switch; the switch works", () => {

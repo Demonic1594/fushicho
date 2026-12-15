@@ -7,6 +7,14 @@
 // The global object. Typed loosely on purpose: Discord's globals are not ours.
 export const G: Record<string, any> = globalThis as any;
 
+/** A native tweak's outcome as the loader reported it (contract section 2, `nativeTweaks`). */
+export interface NativeTweakReport {
+  state: "active" | "partial" | "notFound" | "off" | "error";
+  found: string[];
+  missing: string[];
+  note: string | null;
+}
+
 export interface NativePayload {
   loaderVersion: string | null;
   config: unknown;
@@ -14,6 +22,13 @@ export interface NativePayload {
   paths: { home: string | null; plugins: string | null };
   safeModeReason: string | null;
   bridgeVersion: number | null;
+  /**
+   * Native tweak outcomes by tweak id, or null when the loader sent none.
+   * Invalid entries are left out (their state is then unknown).
+   */
+  nativeTweaks: Record<string, NativeTweakReport> | null;
+  /** Date.now() when the loader started in Discord's process, if it said. */
+  startedAt: number | null;
   /** True when `globalThis.__fushicho_native` was present at all. */
   present: boolean;
 }
@@ -28,6 +43,55 @@ function num(v: unknown): number | null {
 
 function obj(v: unknown): Record<string, unknown> {
   return v != null && typeof v === "object" ? (v as Record<string, unknown>) : {};
+}
+
+const NATIVE_STATES: Record<string, NativeTweakReport["state"]> = {
+  active: "active", partial: "partial", "not found": "notFound", notFound: "notFound", off: "off", error: "error",
+};
+const NAME_MAX = 120;
+const LIST_MAX = 30;
+const NOTE_MAX = 400;
+
+function names(v: unknown): string[] | null {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) return null;
+  const out: string[] = [];
+  for (let i = 0; i < v.length && out.length < LIST_MAX; i++) {
+    if (typeof v[i] === "string" && v[i]) out.push(v[i].length > NAME_MAX ? v[i].slice(0, NAME_MAX) + "…" : v[i]);
+  }
+  return out;
+}
+
+/** Checks the loader's `nativeTweaks` object; returns the valid entries only (null when absent or not an object). */
+export function parseNativeTweaks(raw: unknown): Record<string, NativeTweakReport> | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, NativeTweakReport> = Object.create(null);
+  let keys: string[];
+  try {
+    keys = Object.keys(raw as object);
+  } catch (_) {
+    return null;
+  }
+  for (let i = 0; i < keys.length; i++) {
+    const id = keys[i];
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(id)) continue;
+    let e: unknown;
+    try {
+      e = (raw as Record<string, unknown>)[id];
+    } catch (_) {
+      continue;
+    }
+    if (e === null || typeof e !== "object" || Array.isArray(e)) continue;
+    const r = e as Record<string, unknown>;
+    const state = typeof r.state === "string" && Object.prototype.hasOwnProperty.call(NATIVE_STATES, r.state) ? NATIVE_STATES[r.state] : null;
+    const found = names(r.found);
+    const missing = names(r.missing);
+    if (!state || !found || !missing) continue;
+    let note = typeof r.note === "string" && r.note ? r.note : typeof r.error === "string" && r.error ? r.error : null;
+    if (note && note.length > NOTE_MAX) note = note.slice(0, NOTE_MAX) + "…";
+    out[id] = { state: state, found: found, missing: missing, note: note };
+  }
+  return out;
 }
 
 /** Reads `globalThis.__fushicho_native` without trusting its shape. */
@@ -50,5 +114,7 @@ export function readNativePayload(): NativePayload {
     paths: { home: str(paths.home), plugins: str(paths.plugins) },
     safeModeReason: str(n.safeModeReason),
     bridgeVersion: num(bridge.version),
+    nativeTweaks: parseNativeTweaks(n.nativeTweaks),
+    startedAt: num(n.startedAt),
   };
 }

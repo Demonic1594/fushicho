@@ -45,10 +45,24 @@ Discord would otherwise do.
 
 ## Features
 
-- **Speed tweaks.** Blocks Discord's crash reporting (Sentry) in the Android
-  layer and drops analytics requests (`/api/v*/science`, `/metrics`, `/track`)
-  before they leave the phone (not yet verified on a real Discord build). Each
-  tweak can be switched off.
+- **Privacy tweaks.** Drops Discord's analytics, metrics and telemetry on the
+  phone (`/api/v*/science`, `/metrics`, `/track`, `/beaker`, and the events and
+  metrics behind them), turns off Sentry in Discord's JavaScript and its crash
+  reporting in the Android layer, and stops install-tracking SDKs (AppsFlyer,
+  Adjust) from starting.
+- **Stability tweaks.** A tweak guard turns off any Fushicho tweak that keeps
+  throwing errors, for that start. Discord's crash screen and modules that fail
+  to load are written to the log, and an optional Try again button on Discord's
+  crash screen can save a restart.
+- **Less background work.** Optional quiet start-up skips promotions, Quests,
+  shop marketing and "What's new" requests. Start-up timings in the log show
+  how long Discord took to start and how much of that was Fushicho. Expect less
+  background work, not a visibly faster Discord.
+- **Every tweak reports what it found.** Each tweak has its own switch and
+  shows whether it is active, partly active or not found in your Discord
+  version, on the Tweaks page and in one `tweaks:` line in the log. Discord's
+  internals on a given version are only confirmed once that line comes back
+  from a phone.
 - **Plugin loader and API.** Plain JavaScript files with a small, documented
   API: find Discord's modules (including ones that load late), patch functions
   with `before`/`after`/`instead`, store settings. Everything a plugin patches

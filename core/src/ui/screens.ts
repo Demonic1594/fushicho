@@ -10,7 +10,7 @@ import { normalizePage, PAGE_ID_RE, renderPage, subPage, valueItems, type Page, 
  * The screens behind Settings > Fushicho.
  *
  * Every page has an id: "main", "plugins", "tweaks", "logs", "about",
- * "plugin:<id>" and "plugin:<id>:<page>/<sub page>/..." for a plugin's
+ * "tweak:<id>" (a tweak's report), "plugin:<id>" and "plugin:<id>:<page>/<sub page>/..." for a plugin's
  * settings. Opening a page pushes a new screen on Discord's navigation stack
  * (React Navigation's `navigation.push` with our second route), so Android's
  * back gesture and the header's back arrow work like in Discord's own
@@ -38,6 +38,7 @@ export interface ScreenDeps {
   snapshot(): SettingsSnapshot;
   setSafeMode(on: boolean): void;
   setTweak(id: string, on: boolean): void;
+  setTweakOption?(id: string, key: string, on: boolean): void;
   setPlugin(id: string, on: boolean): void;
   restart(): void;
   shareLog?(which: "loader" | "core"): void;
@@ -52,11 +53,13 @@ export interface ScreenDeps {
 
 export const TITLE = "Fushicho";
 const PLUGIN_PAGE_RE = /^plugin:([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?::(.+))?$/;
+const TWEAK_PAGE_RE = /^tweak:([A-Za-z][A-Za-z0-9_]{0,63})$/;
 const FIXED_PAGES = ["main", "plugins", "tweaks", "logs", "about"];
 const RECENT_LINES = 80;
 
 export interface PageRef {
   kind: string;
+  /** The plugin's id ("plugin" pages) or the tweak's id ("tweak" pages). */
   pluginId: string;
   path: string[];
 }
@@ -65,6 +68,8 @@ export interface PageRef {
 export function parsePageId(id: unknown): PageRef | null {
   if (typeof id !== "string") return null;
   if (FIXED_PAGES.indexOf(id) !== -1) return { kind: id, pluginId: "", path: [] };
+  const t = TWEAK_PAGE_RE.exec(id);
+  if (t) return { kind: "tweak", pluginId: t[1], path: [] };
   const m = PLUGIN_PAGE_RE.exec(id);
   if (!m) return null;
   const path = m[2] === undefined ? [] : m[2].split("/");
@@ -79,7 +84,7 @@ export function pluginPageId(pluginId: string, path: string[]): string {
 function statusOf(p: PluginInfo, safeMode: boolean): { text: string; failed: boolean } {
   if (p.error) return { text: "Failed: " + p.error, failed: true };
   if (!p.enabled) return { text: "Off", failed: false };
-  if (p.running) return { text: "Running", failed: false };
+  if (p.running) return { text: "Running" + (p.hookErrors ? " · " + plural(p.hookErrors, "hook error") + " (skipped)" : ""), failed: false };
   return { text: safeMode ? "Not running: safe mode is on" : "Not running yet", failed: false };
 }
 
@@ -117,6 +122,12 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
     return null;
   }
 
+  function tweakInfo(id: string): TweakInfo | null {
+    const list = deps.snapshot().tweaks;
+    for (let i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+
   function pluginPage(id: string, info: PluginInfo | null): Page | null {
     if (!deps.pluginSettings) return null;
     let raw: unknown;
@@ -145,6 +156,10 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       case "tweaks": return "Tweaks";
       case "logs": return "Logs";
       case "about": return "About";
+      case "tweak": {
+        const t = tweakInfo(ref.pluginId);
+        return t ? t.name : "Tweak";
+      }
     }
     const info = pluginInfo(ref.pluginId);
     const name = info ? info.name : ref.pluginId;
@@ -343,20 +358,71 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       return k.page(parts.filter(Boolean));
     }
 
+    function tweakIcon(t: TweakInfo): any {
+      if (t.state === "error" || t.state === "disabledByGuard") return k.icon("CircleErrorIcon", "danger");
+      if (t.state === "notFound" || t.state === "partial") return k.icon("WarningIcon");
+      return k.icon(t.group === "privacy" ? "ShieldIcon" : "WrenchIcon");
+    }
+
     function TweaksPage(props: { nav: Nav }) {
       const nav = props.nav;
       const s = deps.snapshot();
-      const rows = s.tweaks.length ? s.tweaks.map(function (t) {
-        const note = t.error ? "Error: " + t.error : [t.description, t.status].filter(Boolean).join("\n");
-        return k.switchRow({
-          key: "t:" + t.id, label: t.name, subLabel: note || undefined, value: t.enabled,
-          onValueChange: function (v) { deps.setTweak(t.id, v); nav.rerender(); },
-        });
-      }) : [k.row({ key: "none", label: "No tweaks" })];
-      return k.page([
+      const groups: Array<[string, string, string | undefined]> = [
+        ["privacy", "Privacy", "Native tweaks are applied by the loader when Discord starts."],
+        ["stability", "Stability", undefined],
+        ["speed", "Speed", "Less background work, not a faster Discord: compare start-up timings in the log."],
+        ["other", "Other", undefined],
+      ];
+      const parts: any[] = [backRow(nav)];
+      if (s.safeMode) parts.push(k.block("safe", [k.text("Safe mode is on: JavaScript tweaks stay off until you turn it off. Native tweaks still apply.", "muted", "t")]));
+      groups.forEach(function (g) {
+        const list = s.tweaks.filter(function (t) { return t.group === g[0]; });
+        if (!list.length) return;
+        parts.push(k.group("g:" + g[0], g[1], list.map(function (t) {
+          const line = t.stateText + (t.status ? " · " + t.status : "");
+          return k.row({
+            key: "t:" + t.id, label: t.name, subLabel: t.description + "\n" + line, icon: tweakIcon(t),
+            danger: t.state === "error" || t.state === "disabledByGuard",
+            trailing: k.switch_(t.enabled, function (v) { deps.setTweak(t.id, v); nav.rerender(); }, false, "sw"),
+            onPress: function () { nav.open("tweak:" + t.id); },
+          });
+        }), g[2]));
+      });
+      if (!s.tweaks.length) parts.push(k.group("tweaks", "Tweaks", [k.row({ key: "none", label: "No tweaks" })]));
+      return k.page(parts.filter(Boolean));
+    }
+
+    function TweakPage(props: { nav: Nav; tweakId: string }) {
+      const nav = props.nav;
+      const s = deps.snapshot();
+      const t = tweakInfo(props.tweakId);
+      if (!t) return k.page([backRow(nav), k.group("missing", undefined, [k.row({ key: "missing", label: "No tweak \"" + props.tweakId + "\"" })])].filter(Boolean));
+      const rows = [
+        k.switchRow({
+          key: "enabled", label: "Enabled",
+          subLabel: t.native ? "Applied by the loader when Discord starts: a change needs a restart." : s.safeMode ? "Safe mode is on: this tweak stays off until you turn it off." : undefined,
+          value: t.enabled, onValueChange: function (v) { deps.setTweak(t.id, v); nav.rerender(); },
+        }),
+        k.row({ key: "state", label: "State", subLabel: t.stateText + (t.status ? "\n" + t.status : ""), icon: tweakIcon(t), danger: t.state === "error" || t.state === "disabledByGuard" }),
+      ];
+      if (t.found.length) rows.push(k.row({ key: "found", label: "Found in Discord", subLabel: t.found.join(", ") }));
+      if (t.missing.length) rows.push(k.row({ key: "missing", label: "Not found", subLabel: t.missing.join(", ") }));
+      if (t.note && t.state !== "partial" && t.state !== "error") rows.push(k.row({ key: "note", label: "Note", subLabel: t.note }));
+      const parts: any[] = [
         backRow(nav),
-        k.group("tweaks", "Tweaks", rows, s.safeMode ? "Safe mode is on: tweaks stay off until you turn it off." : "Built-in changes to Discord. Each can be turned off on its own."),
-      ].filter(Boolean));
+        k.block("head", [k.text(t.name, "title", "n"), k.text(t.description, "body", "d"), k.text("ID: " + t.id + (t.native ? " · native" : ""), "muted", "id")]),
+        k.group("report", "Report", rows, s.discordVersion ? "On Discord " + s.discordVersion + ". The same states are in the log line starting \"tweaks:\"." : undefined),
+      ];
+      if (t.options.length && deps.setTweakOption) {
+        const setOption = deps.setTweakOption;
+        parts.push(k.group("options", "What it skips", t.options.map(function (o) {
+          return k.switchRow({
+            key: "o:" + o.key, label: o.label, subLabel: o.description || undefined, value: o.enabled,
+            onValueChange: function (v) { setOption(t.id, o.key, v); nav.rerender(); },
+          });
+        })));
+      }
+      return k.page(parts.filter(Boolean));
     }
 
     function LogsPage(props: { nav: Nav }) {
@@ -398,7 +464,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       ].filter(Boolean));
     }
 
-    return { MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, LogsPage: LogsPage, AboutPage: AboutPage };
+    return { MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, TweakPage: TweakPage, LogsPage: LogsPage, AboutPage: AboutPage };
   }
 
   // ------------------------------------------------------------ the screen
@@ -419,6 +485,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       switch (ref.kind) {
         case "plugins": return { C: pages.PluginsPage, props: {} };
         case "tweaks": return { C: pages.TweaksPage, props: {} };
+        case "tweak": return { C: pages.TweakPage, props: { tweakId: ref.pluginId } };
         case "logs": return { C: pages.LogsPage, props: {} };
         case "about": return { C: pages.AboutPage, props: {} };
         case "plugin": return { C: pages.PluginPage, props: { pluginId: ref.pluginId, path: ref.path } };

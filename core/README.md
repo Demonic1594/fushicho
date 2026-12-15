@@ -53,8 +53,10 @@ Without these variables the five engine tests are reported as skipped.
 | `src/config.ts` | Normalises `config.json`, keeps unknown keys, saves through the bridge with a 300 ms debounce. A failed save keeps changes in memory and is logged once. |
 | `src/storage.ts` | Per-plugin JSON storage inside the config (`get`, `set`, `remove`, `keys`, `flush`). The global `fushicho.storage` uses the namespace `_shared`. |
 | `src/plugins.ts` | Plugin registry: validates ids, starts plugins after ready unless disabled or in safe mode, isolates start and stop failures, persists enabled state. |
-| `src/tweaks/index.ts` | Tweak registry: applies enabled tweaks, turns them on and off live, persists the choice. |
-| `src/tweaks/noTrack.ts` | No Track (on by default). Answers Discord analytics requests (`/api[/vN]/science`, `/metrics`, `/track` on discord.com and discordapp.com) locally with HTTP 204, so they never leave the phone and code that waits on them still continues. |
+| `src/tweaks/index.ts` | Tweak registry: applies enabled tweaks, turns them on and off live, persists the choice. Keeps each tweak's report (found and missing targets, state), logs the `tweaks:` summary line 30 s after ready, and runs tweakGuard's error counting. |
+| `src/tweaks/xhr.ts` | Shared request blocking over React Native's `XMLHttpRequest` for noTrack and quietStartup: answers a claimed request locally, as an empty 204 or as a network failure. |
+| `src/tweaks/noTrack.ts` | No Track (on by default). Answers Discord analytics requests (`/api[/vN]/science`, `/metrics`, `/track`, `/beaker` on discord.com and discordapp.com) locally with HTTP 204, drops TRACK actions in Discord's analytics handler (calling their `resolve`), and no-ops the metrics collector and `trackNetworkAction`. |
+| `src/tweaks/sentryOff.ts`, `crashLog.ts`, `crashRecover.ts`, `startupTimings.ts`, `quietStartup.ts`, `tweakGuard.ts`, `native.ts` | The other tweaks; see `docs/architecture.md` section 7. |
 | `src/ui/toast.ts` | Android toasts through React Native's `ToastAndroid`, with a native-module fallback; queues messages until ready. |
 | `src/ui/settings.ts` | Adds a Fushicho row to Discord's settings and a screen with safe mode, tweaks, plugins and a restart button. `fushicho.ui.openSettings()` opens it, or shows a native dialog if the row could not be added. The screen sits in an error boundary. |
 | `src/util.ts` | Small helpers: error text, JSON-safe cloning, timers that wait for `setTimeout` to exist. |
@@ -64,12 +66,12 @@ Without these variables the five engine tests are reported as skipped.
 - **Force reduced motion.** Discord for Android has its own Reduced Motion toggle; forcing the OS setting would override the user's choice.
 - **Disable animations globally.** Breaks code that waits for animation callbacks.
 - **Silence console output.** Little speed gain, and it hides errors when debugging.
-- **Block Sentry crash reports in JavaScript.** Native crash reporting is the loader's side of the contract.
-- **Patch Discord's analytics functions directly.** Their internal names change between versions; blocking by URL is enough and more stable.
+- **Replace `globalThis.__SENTRY__` with a fake carrier.** Invasive and can't be undone; `sentryOff` no-ops `initSentry` instead.
+- **Rely on Discord's analytics functions alone.** Their internal names change between versions, so noTrack keeps blocking by URL too and reports which of its targets it found.
 
 ## Tests
 
-`npm test` runs 201 tests with `node:test` against the built `dist/fushicho.js`. Each test loads the core into a fresh `vm` context with a fake native payload, an in-memory bridge, fake timers and a fake Metro bundle (`test/fixtures`, `test/helpers`). They cover, among others:
+`npm test` runs 245 tests with `node:test` against the built `dist/fushicho.js`. Each test loads the core into a fresh `vm` context with a fake native payload, an in-memory bridge, fake timers and a fake Metro bundle (`test/fixtures`, `test/helpers`). They cover, among others:
 
 - Metro: ready detection, empty and non-empty prefixes, Metro 0.88 globals, Hermes `var` semantics, segments, modules that throw, `null` or hostile exports, lazy modules, the core loading after the bundle, and loading twice.
 - Patcher: stacking, unpatch in any order, constructors, getters, read-only targets, failing hooks, third-party replacement.
@@ -77,7 +79,8 @@ Without these variables the five engine tests are reported as skipped.
 - Bridge: every error path, including timeout and an unhooked `FileReaderModule`.
 - Boot: crash-loop and config-unreadable safe mode (nothing written, safe mode stays on), `boot.ok`, missing payload, failed or refused config saves, safe mode on and off.
 - Ready fallback: timers installed with `polyfillGlobal` (old-architecture React Native, `Object.defineProperty` with a getter), where the bridge answer starts the Metro probe, also in the Hermes shell.
-- No Track: 23 analytics URLs that must be blocked and 28 look-alikes that must not (other hosts, ports, user info, other schemes, similar paths), plus `XMLHttpRequest` and `fetch` behaviour.
+- No Track: 26 analytics URLs that must be blocked and 30 look-alikes that must not (other hosts, ports, user info, other schemes, similar paths), plus `XMLHttpRequest` and `fetch` behaviour.
+- Tweaks (`test/tweaks.test.mjs`): every tweak with its targets present and absent, the report states and the `tweaks:` summary line, native tweak reports from the payload (valid, invalid, missing, switched since start), tweakGuard turning a tweak off after 3 errors (config unchanged), plugin hook errors, and a table of message, sign-in, gateway, voice and media URLs quietStartup must never touch.
 - Settings: the row, the section, the screen rendering, navigation and the dialog fallback.
 
 ## Not yet verified on a device
@@ -88,6 +91,7 @@ These rely on Discord internals that were researched from other client mods but 
 - Where `FileReaderModule` lives (TurboModule proxy, `nativeModuleProxy` or `NativeModules`); all three are tried.
 - That Discord's analytics go through React Native's `XMLHttpRequest`, not native networking.
 - That Discord's Hermes bundle keeps function names, which `byName` depends on.
+- The tweaks' targets in Discord 357 (Sentry's JS modules, the metrics collector, `trackNetworkAction`, the `ErrorBoundary` class, the Flux dispatcher, `AppStartPerformance`). Each tweak reports what it found; the `tweaks:` line in `loader.log` says which are active, partial or not found.
 - That Discord uses an empty Metro global prefix.
 - Ready timing and `ToastAndroid` availability at that moment.
 - The Hermes version Discord ships; tested here with the Hermes 0.12 shell and the Hermes V1 compiler only.

@@ -35,6 +35,8 @@ export interface PluginInfo {
   error: string | null;
   /** True when the plugin has a settings page (static or defined at run time). */
   hasSettings: boolean;
+  /** How many times its patch hooks threw this session (they were skipped; it keeps running). */
+  hookErrors: number;
 }
 
 interface Entry {
@@ -45,6 +47,7 @@ interface Entry {
   generation: number;
   /** Page set with api.settings.define(); wins over def.settings while set. */
   runtimeSettings: unknown;
+  hookErrors: number;
 }
 
 export interface PluginsApi {
@@ -66,6 +69,8 @@ export interface PluginsInternals {
   setRuntimeSettings(id: string, page: unknown): void;
   /** Stops and starts a running plugin again. */
   restart(id: string): boolean;
+  /** One of the plugin's hooks threw (logged and skipped already): counted for its row. */
+  noteHookError(id: string, error: unknown): void;
 }
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -171,7 +176,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
       log.warn("plugin " + def.id + " is already registered; ignoring the second copy");
       return false;
     }
-    entries.set(def.id, { def: def, running: false, error: null, scope: null, generation: 0, runtimeSettings: undefined });
+    entries.set(def.id, { def: def, running: false, error: null, scope: null, generation: 0, runtimeSettings: undefined, hookErrors: 0 });
     log.debug("registered plugin " + def.id);
     if (host.isReady() && !host.isSafeMode() && !host.config.pluginDisabled(def.id)) start(def.id);
     return true;
@@ -216,12 +221,19 @@ export function createPlugins(host: PluginHost): PluginsInternals {
         running: entry.running,
         error: entry.error,
         hasSettings: settingsOf(id) != null,
+        hookErrors: entry.hookErrors,
       });
     });
     return out;
   }
 
   return {
+    noteHookError: function (id, error) {
+      const entry = entries.get(id);
+      if (!entry) return;
+      entry.hookErrors++;
+      if (entry.hookErrors === 3) log.warn("plugin " + id + ": its hooks failed 3 times this session (last: " + errorMessage(error) + "); it keeps running");
+    },
     api: {
       register: register,
       start: start,

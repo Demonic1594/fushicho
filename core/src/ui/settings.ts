@@ -399,7 +399,7 @@ export function createSettingsUi(deps: SettingsDeps) {
   /** Opens Settings > Fushicho, or one of its pages (see screens.ts for page ids). */
   function openSettings(page?: unknown): boolean {
     if (page !== undefined && page !== null && !parsePageId(page)) {
-      throw new TypeError("openSettings: unknown page " + JSON.stringify(page) + " (use \"plugins\", \"plugin:<id>\", \"tweaks\", \"logs\" or \"about\")");
+      throw new TypeError("openSettings: unknown page " + JSON.stringify(page) + " (use \"plugins\", \"plugin:<id>\", \"tweaks\", \"tweak:<id>\", \"logs\" or \"about\")");
     }
     if (rowInstalled) {
       try {
