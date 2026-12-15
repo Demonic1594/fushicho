@@ -70,8 +70,9 @@ Discord would otherwise do.
 - **Vendetta plugins.** Plugins made for Vendetta, Bunny, Revenge and Kettu
   can be added from their URL in Settings > Fushicho > Plugins. Fushicho shows
   what you are installing first, updates them only when you tap Update, and
-  runs them through its own implementation of the Vendetta plugin API. See
-  [Vendetta plugins](docs/plugins.md#vendetta-plugins).
+  runs them through its own implementation of the Vendetta plugin API. Only
+  tested with Fushicho's own test plugins so far, not with published plugins on
+  a phone. See [Vendetta plugins](docs/plugins.md#vendetta-plugins).
 - **Safe mode and crash-loop protection.** If Discord fails to finish starting
   twice in a row, the third start is in safe mode: plugins and JS tweaks stay
   off for that start, and the settings page stays reachable. You can also turn

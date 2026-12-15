@@ -271,8 +271,14 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `id` (`vd.<slug>`), `slug`, `source`, `hash`, `size`, `manifest`, `installedAt`. There is no
   separate index: the files in `plugins/` are the list. Nothing is fetched at start-up.
 - **Updates.** `checkUpdate(id)` downloads again and keeps the result in memory when the hash
-  differs; `update(id)` writes only that checked result and only when called (the settings page
-  calls it after a confirmation). Installs and updates apply after a restart.
+  differs; `update(id, expectedHash?)` writes only that checked result, only when called (the
+  settings page calls it after a confirmation, with the hash it showed, so a newer check with other
+  code is refused). `install(candidate)` downloads again and writes only when the hash equals the
+  candidate's. Installs and updates apply after a restart.
+- **Compile check.** `compileCheck` compiles `return <code>` with `Function("vendetta", …)`. It
+  also probes once whether this engine parses a body on its own, as the language requires (V8
+  does; Discord's Hermes is unverified): a body that closes the function early must not compile. When the engine has no runtime
+  compiler or fails the probe, the candidate carries a warning instead (unverified on Discord 357).
 - **Running.** `define` registers an ordinary plugin with `kind: "vendetta"`. On start it waits
   for the finder cache and the plugin's storage file, sets `React`, `ReactNative` and `vendetta`
   globals if they are free, calls the factory with a per-plugin `vendetta` object, takes
@@ -281,17 +287,29 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   stop calls `onUnload` and saves storage.
 - **Finders** (`eager.ts`): over the module ids Metro defined (`metro.ts` records them and keeps
   Metro's `require`), sorted by id; an uninitialised module is required with React Native's global
-  error handler muted; one that throws is skipped for the session. Filters test the default export
-  first when the module is an ES module. Results of keyed filters (`byProps`, `byName`, …) are cached
-  in `vendetta/metro-cache.json` as `{ v, discord, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
-  a cache for another Discord version is replaced, a stale entry falls back to a search. Saved 2 s
-  after a change.
+  error handler muted; one whose factory didn't return (it threw, or production Metro's guarded
+  require swallowed the error) is skipped for the session and never required again. Forcing happens
+  only while `canForce()`: a Vendetta plugin is starting or running and the
+  `forceModuleLoading` switch (config `plugins.settings._vendetta`, default on) is on. Otherwise
+  finders see only initialised modules and write nothing to the cache. Filters test the default
+  export first when the module is an ES module. Results of keyed filters (`byProps`, `byName`, …;
+  key = kind + JSON of the arguments, read-only on the filter) are cached in
+  `vendetta/metro-cache.json` as `{ v: 2, discord, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
+  `discord` is the version name and code, so another Discord version (or format) replaces the file.
+  A cached id is used only if Metro defined it and the filter still matches it; otherwise the walk
+  runs again. Saved 2 s after a change. The research names no module that must never be forced,
+  so there is no deny list beyond the failed-module list.
 - **Files** (home-relative): `plugins/vd-<slug>.js`, `vendetta/storage/<slug>.json` (plugin storage),
   `vendetta/metro-cache.json`, `vendetta/mmkv/<name>.json` and `vendetta/files/<name>` (storage
-  backends). Uninstall deletes the plugin file and its storage file.
+  backends). Uninstall closes the plugin's storage (a pending save is dropped), stops it, and
+  deletes the plugin file, its storage file and its `.corrupt` copy, nothing else.
+- **boot.ok** waits (`afterStarts`, at most 20 s more) for Vendetta plugins still starting, so a
+  crash during their start counts towards crash-loop safe mode. In safe mode the loader doesn't
+  load `plugins/`, so no Vendetta file runs.
 - **API.** `fushicho.vendetta`: `define`, `check(url)`, `install(url)`, `list()`, `checkUpdate(id)`,
-  `update(id)`, `uninstall(id)`, `shared` (a `vendetta` object for the console; patches through it are
-  never undone) and `stats()`. The same install calls are on `fushicho.plugins` as `installVendetta`,
+  `update(id, expectedHash?)`, `uninstall(id)`, `shared` (a `vendetta` object for the console; patches
+  through it are never undone; its finders force modules only while a Vendetta plugin runs),
+  `stats()`, `forceLoading` and `setForceLoading(on)`. The same install calls are on `fushicho.plugins` as `installVendetta`,
   `checkVendetta`, `listVendetta`, `checkVendettaUpdate`, `updateVendetta`, `uninstallVendetta`.
   `plugins.list()` entries carry `kind`.
 - **Settings.** `ui/screens.ts` takes `extensions` (pages `compat:<name>`, extra groups on the

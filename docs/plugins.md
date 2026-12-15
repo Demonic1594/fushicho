@@ -416,6 +416,13 @@ it (Bunny, Revenge, Kettu). They come as a folder on the web with a
 `manifest.json` and the plugin's code (`index.js`), the format those mods
 install from.
 
+**Status: untested on a phone.** This layer has only been run in Fushicho's
+test harness, with Fushicho's own fixture plugins and fake modules. No
+published Vendetta plugin has been run with it on a device, and whether
+Discord 357's Hermes compiles plugin code at install time (see Safety model)
+is not confirmed. Expect plugins that fail to start; their error shows on their
+page and Discord keeps running.
+
 ### Adding one
 
 1. Open Discord's **Settings > Fushicho > Plugins** and tap
@@ -428,6 +435,8 @@ install from.
    installed yet.
 4. Tap **Install**, then **Restart Discord**. The plugin starts after the
    restart and shows in the Plugins list with a **Vendetta plugin** label.
+   Install downloads the plugin once more and writes it only if the code is
+   exactly what you were shown; if it changed in between, check it again.
 
 From a script or the console the same steps are
 `fushicho.plugins.installVendetta(url)`, `checkVendetta(url)` (checks only),
@@ -443,8 +452,18 @@ installed version, with **Check for update**, **Update** and **Uninstall**.
   plugin again and compares it with what is installed; it changes nothing.
   When the code changed, an **Update to …** row shows the old and new version
   and size. Only a tap on it (and on the confirmation) writes the new code, and
-  it runs after a restart.
-- **Uninstall** stops the plugin, then deletes its file and its saved settings.
+  it runs after a restart. What is written is the code that check downloaded;
+  if a later check found different code, the update you looked at is refused.
+- **Uninstall** stops the plugin, then deletes its file and its saved settings
+  (`vendetta/storage/<name>.json`, and the `.corrupt` copy kept if that file
+  was ever damaged), and nothing else. A storage change still waiting to be
+  saved is dropped. Deleting a `vd-*.js` file in the manager app removes the
+  plugin but leaves its storage file.
+- **Load modules for Vendetta plugins** (on the Plugins page once one is
+  installed, on by default) lets their finders start Discord modules that
+  haven't started yet, as Vendetta does. Turn it off if Discord misbehaves with
+  a Vendetta plugin on; their finders then only see modules Discord has
+  started, and some plugins find less.
 - Turning a plugin off, restarting it and its errors work like any other
   plugin's.
 
@@ -455,7 +474,7 @@ Vendetta's, written for Fushicho:
 
 | Part | State |
 |---|---|
-| `metro`: `find`, `findAll`, `findByProps`, `findByName`, `findByDisplayName`, `findByTypeName`, `findByStoreName`, their `All` and `Lazy` forms, `filters`, `modules` | Works. Finders run modules that haven't run yet, skip a module that throws (and never try it again), return the first match by module id and look in a default export first. Results are cached per Discord version in `vendetta/metro-cache.json`. |
+| `metro`: `find`, `findAll`, `findByProps`, `findByName`, `findByDisplayName`, `findByTypeName`, `findByStoreName`, their `All` and `Lazy` forms, `filters`, `modules` | Works. While a Vendetta plugin is starting or running (and the switch above is on), finders run modules that haven't run yet, skip a module that throws (and never try it again), return the first match by module id and look in a default export first. Results are cached per Discord version in `vendetta/metro-cache.json`. At other times, and never for Fushicho's own plugins and tweaks, they only look at modules Discord has started. |
 | `metro.common`: `React`, `ReactNative`, `FluxDispatcher`, `Flux`, `constants`, `channels`, `i18n`, `url`, `toasts`, `stylesheet`, `clipboard`, `assets`, `invites`, `commands`, `navigation`, `navigationStack`, `NavigationNative`, `moment`, `chroma`, `lodash`, `util` | Looked up by shape when first used. `i18n` and `url` have small stand-ins when Discord's module isn't found. |
 | `patcher`: `before`, `after`, `instead` | Works, with Vendetta's argument order (`name, object, callback, oneTime`). Undone when the plugin stops. |
 | `storage`: `createProxy`, `useProxy`, `createStorage`, `wrapSync`, `awaitSyncWrapper`, `createMMKVBackend`, `createFileBackend`, `purgeStorage` | Works. Backends are JSON files under `vendetta/`. |
@@ -479,13 +498,25 @@ in any mod. Its error shows on its page and in the log; Discord keeps running.
   your messages and your login token and act as you. Install only plugins from
   people you trust; the confirmation screen says so before every install and
   update.
-- Only `https://` URLs on a named host are accepted, without a user name,
-  query or `#`. The manifest is limited to 64 KiB and the code to 2 MiB.
+- Only `https://` URLs on a named host (not an IP address) are accepted,
+  without a user name, query, `#`, backslash or encoded `.`/`/` in the path,
+  and a redirect away from `https://` is refused. The manifest is limited to
+  64 KiB and the code to 2 MiB (a download that announces a bigger size is
+  refused before it is read).
 - When the manifest has a `hash`, the downloaded code must match it.
   Fushicho also compiles the code, without running it, inside the function it
-  is wrapped in, so code that would break out of that function is refused.
+  is wrapped in, so code that would break out of that function (and run when
+  the file loads, even with the plugin turned off) is refused. That check
+  needs an engine that compiles a function body on its own: when this Discord
+  can't compile code at run time, or compiles bodies loosely, the install
+  screen says the check couldn't be done. Uninstall, rather than turn off, a
+  plugin you stop trusting.
 - The plugin is saved as an ordinary file in `plugins/` (`vd-<name>-<id>.js`),
   with its source URL, manifest and the SHA-256 of its code. That hash is what
   Check for update compares with. Nothing is downloaded at start-up: what runs
   is always the code you installed or updated with a tap.
-- Safe mode turns Vendetta plugins off with the others.
+- Safe mode turns Vendetta plugins off with the others: their files aren't
+  even loaded.
+- Crash-loop protection counts Vendetta plugins too: Fushicho tells the loader
+  that Discord started fine only once every Vendetta plugin finished starting
+  (or after 20 s more), so a start they crash counts.
