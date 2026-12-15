@@ -12,6 +12,10 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- On Android 12 and newer the loader passes the phone's Material You colours
+  (the system accent and neutral palettes) to Discord's side as
+  `__fushicho_native.syscolors`, for theme plugins that follow the wallpaper.
+  Older Android leaves them out and the loader log says so.
 - The Fushicho row in Discord's Settings has a fire icon in the style of
   Discord's own icons (Discord's own fire icon when the app has one, otherwise
   Fushicho's own flame drawing) and shows how many plugins are installed.

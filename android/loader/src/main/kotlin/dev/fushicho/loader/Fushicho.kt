@@ -234,6 +234,7 @@ class Fushicho(
             safeModeReason = decision.reason,
             nativeTweaks = nativeTweaksPayload(),
             startedAt = startedAt,
+            syscolors = SystemColorsReader.get(),
         )
         AtomicFiles.writeText(nativeFile, payload)
 

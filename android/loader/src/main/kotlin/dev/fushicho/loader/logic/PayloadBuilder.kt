@@ -17,6 +17,8 @@ object PayloadBuilder {
         nativeTweaks: Map<String, Any?> = emptyMap(),
         /** `System.currentTimeMillis()` when the loader started in Discord's process (`Date.now()` in JS). */
         startedAt: Long? = null,
+        /** [SystemColors.read] output, or null to leave `syscolors` out (before Android 12, or it failed). */
+        syscolors: Map<String, List<String>>? = null,
     ): String {
         val payload = linkedMapOf<String, Any?>(
             "loaderVersion" to loaderVersion,
@@ -28,6 +30,7 @@ object PayloadBuilder {
             "nativeTweaks" to nativeTweaks,
             "startedAt" to startedAt,
         )
+        if (syscolors != null) payload["syscolors"] = syscolors
         // Parsed with JSON.parse rather than written as an object literal, so a stored "__proto__"
         // key stays an ordinary key. U+2028/U+2029 are escaped for engines older than ES2019.
         val json = org.json.JSONObject.quote(JsonValues.stringify(payload))

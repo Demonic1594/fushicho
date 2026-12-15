@@ -69,7 +69,10 @@ globalThis.__fushicho_native = {
                            missing: ["CrashReporting.isDisabled"], note: "..." | null },
     blockAttribution:    { state: "active", found: ["AppsFlyerLib.getInstance"], missing: [], note: null }
   },
-  startedAt: 1765000000123              // System.currentTimeMillis() when the loader started in this process
+  startedAt: 1765000000123,             // System.currentTimeMillis() when the loader started in this process
+  syscolors: {                          // Android 12+ only; left out otherwise
+    neutral1: ["#ffffff", "#fcfcfc", ...13 entries], neutral2: [...], accent1: [...], accent2: [...], accent3: [...]
+  }
 };
 ```
 
@@ -84,6 +87,15 @@ globalThis.__fushicho_native = {
 
 `startedAt` is the time the loader started in Discord's process, in the same milliseconds as
 JavaScript's `Date.now()` (`startupTimings` measures from it; null or missing means unknown).
+
+`syscolors` holds Android's Material You palettes (the framework colours
+`android:color/system_<palette>_<tone>`, API 31+): exactly the keys `neutral1`, `neutral2`,
+`accent1`, `accent2`, `accent3`, each a list of 13 lowercase `"#rrggbb"` strings for the tones
+0, 10, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000 (alpha dropped). Vendetta-format
+theme plugins read this shape. The loader reads them once per process, from the app's resources
+(which carry the wallpaper overlay), the first time `native.js` is written; a wallpaper change shows
+after Discord restarts. Before Android 12, or when any colour can't be read, the field is left out
+and `loader.log` has one `System colours:` line saying why (on success it logs the accent1 500 tone).
 
 The states describe the process that wrote `native.js`: a switch changed since then applies after
 a restart. A tweak that hooks more later (AppsFlyer, when Discord first uses it) shows it the next
