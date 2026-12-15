@@ -29,6 +29,32 @@ class PluginsAndConfigTest {
         })();
     """.trimIndent()
 
+    /** The start of a plugins/vd-*.js file as core/src/compat/install.ts writes it. */
+    private val vendettaWrapper = """
+        // @name Message Logger
+        // @version 1.2.0
+        // @description Keeps deleted messages (Vendetta plugin)
+        // @id vd.message-logger-1a2b3c
+        // Vendetta-format plugin installed by Fushicho from https://example.github.io/plugins/message-logger/
+        // sha256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef. An update replaces this whole file: don't edit it.
+        (function () {
+          if (typeof fushicho === "undefined" || !fushicho.vendetta) return;
+          fushicho.vendetta.define({"id":"vd.message-logger-1a2b3c","name":"x"}, function (vendetta) {
+        return (function () { fushicho.plugins.register({ id: "not-this", name: "Not this" }); })()
+          });
+        })();
+    """.trimIndent()
+
+    @Test
+    fun readsVendettaWrapperHeader() {
+        val p = PluginHeader.parse("vd-message-logger-1a2b3c.js", vendettaWrapper)
+        assertEquals("Message Logger", p.name)
+        assertEquals("1.2.0", p.version)
+        assertEquals("vd.message-logger-1a2b3c", p.id)
+        assertEquals("Keeps deleted messages (Vendetta plugin)", p.description)
+        assertTrue(PluginFiles.isPlugin("vd-message-logger-1a2b3c.js"))
+    }
+
     @Test
     fun readsRegisterFields() {
         val p = PluginHeader.parse("hello.js", sample)
