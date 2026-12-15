@@ -60,11 +60,11 @@ jobs:
           # Open-source cache provider; free for private repositories.
           cache-provider: basic
 
-      - name: Loader: unit tests and debug APK
+      - name: Loader unit tests and debug APK
         working-directory: android
         run: ./gradlew --stacktrace :loader:testDebugUnitTest :loader:assembleDebug
 
-      - name: Manager: unit tests and debug APK
+      - name: Manager unit tests and debug APK
         working-directory: android
         run: ./gradlew --stacktrace :manager:testDebugUnitTest :manager:assembleDebug
 
