@@ -67,6 +67,17 @@ test("VendettaCustomPage is a hidden settings route: no row, its screen renders 
   assert.ok(labelsOf(empty.tree).some((t) => /nothing to show/.test(t)));
 });
 
+test("VendettaCustomPage pushed without params sets the header once, not on every render", async () => {
+  const { w } = await vdWorld({ code: PAGES_PLUGIN });
+  const Screen = config(w)[ROUTE].screen.getComponent();
+  const nav = { options: [], setOptions(o) { this.options.push(o); } };
+  const m = mount(w.T.React.createElement(Screen, { navigation: nav, route: {} }), w.T);
+  m.rerender();
+  m.rerender();
+  assert.ok(labelsOf(m.tree).some((t) => /nothing to show/.test(t)));
+  assert.equal(nav.options.length, 1, "setOptions re-renders the screen in React Navigation: once only, or it never stops");
+});
+
 test("with the route there, a plugin's push goes to Discord's navigation unchanged", async () => {
   const { w, info } = await vdWorld({ code: PAGES_PLUGIN });
   const m = pluginPage(w, info.id);

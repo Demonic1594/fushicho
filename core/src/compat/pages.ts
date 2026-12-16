@@ -30,6 +30,10 @@ import { errorMessage } from "../util";
 
 export const CUSTOM_PAGE_ROUTE = "VendettaCustomPage";
 
+// The params of a page pushed without any: one object, so the header effect
+// (whose setOptions re-renders the screen) doesn't run again on every render.
+const NO_PARAMS = Object.freeze({});
+
 export interface PagesDeps {
   log: Logger;
   React(): any;
@@ -142,7 +146,7 @@ export function createCustomPages(deps: PagesDeps) {
         }
       }
       const navigation = (props && props.navigation) || hooked;
-      const params = (route && route.params) || {};
+      const params = (route && route.params) || NO_PARAMS;
       k.React.useEffect(function () { setOptions(navigation, params); }, [navigation, params]);
       return body(k, params);
     };
