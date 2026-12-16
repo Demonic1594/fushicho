@@ -446,6 +446,37 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   when it has text `content` (or embeds), with `tts`, `invalidEmojis` and
   `validNonShortcutEmojis` filled in; a message Discord already made (what `sendBotMessage` returns
   for a private Clyde-style reply, with an `id` and an `author`) is not sent again.
+- **Shared parts** (`shared.ts`): `settings` and `loader.config` are storage proxies with
+  Vendetta's defaults that live only in memory (first write logged once). `plugins.plugins` and
+  `themes.themes` are read-only maps (`makeReadOnlyMap`): reads come from a snapshot function, the
+  storage emitter key (`Symbol.for("vendetta.storage.emitter")`) gives an emitter that sends `SET`/
+  `DEL` when a Vendetta plugin starts, stops or is uninstalled, writes are ignored with one warning.
+  `installLoaderGlobals` sets `__vendetta_loader` (identity and `features`), `__vendetta_theme`
+  (`null`) and, when `globalThis.__fushicho_native.syscolors` holds five valid rows of 13 hex
+  colours (`neutral1`, `neutral2`, `accent1`..`accent3`), `__vendetta_syscolors` with
+  `features.syscolors.prop` naming it. Each is set only if the name is free, and only when a Vendetta
+  plugin starts. `getDebugInfo` reads every field defensively (`HermesInternal`, `Platform`).
+- **Renamed finders** (`fallbacks.ts`): `findByProps` for the old action sheet names
+  (`ActionSheetTitleHeader`, `ActionSheetCloseButton`, `ActionSheetContentContainer`) returns a
+  cached view of Discord's module with `ActionSheetRow`/`BottomSheetTitleHeader`, adding the old
+  names (close button and content container are Fushicho's own when Discord has none);
+  `KeyboardAwareScrollView` prefers the module that also has `listenToKeyboardEvents`.
+- **common** (`common.ts`, `toasts.ts`): `i18n` is Discord's legacy module with `Messages` when
+  found, else a stand-in whose `Messages.KEY` reads Discord's intl messages (`intl.string(t[hash])`,
+  hash from the module with `runtimeHashMessageKey`), cached per key, falling back to the key.
+  `toasts` is a view of Discord's toast module whose `open` takes both forms: `open.length` tells
+  which one Discord has (`(key, { text, icon })` versus `({ key, content, source })`) and the other
+  is converted, an asset id becoming an icon component.
+- **ui** (`ui.ts`, `components.ts`, `alerts.ts`, `colors.ts`): components are looked up lazily and
+  cached on first hit; Discord's design parts by name from the barrel with `TableRow` and
+  `TableRowGroup`, then by props. A real `Forms` module is wrapped so members it lacks come from
+  Fushicho's own drawn rows. Alerts use the legacy module (props `openLazy`+`close`, `show`), else
+  `openAlert`/`dismissAlert` with `AlertModal` and `AlertActionButton`, else React Native's
+  `Alert`. `semanticColors`/`rawColors` are views of Discord's colour tokens (or
+  `constants.ThemeColorMap`/`Colors`) where an old token name maps to a list of current candidates.
+- **Surface test.** `core/test/fixtures/vendetta/api-paths.json` lists the API paths real plugins
+  read (from a static scan of plugin sources); `core/test/vendetta-surface.test.mjs` checks every
+  one resolves, with a short commented allowlist for members the fake environment lacks.
 - **Files** (home-relative): `plugins/vd-<slug>.js`, `vendetta/storage/<slug>.json` (plugin storage),
   `vendetta/metro-cache.json`, `vendetta/mmkv/<name>.json` and `vendetta/files/<name>` (storage
   backends). Uninstall closes the plugin's storage (a pending save is dropped), stops it, and

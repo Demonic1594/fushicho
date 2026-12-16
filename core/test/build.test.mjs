@@ -12,8 +12,8 @@ test("dist/fushicho.js: one script, ES2016 syntax, no classes, no module syntax,
   const code = coreSource();
   assert.deepEqual(checkHermesSyntax(code), []);
   // Unminified on purpose (readable stack traces); a guard against accidental bloat, not a hard limit.
-  // About 300 KiB since the Vendetta compatibility layer (src/compat/) came in.
-  assert.ok(code.length < 384 * 1024, "size " + code.length);
+  // About 420 KiB since the Vendetta layer gained its API coverage, guard and finder cache work.
+  assert.ok(code.length < 512 * 1024, "size " + code.length);
   assert.doesNotMatch(code, /\brequire\(["']/, "no CommonJS requires left");
   assert.doesNotMatch(code, /^\s*(import|export)\s/m, "no ES module syntax");
   assert.doesNotMatch(code, /\bprocess\.|\bBuffer\b|__dirname/, "no Node globals");

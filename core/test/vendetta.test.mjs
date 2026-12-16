@@ -761,7 +761,7 @@ test("ui, utils, storage and the other parts of the vendetta object, with fallba
   assert.equal(alert.message, "Really");
   alert.buttons.find((b) => b.text === "Yes").onPress();
   assert.equal(confirmed, 1);
-  assert.throws(() => vd.ui.alerts.showInputAlert({}), /not supported/);
+  assert.throws(() => vd.ui.alerts.showInputAlert({}), /alert host was not found/, "no alert host in the fake Discord: a clear error");
   const Forms = vd.ui.components.Forms;
   for (const c of ["FormRow", "FormSection", "FormSwitchRow", "FormInput", "FormDivider", "FormText", "FormIcon", "FormArrow"]) assert.equal(typeof Forms[c], "function", c);
   assert.equal(typeof vd.ui.components.ErrorBoundary, "function");

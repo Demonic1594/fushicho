@@ -21,6 +21,8 @@ import {
   awaitSyncWrapper, createProxy, fileBackend, loadStorage, makeUseProxy, safeName, wrapSync,
   type Backend, type FileIo, type StoredProxy,
 } from "./storage";
+import { getDebugInfo, installLoaderGlobals, makeIdentity, makeLoaderConfig, makeReadOnlyMap, makeSettings, readSysColors } from "./shared";
+import { createFallbacks } from "./fallbacks";
 import { createTypographyGuard } from "./typography";
 import { createUi } from "./ui";
 import { findInReactTree, findInTree, makeConstants, safeFetch, unfreeze, without } from "./utils";
@@ -207,7 +209,9 @@ export function createCompat(deps: CompatDeps) {
     React: commonParts.React,
     ReactNative: commonParts.ReactNative,
     tokens: commonParts.tokens,
-    toastsModule: function () { return commonParts.common.toasts; },
+    toastsModule: commonParts.discordToasts,
+    toasts: commonParts.toastAdapter,
+    constants: function () { return commonParts.common.constants; },
     getKit: deps.getKit,
     androidToast: deps.toast,
   });
@@ -225,11 +229,13 @@ export function createCompat(deps: CompatDeps) {
   const g = typo.guard;
   function one(filter: any): any { return g(eager.find(filter)); }
   function all(filter: any): any[] { return eager.findAll(filter).map(g); }
+  const fallbacks = createFallbacks({ log: log, React: commonParts.React, ReactNative: commonParts.ReactNative });
+  function byPropsOne(props: string[]): any { return one(f.byProps.apply(null, props)); }
   function lazyOf(filter: any, what: string): any { return eager.lazy(function () { return g(eager.find(filter)); }, what); }
   const metroApi = Object.freeze({
     find: function (filter: any) { return one(filter); },
     findAll: function (filter: any) { return all(filter); },
-    findByProps: function (...props: any[]) { return one(f.byProps.apply(null, props)); },
+    findByProps: function (...props: any[]) { return fallbacks.findByProps(props, byPropsOne); },
     findByPropsAll: function (...props: any[]) { return all(f.byProps.apply(null, props)); },
     findByName: function (name: string, defaultExp?: boolean) { return one(f.byName(name, defaultExp)); },
     findByNameAll: function (name: string, defaultExp?: boolean) { return all(f.byName(name, defaultExp)); },
@@ -285,6 +291,7 @@ export function createCompat(deps: CompatDeps) {
       const d = bySource(id);
       if (!d) return Promise.reject(new Error("No Vendetta plugin " + String(id)));
       later(function () { deps.plugins.setEnabled(d.meta.id, true); }, 0);
+      pluginChanged(d);
       return Promise.resolve();
     },
     stopPlugin: function (id: string, disable?: boolean) {
@@ -295,27 +302,40 @@ export function createCompat(deps: CompatDeps) {
         if (disable === false) deps.plugins.stop(d.meta.id);
         else deps.plugins.setEnabled(d.meta.id, false);
       }, 0);
+      pluginChanged(d);
     },
     getSettings: function (id: string) {
       const d = bySource(id);
       return d && d.instance ? d.instance.settings : undefined;
     },
   };
-  Object.defineProperty(pluginsApi, "plugins", {
-    enumerable: true,
-    get: function () {
-      const out: any = {};
-      const infos = deps.plugins.list();
-      defs.forEach(function (d) {
-        const info = infos.filter(function (p) { return p.id === d.meta.id; })[0];
-        out[d.meta.source] = { id: d.meta.source, manifest: d.meta.manifest, enabled: !!(info && info.enabled), update: false, js: "" };
-      });
-      return out;
-    },
-  });
+  // `plugins.plugins`: the installed Vendetta plugins by source URL, shaped like the family's storage map (read-only).
+  function pluginEntries(): Record<string, any> {
+    const out: any = {};
+    const infos = deps.plugins.list();
+    defs.forEach(function (d) {
+      if (d.removed) return;
+      const info = infos.filter(function (p) { return p.id === d.meta.id; })[0];
+      out[d.meta.source] = { id: d.meta.source, manifest: d.meta.manifest, enabled: !!(info && info.enabled), update: false, js: "" };
+    });
+    return out;
+  }
+  const pluginsMap = makeReadOnlyMap(pluginEntries, "vendetta.plugins.plugins", log);
+  function pluginChanged(d: Defined | undefined): void {
+    if (!d) return;
+    later(function () {
+      const e = pluginEntries()[d.meta.source];
+      if (e) pluginsMap.changed(d.meta.source, e);
+      else pluginsMap.removed(d.meta.source);
+    }, 0);
+  }
+  pluginsApi.plugins = pluginsMap.proxy;
   Object.freeze(pluginsApi);
 
   function rejectThemes() { return Promise.reject(new Error("Themes aren't supported by Fushicho.")); }
+  const themesMap = makeReadOnlyMap(function () { return {}; }, "vendetta.themes.themes", log);
+  const sysColors = readSysColors();
+  const identity = makeIdentity(deps.version, sysColors);
 
   const sharedLogger = {
     log: function () { log.info.apply(null, arguments as any); },
@@ -333,28 +353,21 @@ export function createCompat(deps: CompatDeps) {
     utils: Object.freeze({ findInReactTree: findInReactTree, findInTree: findInTree, safeFetch: safeFetch, unfreeze: unfreeze, without: without }),
     debug: Object.freeze({
       getDebugInfo: function () {
-        const info = deps.appInfo() || {};
-        const RN = commonParts.ReactNative();
-        return {
-          vendetta: { version: "fushicho-" + deps.version, loader: "Fushicho" },
-          discord: { version: info.discordVersionName, build: info.discordVersionCode },
-          os: { name: RN && RN.Platform ? RN.Platform.OS : "android", version: RN && RN.Platform ? RN.Platform.Version : undefined },
-          fushicho: { core: deps.version, loader: info.loaderVersion },
-        };
+        return getDebugInfo({ version: deps.version, appInfo: deps.appInfo, React: commonParts.React, ReactNative: commonParts.ReactNative });
       },
       connectToDebugger: function () { log.warn("vendetta: connectToDebugger isn't supported by Fushicho"); },
     }),
     ui: uiParts.ui,
     plugins: pluginsApi,
     themes: Object.freeze({
-      themes: Object.freeze({}),
+      themes: themesMap.proxy,
       fetchTheme: rejectThemes, installTheme: rejectThemes, selectTheme: rejectThemes, removeTheme: rejectThemes, updateThemes: rejectThemes,
       getCurrentTheme: function () { return null; },
     }),
     commands: Object.freeze({ registerCommand: function () { throw new Error("registerCommand: use the vendetta object a plugin is given"); } }),
     storage: storageApi,
-    settings: {},
-    loader: Object.freeze({ identity: Object.freeze({ type: "fushicho", version: deps.version }), config: {} }),
+    settings: makeSettings(log),
+    loader: Object.freeze({ identity: identity, config: makeLoaderConfig(log) }),
     logger: Object.freeze(sharedLogger),
     version: "fushicho-" + deps.version,
     unload: function () {},
@@ -374,6 +387,7 @@ export function createCompat(deps: CompatDeps) {
     set("React", commonParts.React());
     set("ReactNative", commonParts.ReactNative());
     set("vendetta", sharedObject());
+    installLoaderGlobals(identity, sysColors, log);
   }
 
   let sharedFrozen: any = null;
@@ -917,6 +931,7 @@ export function createCompat(deps: CompatDeps) {
       pendingUpdates.delete(id);
       sessionInstalls.delete(id);
       startGuard.forget(id);
+      pluginChanged(d);
       log.info("vendetta: uninstalled " + meta.manifest.name + " (" + id + ")");
       return true;
     });

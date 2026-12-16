@@ -139,9 +139,29 @@ export function without(obj: any, ...keys: any[]): any {
 // Written for Fushicho: an http(s) URL with a dotted host, then anything up to whitespace or a closing bracket/quote.
 const URL_BODY = "https?:\\/\\/[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::\\d{1,5})?(?:[/?#][^\\s<>\"'`]*)?";
 
+/**
+ * The public prefixes of the Vendetta and Bunny plugin mirrors. Plugins (plugin
+ * browsers, sync tools) compare plugin URLs against them to tell a mirrored
+ * plugin from one installed straight from its author.
+ */
+export const PROXY_PREFIX = "https://vd-plugins.github.io/proxy";
+export const BUNNY_PROXY_PREFIX = "https://bn-plugins.github.io/vd-proxy";
+
+/**
+ * `vendetta.constants`. The links are Fushicho's own (plugins that identify
+ * the mod by `GITHUB` see Fushicho); the mirror prefixes are the public ones
+ * above. ESCAPE_REGEX matches the characters a RegExp treats specially, for
+ * `text.replace(ESCAPE_REGEX, "\\$&")`.
+ */
 export function makeConstants(): any {
   return {
     HTTP_REGEX: new RegExp("^" + URL_BODY + "$"),
     HTTP_REGEX_MULTI: new RegExp(URL_BODY, "g"),
+    ESCAPE_REGEX: /[.*+?^${}()|[\]\\]/g,
+    PROXY_PREFIX: PROXY_PREFIX,
+    VD_PROXY_PREFIX: PROXY_PREFIX,
+    BUNNY_PROXY_PREFIX: BUNNY_PROXY_PREFIX,
+    GITHUB: "https://github.com/Demonic1594/fushicho",
+    DISCORD_SERVER: "https://discord.com",
   };
 }

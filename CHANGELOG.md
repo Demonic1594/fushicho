@@ -68,6 +68,12 @@ on Android 17; the core runs inside Discord (its start notice shows).
   that shows what you're installing. They update only when you tap Update after
   Check for update; Uninstall deletes the plugin and its settings. Untested with
   real plugins on a phone so far.
+- Vendetta plugins get much more of the API they expect: toasts and alerts
+  work with Discord's newer toast and alert systems (including text-input
+  alerts), text from Discord's newer translations, old colour names, missing
+  form rows and buttons drawn by Fushicho, Vendetta's settings and loader
+  defaults, the list of installed plugins, the loader globals some themes read,
+  and fuller debug info. Each fallback is written to the log once.
 - A "Load modules for Vendetta plugins" switch (on by default) for the forced
   module loading those plugins expect; it only runs while such a plugin is on.
 - Vendetta plugins start faster: their module finders go through Discord's
