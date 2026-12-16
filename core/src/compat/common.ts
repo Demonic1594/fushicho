@@ -65,7 +65,7 @@ export function createCommon(deps: CommonDeps) {
   function ReactNative(): any { return first("ReactNative", [props("AppRegistry", "View"), props("View", "Text", "ScrollView")]); }
 
   function tokens(): any { return first("tokens", [props("colors", "unsafe_rawColors"), props("SemanticColor")]); }
-  function ThemeStore(): any { return first("ThemeStore", [function () { return eager.find(f.byStoreName("ThemeStore")); }]); }
+  function ThemeStore(): any { return first("ThemeStore", [function () { return eager.findStore("ThemeStore"); }]); }
 
   function colorResolver(): any {
     const t = tokens();
@@ -132,7 +132,8 @@ export function createCommon(deps: CommonDeps) {
   }
 
   /**
-   * `i18n`: Discord's old i18n module when this build still has one.
+   * `i18n`: Discord's old i18n module (`Messages` and `getLocale`) when this
+   * build still has one.
    * Otherwise Fushicho's stand-in over Discord's intl system: `Messages.KEY`
    * is the message's text in the user's language, found by the key's hash
    * (`runtimeHashMessageKey`) in Discord's message table (`t`) and read with
@@ -192,9 +193,11 @@ export function createCommon(deps: CommonDeps) {
     return out;
   }
   function i18n(): any {
+    // Discord's old i18n module has Messages and getLocale; another module
+    // with a `Messages` object (a plugin's, a library's) isn't taken for it.
     const real = first("i18n", [function () {
-      const m = eager.find(f.byProps("Messages"));
-      return m && m.Messages && typeof m.Messages === "object" ? m : undefined;
+      const m = eager.find(f.byProps("Messages", "getLocale"));
+      return m && m.Messages && typeof m.Messages === "object" && typeof m.getLocale === "function" ? m : undefined;
     }]);
     if (real) return real;
     if (!i18nStub) {

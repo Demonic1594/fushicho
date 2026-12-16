@@ -100,6 +100,7 @@ export function makeTable(n, seed) {
         const proto = { getName: function () { return name; }, getState: function () { return null; }, emitChange: function () {} };
         const s = Object.create(proto);
         for (let k = 0; k < own.length; k++) s[own[k]] = obj[own[k]];
+        s._dispatchToken = "ID_" + id; // every Flux store registered with the dispatcher has one
         return s;
       }
       case "proxy": {

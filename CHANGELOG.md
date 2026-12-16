@@ -168,6 +168,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Vendetta finders: `findByStoreName` no longer returns a module that only
+  has a `getName()` when a real Flux store has that name, and
+  `metro.common.i18n` is no longer some other module that happens to have a
+  `Messages` object. If no store has the name, the old match is used and the
+  log says so.
 - Vendetta plugins that show their build (`manifest.hash`, as Dislate,
   PronounDB and Better Chat Gestures do) no longer fail when installed from a
   manifest without a hash: the installed code's SHA-256 is used.

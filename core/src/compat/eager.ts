@@ -222,13 +222,31 @@ export const vdFilters = {
       return d ? read(read(m, "type"), "name") === name : read(read(read(m, "default"), "type"), "name") === name;
     }, keyOf(d ? "typeName" : "typeName.module", [name]));
   },
+  /**
+   * A Flux store by its name: `getName()` gives it and it has the
+   * `_dispatchToken` every store registered with Discord's dispatcher has,
+   * so another module that merely has a `getName()` isn't taken for it.
+   */
   byStoreName: function (name: string): VdFilter {
     return keyed(function (m: any) {
-      const getName = read(m, "getName");
-      return typeof getName === "function" && getName.length === 0 && getName.call(m) === name;
+      return read(m, "_dispatchToken") !== undefined && storeNamed(m, name);
     }, keyOf("store", [name]));
   },
 };
+
+function storeNamed(m: any, name: string): boolean {
+  const getName = read(m, "getName");
+  return typeof getName === "function" && getName.length === 0 && getName.call(m) === name;
+}
+
+/**
+ * `getName()` alone, without the store shape: used only when no store with
+ * `_dispatchToken` has the name (findStore), in case this Discord's stores
+ * keep their dispatch token under another name.
+ */
+export function looseStoreFilter(name: string): VdFilter {
+  return keyed(function (m: any) { return storeNamed(m, name); }, keyOf("storeByName", [name]));
+}
 
 export interface Eager {
   filters: typeof vdFilters;
@@ -245,6 +263,12 @@ export interface Eager {
   describe(since?: EagerStats): string;
   /** Writes pending cache changes now (tests). */
   flushCache(): void;
+  /**
+   * A Flux store by name (byStoreName). When no module has the store shape,
+   * a module whose getName() gives the name is used, and the log says so
+   * once per name.
+   */
+  findStore(name: string): any;
 }
 
 function isId(v: unknown): v is CacheId {
@@ -877,9 +901,23 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     };
   }
 
+  const looseLogged: Record<string, true> = Object.create(null);
+  function findStore(name: string): any {
+    const strict = find(vdFilters.byStoreName(name));
+    if (strict !== undefined) return strict;
+    const loose = find(looseStoreFilter(name));
+    if (loose !== undefined && !looseLogged[name]) {
+      looseLogged[name] = true;
+      log.warn("vendetta: no Flux store (with _dispatchToken) is named " + JSON.stringify(name) +
+        "; using a module whose getName() gives that name (Discord's store shape may have changed)");
+    }
+    return loose;
+  }
+
   return {
     filters: vdFilters,
     find: find,
+    findStore: findStore,
     findAll: findAll,
     lazy: lazy,
     modules: modules,

@@ -113,7 +113,7 @@ const MODULES = {
       return { isReady: function () { return true; }, navigate: function (r) { __test.navigations.push(r); } };
     } };`,
   [IDS.userStore]: `
-    function Store() {}
+    function Store() { this._dispatchToken = "ID_1"; }
     Store.prototype.getName = function () { return "UserStore"; };
     Store.prototype.addChangeListener = function () {};
     Store.prototype.getCurrentUser = function () { return { id: "1" }; };
@@ -166,7 +166,7 @@ const MODULES = {
       internal: { resolveSemanticColor: function (theme, t) { return theme + ":" + t.token; } },
     };`,
   [IDS.themeStore]: `
-    function ThemeStore() { this.theme = "dark"; }
+    function ThemeStore() { this.theme = "dark"; this._dispatchToken = "ID_2"; }
     ThemeStore.prototype.getName = function () { return "ThemeStore"; };
     module.exports = new ThemeStore();`,
   [IDS.navigationNative]: `

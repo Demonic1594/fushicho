@@ -253,6 +253,36 @@ test("common.i18n: Messages.KEY comes from Discord's intl messages; unknown keys
   assert.ok(w2.hasLog(/neither Discord's old i18n nor its intl messages/));
 });
 
+test("common.i18n: a module with Messages but no getLocale isn't taken for Discord's i18n; the real one is", async () => {
+  const decoy = { id: 405, code: `module.exports = { Messages: { HELLO: "from a library" } };` };
+  const { vd } = await vdWorld({ extraModules: [decoy].concat(INTL) });
+  assert.equal(vd.metro.common.i18n.Messages.DELETE_MESSAGE, "STR:del", "the intl stand-in, not the decoy");
+  assert.equal(vd.metro.common.i18n.Messages.HELLO, "HELLO");
+  const old = { id: 406, code: `module.exports = { Messages: { HELLO: "Hello" }, getLocale: function () { return "de"; } };` };
+  const { vd: vd2 } = await vdWorld({ extraModules: [decoy, old] });
+  assert.equal(vd2.metro.common.i18n.Messages.HELLO, "Hello", "Discord's old i18n module");
+  assert.equal(vd2.metro.common.i18n.getLocale(), "de");
+});
+
+test("findByStoreName wants a Flux store (_dispatchToken), not any module with getName(); falls back with a log line", async () => {
+  const mods = [
+    { id: 440, code: `module.exports = { getName: function () { return "VdThingStore"; }, notAStore: true };` },
+    { id: 441, code: `function S() { this._dispatchToken = "ID_9"; } S.prototype.getName = function () { return "VdThingStore"; }; S.prototype.real = true; module.exports = new S();` },
+    { id: 442, code: `module.exports = { getName: function () { return "OnlyNamedStore"; }, onlyName: true };` },
+  ];
+  const { w, vd } = await vdWorld({ extraModules: mods });
+  assert.equal(vd.metro.findByStoreName("VdThingStore").real, true);
+  assert.equal(vd.metro.findByStoreNameLazy("VdThingStore").real, true);
+  assert.equal(vd.metro.find(vd.metro.filters.byStoreName("VdThingStore")).real, true);
+  assert.equal(vd.metro.findByStoreName("UserStore").getCurrentUser().id, "1");
+  assert.equal(w.hasLog(/no Flux store/), false);
+  // no module with the store shape: the getName() one, said once
+  assert.equal(vd.metro.findByStoreName("OnlyNamedStore").onlyName, true);
+  assert.equal(vd.metro.findByStoreName("OnlyNamedStore").onlyName, true);
+  assert.equal(w.logs().filter((t) => /no Flux store \(with _dispatchToken\) is named "OnlyNamedStore"/.test(t)).length, 1);
+  assert.equal(vd.metro.findByStoreName("NoSuchStore"), undefined);
+});
+
 const NEW_TOASTS = { id: 412, code: `module.exports = { open: function (key, options) { (__test.dtoasts = __test.dtoasts || []).push([key, options]); }, close: function () {} };` };
 const OLD_TOASTS = { id: 412, code: `module.exports = { open: function (options) { (__test.dtoasts = __test.dtoasts || []).push([options]); }, close: function () {} };` };
 
