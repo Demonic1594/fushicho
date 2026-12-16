@@ -469,7 +469,67 @@ installed version, with **Check for update**, **Update** and **Uninstall**.
   a Vendetta plugin on; their finders then only see modules Discord has
   started, and some plugins find less.
 - Turning a plugin off, restarting it and its errors work like any other
-  plugin's.
+  plugin's. How Fushicho handles a plugin that fails is below.
+
+### When a Vendetta plugin fails
+
+A broken or badly written Vendetta plugin must not take Discord down or leave
+things behind. Fushicho contains it like this, and always says which plugin
+failed and why: on the plugin's page (**Failed: …** and a **This session**
+row) and in `logs/loader.log`.
+
+- **A patch callback that throws.** Discord's call goes on as if the patch
+  weren't there: a failing `before` lets the call run with the arguments as
+  they were before it ran, a failing `after` keeps the result, a failing
+  `instead` runs Discord's own function (or, if the callback already called
+  it, uses that result; it never runs twice). The first failure of each patch
+  is logged with the plugin's name; the others are only counted (the plugin's
+  row shows "N hook errors"). An error thrown by Discord's own function still
+  reaches its caller, and a thrown promise (React's Suspense) is not a failure.
+  This also covers a patched component's render: the component draws what
+  Discord would have drawn. Plugin settings pages render inside an error
+  boundary that shows the error in place of the page.
+- **Too many failures.** When a plugin's callbacks, timers, Flux handlers or
+  commands fail **5 times within 60 seconds**, Fushicho stops it, turns it off
+  and shows "Turned off: its code failed 5 times …" with the last error. Turn
+  it on to try again. Failures spread out over a longer time only count.
+- **Starting.** If the plugin's code throws at its top level, or `onLoad`
+  throws or its promise rejects, the start fails: `onUnload` is called,
+  everything the plugin set up is undone (patches, commands, settings page,
+  Flux subscriptions, timers, replaced globals) and the error shows on its
+  page. An `onLoad` that hasn't finished after **15 seconds** stops being
+  waited for (the plugin keeps running; Discord's "booted fine" signal isn't
+  held back longer); if it rejects later, the plugin is stopped with the
+  reason on its page. Plugins' code runs one plugin at a time.
+- **Stopping.** If `onUnload` throws (or rejects), the same cleanup still
+  happens and its page says "its onUnload failed (Fushicho undid its patches
+  anyway)".
+- **What gets cleaned up.** Besides patches and commands: Flux subscriptions
+  and interceptors the plugin's code added (followed on Discord's real
+  dispatcher, so patches other plugins put on `FluxDispatcher`'s methods
+  still reach Discord's object; a subscription a Discord module makes while a
+  finder loads it is not the plugin's), timers it started with `setTimeout`
+  and `setInterval` (for plugins installed or updated with this version:
+  their file hands the plugin its own timer functions; a timer that throws is
+  contained), and globals it replaced while its code first ran (put back if
+  they still hold its value; globals it added are left, other plugins may use
+  them). The log line when it stops says what was undone. Assets a plugin
+  registers with Discord can't be taken back.
+- **Crash loops.** Before a plugin's code runs, Fushicho writes down that it
+  is starting (`vendetta/start-guard.json`) and waits until that is saved.
+  If Discord's process ends while the plugin is starting, or within **8
+  seconds** after, the next start skips it, turns it off and shows "Turned
+  off after a crash: Discord closed while … was starting" on its page and in
+  `loader.log`, until you turn it on again. When several plugins had just
+  finished starting, each gets a strike instead, and two such crashes in a row
+  turn them off. Closing Discord yourself in those few seconds counts too;
+  turning the plugin back on is enough. This works next to the loader's own
+  crash-loop protection (safe mode after three failed starts).
+- **Health.** Each start logs "vendetta plugin X started in N ms (P patches, …
+  finds, …)", each stop "X stopped after N s; Fushicho undid what it left:
+  …", and when Discord has booted one line lists every Vendetta plugin
+  (running, start time, patches, errors). The plugin's page shows the same as
+  **This session**.
 
 ### What works
 
@@ -480,7 +540,7 @@ Vendetta's, written for Fushicho:
 |---|---|
 | `metro`: `find`, `findAll`, `findByProps`, `findByName`, `findByDisplayName`, `findByTypeName`, `findByStoreName`, their `All` and `Lazy` forms, `filters`, `modules` | Works. While a Vendetta plugin is starting or running (and the switch above is on), finders run modules that haven't run yet, skip a module that throws (and never try it again), return the first match by module id and look in a default export first. Results are cached per Discord version in `vendetta/metro-cache.json`. At other times, and never for Fushicho's own plugins and tweaks, they only look at modules Discord has started. |
 | `metro.common`: `React`, `ReactNative`, `FluxDispatcher`, `Flux`, `constants`, `channels`, `i18n`, `url`, `toasts`, `stylesheet`, `clipboard`, `assets`, `invites`, `commands`, `navigation`, `navigationStack`, `NavigationNative`, `moment`, `chroma`, `lodash`, `util` | Looked up by shape when first used. `i18n` and `url` have small stand-ins when Discord's module isn't found: without Discord's link handler, `url.openDeeplink`/`openURL` open Discord message and channel links (`discord.com/channels/…`, also `discordapp.com`, `ptb.` and `canary.`) inside Discord and only other links in the browser. `constants.Fonts` fills in a missing font name like the text styles below. |
-| `patcher`: `before`, `after`, `instead` | Works, with Vendetta's argument order (`name, object, callback, oneTime`). Undone when the plugin stops. |
+| `patcher`: `before`, `after`, `instead` | Works, with Vendetta's argument order (`name, object, callback, oneTime`). Undone when the plugin stops. A callback that throws falls back to Discord's own behaviour (see When a Vendetta plugin fails). |
 | `storage`: `createProxy`, `useProxy`, `createStorage`, `wrapSync`, `awaitSyncWrapper`, `createMMKVBackend`, `createFileBackend`, `purgeStorage` | Works. Backends are JSON files under `vendetta/`. |
 | `plugin`: `id` (the source URL), `manifest`, `storage` | Works. `storage` is saved in `vendetta/storage/<name>.json`. |
 | Text styles: a module found with `TextStyleSheet` | A variant this Discord dropped (for example `text-xs/semibold`) gives the closest one of the same size, or a plain style of that size, so a plugin that reads it when it loads still starts. The log says once which variants Discord has and which one was used. |
@@ -524,4 +584,6 @@ in any mod. Its error shows on its page and in the log; Discord keeps running.
   even loaded.
 - Crash-loop protection counts Vendetta plugins too: Fushicho tells the loader
   that Discord started fine only once every Vendetta plugin finished starting
-  (or after 20 s more), so a start they crash counts.
+  (or after 20 s more), so a start they crash counts. A plugin Discord didn't
+  survive is also turned off by itself at the next start (see When a Vendetta
+  plugin fails).

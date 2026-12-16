@@ -295,7 +295,8 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `return <code>` as a function body. The result is written through the bridge as
   `plugins/vd-<slug>.js`: the `// @name/@version/@description/@id` header the manager reads, the
   source URL and hash in comments, and an IIFE calling
-  `fushicho.vendetta.define(meta, function (vendetta) { return <code> })`. `meta` (JSON) holds
+  `fushicho.vendetta.define(meta, function (vendetta, setTimeout, setInterval, clearTimeout, clearInterval) { return <code> })`
+  (`FACTORY_PARAMS`; files written before the timer parameters take only `vendetta`). `meta` (JSON) holds
   `id` (`vd.<slug>`), `slug`, `source`, `hash`, `size`, `manifest`, `installedAt`. There is no
   separate index: the files in `plugins/` are the list. Nothing is fetched at start-up.
 - **Updates.** `checkUpdate(id)` downloads again and keeps the result in memory when the hash
@@ -303,7 +304,7 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   settings page calls it after a confirmation, with the hash it showed, so a newer check with other
   code is refused). `install(candidate)` downloads again and writes only when the hash equals the
   candidate's. Installs and updates apply after a reload (the settings pages offer Reload Discord).
-- **Compile check.** `compileCheck` compiles `return <code>` with `Function("vendetta", …)`. It
+- **Compile check.** `compileCheck` compiles `return <code>` with `Function(...FACTORY_PARAMS, …)`. It
   also probes once whether this engine parses a body on its own, as the language requires (V8
   does; Discord's Hermes is unverified): a body that closes the function early must not compile. When the engine has no runtime
   compiler or fails the probe, the candidate carries a warning instead (unverified on Discord 357).
@@ -313,6 +314,36 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `ret.default ?? ret`, calls `onLoad` and defines the plugin's settings page from its `settings`
   component. Patches and commands go through the plugin's scoped patcher, so stopping undoes them;
   stop calls `onUnload` and saves storage.
+- **Containment** (`guard.ts`, `startGuard.ts`, `patcher.ts`). Each start gets a `PluginRun`.
+  While the plugin's own code runs (top level, `onLoad`, `onUnload`, its patch callbacks, timers,
+  Flux handlers, command `execute`) it is the module-level "current" run; inside an `instead`
+  callback the call to Discord's function suspends it. The patcher adapter catches a callback's
+  throw: `before` returns a copy of the arguments taken before it ran, `after` returns undefined,
+  `instead` returns the original's result if it was called, else calls it; an error that came out of
+  the original is rethrown, a thenable is ignored. Failures are logged on the first per patch and
+  counted; `FAILURE_LIMIT` (5) within `FAILURE_WINDOW_MS` (60 s, `metro.clock()`) marks the run dead
+  (callbacks pass through at once) and, from a timer, turns the plugin off with
+  `plugins.setEnabled(id, false)` and `setError`. Flux: the guard patches the real dispatcher's
+  `subscribe`/`unsubscribe` (before-hooks; the plugin's handler is swapped for a containing wrapper,
+  which `unsubscribe` maps back) and `addInterceptor` (after-hook), owner `vendetta guard`, never
+  undone; a call counts for the current run unless a module factory is running
+  (`MetroDefined.busy()`). Timers: the per-run `setTimeout`/`setInterval`/`clear*` passed as the
+  wrapper's extra parameters, tracked in sets, callbacks contained. Globals: own data properties
+  of the global object are snapshotted before the factory and compared after `onLoad`'s
+  synchronous part; replaced values are restored at stop if unchanged since, unless the module
+  count changed meanwhile (a module may have set them). All of it runs from an `onStop` callback
+  registered first, so it runs last when the scope is disposed (stop or failed start), and logs
+  the stop line. Plugins' code runs one at a time through a promise chain (`turn`): the start
+  guard writes `{ pending: { id: { name, phase: "running", at } }, strikes, off }` to
+  `vendetta/start-guard.json` and waits for the write (at most 2 s) before the factory runs;
+  phase becomes `after` when `onLoad` settled or after `ONLOAD_LIMIT_MS` (15 s), and the entry
+  is removed `AFTER_MS` (8 s) later or when the plugin stops or fails. At the next start
+  (`load()`, before any plugin's code) leftover entries are judged: `running` ones, or a single
+  `after` one, are blamed; several `after` ones each get a strike and are blamed at 2. A blamed
+  plugin's start rejects, it is turned off, and `off[id]` keeps the note shown on its page (set
+  through `setError` for disabled plugins at ready) until it begins again. Health: `RunHealth`
+  per run (`fushicho.vendetta.health(id)`), a start line, a stop line and `compat.report()`
+  logged just before `boot.ok`.
 - **Finders** (`eager.ts`): over the module ids Metro defined (`metro.ts` records them and keeps
   Metro's `require`), sorted by id; an uninitialised module is required with React Native's global
   error handler muted; one whose factory didn't return (it threw, or production Metro's guarded
