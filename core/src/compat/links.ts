@@ -67,10 +67,10 @@ function errorText(e: unknown): string {
   }
 }
 
-/** A link for the log: no query or fragment (they can carry tokens). */
+/** A link for the log: no user name or password, query or fragment (they can carry tokens). */
 function shorten(u: string): string {
   const cut = u.search(/[?#]/);
-  const s = cut === -1 ? u : u.slice(0, cut);
+  const s = (cut === -1 ? u : u.slice(0, cut)).replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@]*@/, "$1");
   return s.length > 120 ? s.slice(0, 117) + "..." : s;
 }
 

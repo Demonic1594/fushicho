@@ -1024,6 +1024,14 @@ test("links: Discord's own handler opens other links, and Discord links when not
   assert.ok(b.w.hasLog(/common.url uses Discord's link handler \(props handleDeepLink/));
 });
 
+test("links: the log leaves out a link's user name and password, query and fragment", async () => {
+  const { w, m } = await sharedMetro();
+  await m.common.url.openURL("https://alice:hunter2@example.org/a/b?code=abc#frag");
+  assert.deepEqual(plain(w.T.opened), ["https://alice:hunter2@example.org/a/b?code=abc#frag"], "the link itself is unchanged");
+  assert.ok(w.hasLog(/link https:\/\/example\.org\/a\/b: handing to Android/));
+  assert.ok(!w.hasLog(/hunter2|alice|code=abc|frag/));
+});
+
 test("links: a plugin patch on common.url.openURL reaches Discord's own calls without recursing, and unpatches cleanly", async () => {
   const classic = { id: 412, code: `module.exports = { openURL: function (u) { (__test.real = __test.real || []).push(["url", u]); }, openDeeplink: function (u) { (__test.real = __test.real || []).push(["deep", u]); } };` };
   const { w, m } = await sharedMetro({ extraModules: [CATCH_ALL, classic, ROUTER, JUMP] });
