@@ -523,7 +523,7 @@ row) and in `logs/loader.log`.
   `loader.log`, until you turn it on again. When several plugins had just
   finished starting, each gets a strike instead, and two such crashes in a row
   turn them off. Closing Discord yourself in those few seconds counts too;
-  turning the plugin back on is enough. This works next to the loader's own
+  turning the plugin back on is enough, also in that same session. This works next to the loader's own
   crash-loop protection (safe mode after three failed starts).
 - **Health.** Each start logs "vendetta plugin X started in N ms (P patches, …
   finds, …)", each stop "X stopped after N s; Fushicho undid what it left:
@@ -544,7 +544,7 @@ Vendetta's, written for Fushicho:
 | `storage`: `createProxy`, `useProxy`, `createStorage`, `wrapSync`, `awaitSyncWrapper`, `createMMKVBackend`, `createFileBackend`, `purgeStorage` | Works. Backends are JSON files under `vendetta/`. |
 | `plugin`: `id` (the source URL), `manifest`, `storage` | Works. `storage` is saved in `vendetta/storage/<name>.json`. |
 | Text styles: a module found with `TextStyleSheet` | A variant this Discord dropped (for example `text-xs/semibold`) gives the closest one of the same size, or a plain style of that size, so a plugin that reads it when it loads still starts. The log says once which variants Discord has and which one was used. |
-| `ui`: `components` (`Forms`, `General`, `Search`, `ErrorBoundary`, `Codeblock`, `Alert`, `Button`, `HelpMessage`, `SafeAreaView`, `Summary`, and Discord's newer parts by name: `TableRow`, `TableRowGroup`, `Stack`, `TextInput`, `ActionSheet`, `AlertModal` and others) | Works. `Forms` is Discord's when it has one; any form part it lacks (`FormRow.Icon`, `FormRow.Arrow`, `FormRow.Radio`, `FormCardSection`, `FormCTAButton`, `FormSelect`, `FormSliderRow`, `FormSwitchRow` and the rest) is drawn by Fushicho. `Button` keeps `Sizes`, `Colors` and `Looks`. |
+| `ui`: `components` (`Forms`, `General`, `Search`, `ErrorBoundary`, `Codeblock`, `Alert`, `Button`, `HelpMessage`, `SafeAreaView`, `Summary`, and Discord's newer parts by name: `TableRow`, `TableRowGroup`, `Stack`, `TextInput`, `ActionSheet`, `AlertModal` and others) | Works. `Forms` is Discord's when it has one; any form part it lacks (`FormCardSection`, `FormCTAButton`, `FormSelect`, `FormSliderRow`, `FormSwitchRow` and the rest) is drawn by Fushicho. Without Discord's `Forms`, Fushicho's rows also have `FormRow.Icon`, `FormRow.Arrow`, `FormRow.Radio`, `FormRow.Checkbox` and `FormRow.TrailingText`. `Button` keeps `Sizes`, `Colors` and `Looks`. |
 | `ui.toasts.showToast`, `metro.common.toasts` | Works with both the old `open({ content, source })` form and Discord's newer `open(key, { text, icon })` form, whichever the plugin uses; falls back to an Android toast. |
 | `ui.alerts`: `showConfirmationAlert`, `showCustomAlert`, `showInputAlert` | Works on Discord's current alerts (`openAlert` with `AlertModal`) and on the older alert module; without either, a confirmation uses React Native's alert. `showInputAlert` shows a text field; a rejected `onConfirm` keeps the alert open with the error. |
 | `ui.semanticColors`, `ui.rawColors` | Discord's colours. A colour name Discord renamed (for example `TEXT_NORMAL`, `HEADER_PRIMARY`, `BACKGROUND_PRIMARY`) gives the closest current one; the log says which. |

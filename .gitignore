@@ -3,7 +3,7 @@ build/
 local.properties
 .idea/
 *.iml
-node_modules/
+node_modules
 core/dist/
 android/loader/src/main/assets/fushicho.js
 *.keystore

@@ -519,6 +519,18 @@ test("patcher adapter: Vendetta argument order and return values, instead, oneTi
   obj.add(1, 1);
   obj.add(1, 1);
   assert.equal(n, 1, "oneTime");
+  // oneTime removes the patch before its callback runs (as spitroast does):
+  // a call made from inside the callback, or after it threw, is unpatched.
+  let inner = 0;
+  const once = p.before("add", obj, (args) => { inner++; obj.add(5, 5); }, true);
+  obj.add(1, 1);
+  assert.equal(inner, 1, "a call from inside a oneTime callback doesn't run it again");
+  assert.equal(once(), false, "already undone");
+  let threw = 0;
+  p.instead("add", obj, () => { threw++; throw new Error("once boom"); }, true);
+  assert.equal(obj.add(2, 2), 4, "Discord's function ran");
+  assert.equal(obj.add(2, 2), 4);
+  assert.equal(threw, 1);
   assert.throws(() => p.after("nope", obj, () => {}), (e) => e.name === "TypeError");
   assert.equal(calls[0][0], "before");
 });

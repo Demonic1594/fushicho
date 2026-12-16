@@ -26,15 +26,16 @@ const MODULES = [
       fail: function () { throw new Error("discord's own error"); },
     };`,
   },
-  // A Flux dispatcher like Discord's: methods on the prototype, state on the instance.
+  // A Flux dispatcher like Discord's: methods on the prototype, state on the
+  // instance, a Set of handlers per action type (subscribing twice is once).
   {
     id: 210,
     code: `function Dispatcher() { this._subs = {}; this._interceptors = []; }
-      Dispatcher.prototype.subscribe = function (t, h) { (this._subs[t] = this._subs[t] || []).push(h); };
-      Dispatcher.prototype.unsubscribe = function (t, h) { var a = this._subs[t] || []; var i = a.indexOf(h); if (i !== -1) a.splice(i, 1); };
+      Dispatcher.prototype.subscribe = function (t, h) { (this._subs[t] = this._subs[t] || new Set()).add(h); };
+      Dispatcher.prototype.unsubscribe = function (t, h) { var s = this._subs[t]; if (s) s.delete(h); };
       Dispatcher.prototype.dispatch = function (action) {
         for (var i = 0; i < this._interceptors.length; i++) if (this._interceptors[i](action)) return;
-        (this._subs[action.type] || []).slice().forEach(function (h) { h(action); });
+        Array.from(this._subs[action.type] || []).forEach(function (h) { h(action); });
       };
       Dispatcher.prototype.addInterceptor = function (f) { this._interceptors.push(f); };
       Dispatcher.prototype.register = function () {};
@@ -375,6 +376,26 @@ test("a plugin that unsubscribes itself with its own handler leaves nothing to c
   assert.ok(w.hasLog(/vendetta plugin Tidy stopped after \d+ s$/), w.logs().filter((l) => /Tidy stopped/.test(l)).join("\n"));
 });
 
+test("a handler subscribed twice is held once, as Discord's dispatcher does, and one unsubscribe removes it", async () => {
+  const code = `(function () {
+    var F = vendetta.metro.common.FluxDispatcher;
+    var h = function () { __test.twiceHeard = (__test.twiceHeard || 0) + 1; };
+    globalThis.__twiceUnsub = function () { F.unsubscribe("VD_EVT", h); };
+    return { onLoad: function () { F.subscribe("VD_EVT", h); F.subscribe("VD_EVT", h); } };
+  })()`;
+  const { file, text } = await install(code, "Twice", "twice");
+  const w = await startWith({ [file]: text });
+  assert.equal(one(w).running, true, one(w).error);
+  w.run(`__r(210).dispatch({ type: "VD_EVT" })`);
+  assert.equal(w.T.twiceHeard, 1, "called once per event");
+  w.run(`__twiceUnsub()`);
+  w.run(`__r(210).dispatch({ type: "VD_EVT" })`);
+  assert.equal(w.T.twiceHeard, 1, "one unsubscribe removed it");
+  w.fushicho.plugins.setEnabled(one(w).id, false);
+  await pump(w, 2);
+  assert.ok(w.hasLog(/vendetta plugin Twice stopped after \d+ s$/), w.logs().filter((l) => /Twice stopped/.test(l)).join("\n"));
+});
+
 test("a file written before the timer parameters existed still runs (its timers just aren't tracked)", async () => {
   const code = `({ onLoad: function () { globalThis.__oldRan = typeof setTimeout; } })`;
   const { file, text } = await install(code, "Old", "old");
@@ -409,6 +430,11 @@ test("crash protection: the plugin is written down before its code runs; Discord
 
   // The next start keeps it off and still says why.
   const later = afterCrash(w2);
+  // Turning it on in this same session tries again at once.
+  w2.fushicho.plugins.setEnabled(id, true);
+  await pump(w2);
+  assert.equal(one(w2).running, true, one(w2).error);
+  assert.equal(w2.context.__guardAtLoad.length, 1, "its code ran");
   const w3 = await startWith({ [file]: text }, later.fs, { native: later.native });
   info = one(w3);
   assert.equal(info.enabled, false);

@@ -14,7 +14,8 @@ import { isSuspense, type CallbackGuard } from "./guard";
  *  - `instead(name, parent, cb(args, original), oneTime?)`: `original` takes
  *    the arguments spread (`original(...args)`, `original.apply(this, args)`).
  *  - Each returns `unpatch()` (true the first time). With `oneTime` the patch
- *    removes itself after its first call.
+ *    removes itself when it is first called, before its callback runs (so a
+ *    call made from inside the callback isn't patched).
  *  - Throws when `parent[name]` isn't a function.
  *
  * Containment (guard.ts), where Fushicho differs from spitroast on purpose: a
@@ -93,6 +94,7 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
       const holder: Holder = { unpatch: null, done: false, logged: false };
       return counted(holder, base.before(parent, name, function (this: any, args: any[]) {
         if (!guard.live()) return undefined;
+        once(oneTime, holder);
         const saved = args.slice();
         const previous = guard.enter();
         try {
@@ -103,7 +105,6 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
           return saved; // also undoes changes it made to the array before it threw
         } finally {
           guard.leave(previous);
-          once(oneTime, holder);
         }
       }));
     },
@@ -112,6 +113,7 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
       const holder: Holder = { unpatch: null, done: false, logged: false };
       return counted(holder, base.after(parent, name, function (this: any, args: any[], result: any) {
         if (!guard.live()) return undefined;
+        once(oneTime, holder);
         const previous = guard.enter();
         try {
           const out = cb.call(this, args, result);
@@ -121,7 +123,6 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
           return undefined;
         } finally {
           guard.leave(previous);
-          once(oneTime, holder);
         }
       }));
     },
@@ -148,6 +149,7 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
             guard.leave(outer);
           }
         };
+        once(oneTime, holder);
         const previous = guard.enter();
         try {
           return cb.call(this, args, spread);
@@ -157,7 +159,6 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
           failed(holder, "instead", name, e);
         } finally {
           guard.leave(previous);
-          once(oneTime, holder);
         }
         // The callback failed: Discord's function, never twice.
         return called ? result : original(args);

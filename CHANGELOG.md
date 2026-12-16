@@ -88,6 +88,15 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - `loader.log` has one line per start for the Vendetta finders (finds, cache
   hits, full searches, modules initialised, time), and each Vendetta plugin's
   start line says the same for that plugin.
+- Vendetta plugins are contained: a patch callback that throws no longer
+  breaks Discord (Discord's own behaviour runs instead and the error is logged
+  once with the plugin's name), a plugin whose code fails 5 times in a minute
+  is stopped and turned off with the reason on its page, and a failed start or
+  stop still undoes everything. Flux subscriptions, timers and replaced
+  globals a plugin leaves behind are removed when it stops. A plugin that
+  Discord didn't survive while it was starting is turned off by itself at the
+  next start ("turned off after a crash"). Each plugin's page and the log show
+  how its start went (time, patches, errors).
 - Tweaks report what they found (active, partly active, not found) on the
   Tweaks page and in one `tweaks:` log line; each tweak has its own page.
 - New tweaks: Sentry off in Discord's JavaScript, tweak guard (turns off a
@@ -154,16 +163,6 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - Loader diagnostics: logs which route Discord's analytics requests take
   (React Native networking or OkHttp), so `noTrack` can be pointed at the
   right one.
-
-- Vendetta plugins are contained: a patch callback that throws no longer
-  breaks Discord (Discord's own behaviour runs instead and the error is logged
-  once with the plugin's name), a plugin whose code fails 5 times in a minute
-  is stopped and turned off with the reason on its page, and a failed start or
-  stop still undoes everything. Flux subscriptions, timers and replaced
-  globals a plugin leaves behind are removed when it stops. A plugin that
-  Discord didn't survive while it was starting is turned off by itself at the
-  next start ("turned off after a crash"). Each plugin's page and the log show
-  how its start went (time, patches, errors).
 
 ### Fixed
 

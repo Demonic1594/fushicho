@@ -299,6 +299,11 @@ export function createGuard(host: GuardHost) {
       },
       timers: null as any,
       addFlux: function (type, handler) {
+        // Discord's dispatcher keeps a set of handlers per type: subscribing
+        // the same one again changes nothing there, so it gets the same wrapper.
+        for (let i = 0; i < run.flux.length; i++) {
+          if (run.flux[i].type === type && run.flux[i].handler === handler) return run.flux[i];
+        }
         const where = "Flux handler for " + String(type);
         let logged = false;
         const entry: FluxEntry = {

@@ -50,7 +50,7 @@ interface GuardFile {
 export interface StartGuard {
   /** Reads the file once; settles also when it can't be read. */
   load(): Promise<void>;
-  /** This start: why the plugin is turned off after a crash, or null. Only after load(). */
+  /** Why the plugin is turned off after a crash (asked once, by its first start this session), or null. Only after load(). */
   blamed(id: string): string | null;
   /** The note for a plugin turned off after a crash (until it starts again), or null. */
   offNote(id: string): string | null;
@@ -198,7 +198,12 @@ export function createStartGuard(deps: { io: FileIo; log: Logger; available(): b
       return loading;
     },
     blamed: function (id) {
-      return Object.prototype.hasOwnProperty.call(blamedNow, id) ? blamedNow[id] : null;
+      if (!Object.prototype.hasOwnProperty.call(blamedNow, id)) return null;
+      // Once: the start it stops turns the plugin off, and turning it on
+      // again later in this session is the user trying again.
+      const why = blamedNow[id];
+      delete blamedNow[id];
+      return why;
     },
     offNote: function (id) {
       const n = data.off[id];
