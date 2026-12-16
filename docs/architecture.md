@@ -239,6 +239,14 @@ Clarifications (v1, as implemented):
 - `waitFor` calls back at most once, synchronously if the module is already loaded; it also
   tests an ES module's `default` export; filters that throw count as "no match"; `cancel()` is idempotent.
 - An `instead` hook gets `(args, original)`; call `original(args)` with an array. `unpatch()` is idempotent.
+- Hook lists are copy-on-write: adding or removing a hook replaces the method's list, so a call that
+  is running keeps its own (a hook added during a call runs from the next call on; a hook removed
+  during a call is not called again in it; no other hook is skipped or called twice).
+- A scope keeps what its owner set up in an insertion-ordered Set (each undo runs once and removes
+  itself; `dispose()` goes newest first). A patch on an object that isn't a module's exports (or
+  default export) is held through a `WeakRef`, so the scope doesn't keep short-lived objects alive;
+  module exports are held directly. Without `WeakRef` every patch is held directly; loader.log says
+  which at start.
 - Plugin definition: `id` and `start` are required; `name`, `description`, `version`, `authors`, `stop`,
   `settings` (a declarative settings page, see plugins.md "Settings pages") optional.
   A duplicate id is ignored (the first copy wins). A plugin registered after boot starts at once if enabled.

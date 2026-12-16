@@ -219,6 +219,12 @@ export interface MetroInternals {
    * returns true when Metro's runtime is there, i.e. Discord's bundle ran.
    */
   probe(): boolean;
+  /**
+   * True when `value` is the exports (or the default export) of a module that
+   * has been initialised. Built the first time it is asked (one pass over the
+   * initialised modules), then kept up to date; costs nothing before that.
+   */
+  isModuleExports(value: unknown): boolean;
 }
 
 export function createMetro(log: Logger): MetroInternals {
@@ -266,10 +272,35 @@ export function createMetro(log: Logger): MetroInternals {
     }
   }
 
+  // Module exports (and default exports), for isModuleExports; null until first asked.
+  let exportSet: WeakSet<object> | null = null;
+  function rememberExports(mod: ModuleObject): void {
+    const set = exportSet;
+    if (!set) return;
+    try {
+      const e = readExports(mod);
+      if (e == null || (typeof e !== "object" && typeof e !== "function")) return;
+      set.add(e);
+      const d = e.default;
+      if (d != null && (typeof d === "object" || typeof d === "function")) set.add(d);
+    } catch (_) {
+      /* a module with odd exports is simply not remembered */
+    }
+  }
+  function isModuleExports(value: unknown): boolean {
+    if (value == null || (typeof value !== "object" && typeof value !== "function")) return false;
+    if (!exportSet) {
+      exportSet = new WeakSet<object>();
+      modules.forEach(rememberExports);
+    }
+    return exportSet.has(value as object);
+  }
+
   function onModuleInitialised(id: unknown, mod: ModuleObject): void {
     if (!mod || typeof mod !== "object") return;
     const key = id === undefined ? mod.id : id;
     modules.set(key, mod);
+    if (exportSet) rememberExports(mod);
     if (!importTrackerHooked) hookImportTracker(mod);
     const path = pendingPath.get(key);
     if (path !== undefined) {
@@ -793,5 +824,6 @@ export function createMetro(log: Logger): MetroInternals {
     bundleRanBefore: bundleRanBefore,
     setGlobalRequireListener: function (fn) { globalRequireListener = fn; },
     probe: probe,
+    isModuleExports: isModuleExports,
   };
 }

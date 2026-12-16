@@ -189,8 +189,15 @@ function main(): void {
     onReady(function () { toast("Fushicho can't reach its loader: " + why); });
   });
 
+  let weakLogged = false;
   function makeScope(owner: string) {
-    return createScope(owner, patcherCore.create(owner), metro, log);
+    if (!weakLogged) {
+      weakLogged = true;
+      log.info(typeof (globalThis as any).WeakRef === "function"
+        ? "scopes: patches on objects that aren't module exports are held weakly"
+        : "scopes: this engine has no WeakRef; every patch is held until its owner stops");
+    }
+    return createScope(owner, patcherCore.create(owner), metro, log, metroInternals.isModuleExports);
   }
 
   // ---------------------------------------------------------------- tweaks

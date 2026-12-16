@@ -168,6 +168,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Patches: a hook added or removed while a patched function runs no longer
+  affects the hooks of that call (no hook skipped or run twice), and patched
+  functions no longer copy their hook lists on every call. A plugin's patches
+  on short-lived objects (not Discord's modules) no longer keep those objects
+  in memory while it runs.
 - Vendetta plugins: a confirmation alert's extra element (`children`, which
   Message Preview uses for its preview) now shows on Discord's current alerts
   instead of being dropped. Where only Android's plain alert is available,

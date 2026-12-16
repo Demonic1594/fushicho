@@ -7,6 +7,9 @@ import { isObjectLike } from "./util";
  * - Several hooks (from several plugins) can sit on one method; each call
  *   returns its own `unpatch`, which can run in any order and more than once.
  * - A hook that throws is logged and skipped: the original still runs.
+ * - Hooks added while a patched call runs take part from the next call on; a
+ *   hook removed while one runs is not called again in it. The others each run
+ *   exactly once.
  * - Errors thrown by the original method propagate to the caller unchanged.
  * - Works for constructors (`new obj.Foo()`): instances keep Foo's prototype.
  * - If someone else replaces the method after we patched it, we never put the
@@ -23,6 +26,8 @@ type Kind = "before" | "after" | "instead";
 interface Entry {
   fn: Function;
   owner: string;
+  /** Set by unpatch: a call already running passes over it from then on. */
+  removed: boolean;
 }
 
 interface PatchRecord {
@@ -30,6 +35,11 @@ interface PatchRecord {
   key: PropertyKey;
   original: Function;
   hook: Function;
+  /**
+   * Copy-on-write: adding or removing a hook puts a new array here and never
+   * changes an array in place, so a call that is running keeps the list it
+   * started with (no hook skipped or called twice) without copying it per call.
+   */
   before: Entry[];
   after: Entry[];
   instead: Entry[];
@@ -84,6 +94,7 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
           throw e;
         }
       };
+      if (entry.removed) return next(args);
       try {
         return entry.fn.call(self, args, original);
       } catch (e) {
@@ -97,12 +108,14 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
   }
 
   function run(rec: PatchRecord, self: any, args: any[], newTarget: any): any {
-    const before = rec.before.slice();
-    const instead = rec.instead.slice();
-    const after = rec.after.slice();
+    // The arrays are never changed in place (copy-on-write), so no copy here.
+    const before = rec.before;
+    const instead = rec.instead;
+    const after = rec.after;
     let i: number;
 
     for (i = 0; i < before.length; i++) {
+      if (before[i].removed) continue;
       try {
         const out = before[i].fn.call(self, args);
         if (Array.isArray(out)) args = out;
@@ -123,6 +136,7 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
     let result = next(args);
 
     for (i = 0; i < after.length; i++) {
+      if (after[i].removed) continue;
       try {
         const out = after[i].fn.call(self, args, result);
         if (out !== undefined) result = out;
@@ -254,16 +268,21 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
     }
 
     const record = rec;
-    const entry: Entry = { fn: fn, owner: owner };
-    record[kind].push(entry);
+    const entry: Entry = { fn: fn, owner: owner, removed: false };
+    record[kind] = record[kind].concat([entry]);
 
     let undone = false;
     return function unpatch() {
       if (undone) return false;
       undone = true;
+      entry.removed = true;
       const list = record[kind];
       const i = list.indexOf(entry);
-      if (i >= 0) list.splice(i, 1);
+      if (i >= 0) {
+        const copy = list.slice();
+        copy.splice(i, 1);
+        record[kind] = copy;
+      }
       if (!record.before.length && !record.after.length && !record.instead.length) {
         if (record.attached) {
           record.attached = false;

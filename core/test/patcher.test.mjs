@@ -203,6 +203,36 @@ test("unpatching inside a hook while the call runs doesn't skip other hooks", ()
   assert.deepEqual(order, ["a", "b", "b"]);
 });
 
+test("hook lists are copy-on-write: removing or adding hooks mid-call skips none and calls none twice", () => {
+  const { p } = setup();
+  const obj = { f(x) { return x; } };
+  const order = [];
+  let uB;
+  let uLater;
+  // a removes b (not yet run): b is not called in this call; c still runs once
+  p.before(obj, "f", () => { order.push("a"); if (uB) { uB(); uB = null; } });
+  uB = p.before(obj, "f", () => { order.push("b"); });
+  p.before(obj, "f", () => { order.push("c"); });
+  // an after hook that adds another after hook: it runs from the next call on, once per call
+  let added = false;
+  p.after(obj, "f", () => {
+    order.push("x");
+    if (!added) { added = true; uLater = p.after(obj, "f", () => { order.push("late"); }); }
+  });
+  obj.f(1);
+  assert.deepEqual(order, ["a", "c", "x"]);
+  order.length = 0;
+  obj.f(1);
+  assert.deepEqual(order, ["a", "c", "x", "late"]);
+  uLater();
+  // an instead hook removed by a before hook in the same call is passed over
+  const o2 = { g(x) { return "orig " + x; } };
+  let uI = p.instead(o2, "g", () => "replaced");
+  p.before(o2, "g", () => { if (uI) { uI(); uI = null; } });
+  assert.equal(o2.g(1), "orig 1");
+  assert.equal(o2.g(2), "orig 2");
+});
+
 test("symbol keys work", () => {
   const { p } = setup();
   const k = Symbol("k");
