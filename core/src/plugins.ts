@@ -97,6 +97,29 @@ function text(v: unknown, fallback: string): string {
 export function createPlugins(host: PluginHost): PluginsInternals {
   const log = host.log;
   const entries = new Map<string, Entry>();
+  // "Turn off all plugins" in the loader's native recovery dialog (Recovery.kt) sets
+  // config.plugins.turnOffAll. Every plugin seen in this session is then turned off, also
+  // ones that register late, and the flag is removed once a start that loaded plugins
+  // (not safe mode) gets to starting them.
+  const turnOffAll = host.config.data.plugins.turnOffAll === true;
+  const loadedPlugins = !host.isSafeMode();
+  let turnedOff = 0;
+  let turnOffDone = false;
+  if (turnOffAll) log.warn("recovery: all plugins are being turned off, as asked from the recovery dialog");
+
+  function applyTurnOffAll(id: string): void {
+    if (!turnOffAll || host.config.pluginDisabled(id)) return;
+    host.config.setPluginDisabled(id, true);
+    turnedOff++;
+  }
+
+  function finishTurnOffAll(): void {
+    if (!turnOffAll || turnOffDone || !loadedPlugins) return;
+    turnOffDone = true;
+    delete host.config.data.plugins.turnOffAll;
+    host.config.save();
+    log.info("recovery: turned off " + turnedOff + " plugin(s); turn them back on one by one in Settings > Fushicho > Plugins");
+  }
 
   function fail(entry: Entry, e: unknown, during: string) {
     entry.error = errorMessage(e);
@@ -184,6 +207,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
     }
     entries.set(def.id, { def: def, running: false, error: null, scope: null, generation: 0, runtimeSettings: undefined, hookErrors: 0 });
     log.debug("registered plugin " + def.id);
+    applyTurnOffAll(def.id);
     if (host.isReady() && !host.isSafeMode() && !host.config.pluginDisabled(def.id)) start(def.id);
     return true;
   }
@@ -255,6 +279,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
       get count() { return entries.size; },
     },
     startAll: function () {
+      finishTurnOffAll();
       entries.forEach(function (_e, id) {
         if (!host.config.pluginDisabled(id)) start(id);
       });

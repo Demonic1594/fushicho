@@ -120,6 +120,11 @@ the loader has read the file again.
 
 A tweak missing from `tweaks` uses its own default.
 
+`plugins.turnOffAll: true` is written by the loader's recovery dialog (section 5, "Native
+recovery"). The core then turns off every plugin that registers in that session (late ones
+too) and removes the key when a start that loaded plugins reaches starting them; a safe-mode
+start leaves it for the next normal start.
+
 ## 4. Bridge (core → loader), version 1
 
 JS calls an existing React Native native module method that the loader hooks:
@@ -204,6 +209,33 @@ Reasons in `safeModeReason`:
 Closing Discord within about 10 seconds also counts as a start without `boot.ok`.
 Starts are not counted when the bridge or the core isn't present, because no `boot.ok`
 could arrive then.
+
+### Native recovery (`loader/.../Recovery.kt`)
+
+Recovery that works when the core or Discord's JavaScript is broken. All of it is native and
+uses the safe mode above; every step logs one `Recovery:` line in `loader.log`.
+
+- **Launcher shortcut.** On Discord's first screen the loader publishes a dynamic shortcut
+  "Fushicho safe mode" (id `fushicho-safe-mode`, icon drawn in code) with
+  `ShortcutManager.addDynamicShortcuts`, so it never replaces Discord's own shortcuts. Its
+  intent targets Discord's launcher activity with the action `dev.fushicho.action.SAFE_MODE`.
+  The launcher activity's `onCreate` (hooked on `Activity`) and `onNewIntent` see that action,
+  replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. If this
+  process already injected Fushicho without safe mode, Discord reloads (React Native's reload,
+  or a restart when that isn't found); otherwise the start that is loading reads the flag. An
+  injection that read the config just before the flag was written reloads once
+  (`RecoveryLogic.SafeModeRequests`). When Discord's own shortcuts fill the launcher's slots,
+  the log says so and the two-finger hold remains.
+- **Two-finger hold.** For `HOLD_WINDOW_MS` (5 s) after Discord's first screen opens, the most
+  derived `dispatchTouchEvent` of that activity is hooked. Two fingers held for 3 s (a hint at
+  1.5 s; lifting a finger or a third finger cancels) open a native dialog: Reload, Start in
+  safe mode, Turn off all plugins (`plugins.turnOffAll`, then a reload), Cancel. The hook is
+  removed when the window closes and no hold runs. There is no shake gesture: React Native's
+  DevSupport is stripped from Discord's release builds.
+- **Safe-mode notice.** Each injection in safe mode shows a native dialog on Discord's screen
+  with the reason and a button: "Leave safe mode" (for `"user"` it clears `config.safeMode`;
+  for `"crash-loop"` the next start is normal anyway) or "Try again" for
+  `"config-unreadable"`. Both reload Discord.
 
 ## 6. Core public API (`globalThis.fushicho`)
 

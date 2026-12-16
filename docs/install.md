@@ -381,6 +381,16 @@ Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core sti
 - **In Discord.** Fushicho adds a **Fushicho** page to Discord's settings (**Settings >
   Fushicho**), with a safe-mode switch. This is how you turn safe mode off again. The page
   depends on Discord's internals and may not appear in every Discord version.
+- **From Discord's icon.** Long-press Discord's icon on the home screen and pick **Fushicho
+  safe mode**. Discord opens (or reloads) in safe mode, even when Fushicho's settings page
+  doesn't show. The shortcut appears after Discord has been opened once with Fushicho. If
+  Discord's own shortcuts already fill the launcher's slots it can't be added; `loader.log`
+  then has a `Recovery:` line saying so.
+- **Two-finger hold.** Right after opening Discord (within about 5 seconds), hold two fingers
+  on the screen for 3 seconds. A dialog offers **Reload**, **Start in safe mode**, **Turn off
+  all plugins** (every plugin is switched off at the next normal start; turn them back on one
+  by one on the Plugins page) and **Cancel**. This works even when Discord's screen stays
+  blank. Shaking the phone does nothing: that menu isn't in Discord's builds.
 - **By hand.** Set `"safeMode": true` in `files/fushicho/config.json` inside Discord's data
   folder, then force-stop and reopen Discord. With root, from a computer:
 
@@ -398,6 +408,10 @@ Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core sti
 
   Without root, use the **Safe mode** switch on the manager's [Plugins](#plugins-in-the-manager)
   screen, or edit the file through [files access](#files-access-optional).
+
+Whenever a start is in safe mode, Discord shows a short dialog saying why, with **Leave safe
+mode** (or **Try again** when the config file couldn't be read). Choosing it reloads Discord
+without safe mode; **Stay** keeps it on.
 
 If nothing else works, remove Fushicho as described in [Uninstall and restore](#uninstall-and-restore).
 On a rooted phone, turning the module off is enough.
@@ -469,6 +483,7 @@ shows whether the module was loaded into Discord.
 | `INSTALL_FAILED_NO_MATCHING_ABIS` | The files are for another processor type. Get the ones for your phone. |
 | Discord opens but Fushicho isn't there | Check that Phoenix is off (next row). Check `files/fushicho/logs/loader.log` and `core.log` (see [Logs](#logs)). On root, check the module is on and Discord is in its scope. |
 | Discord runs Phoenix | Fushicho does nothing while Phoenix is on. In Discord's settings, search for *Phoenix* and choose **Switch Back**. If Phoenix replaces the current app for everyone, Fushicho stops working. |
+| Discord's screen stays blank or crashes right away | Long-press Discord's icon and pick **Fushicho safe mode**, or hold two fingers on the screen for 3 seconds right after opening Discord (see [Safe mode](#safe-mode)). |
 | Push notifications stop (no root) | A known risk of re-signed apps. Report it with a log. Root installs aren't affected. |
 
 The no-root method can't be fully verified without real devices. Reports of what works and

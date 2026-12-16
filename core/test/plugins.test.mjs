@@ -194,3 +194,31 @@ test("plugins are not sandboxed: the scoped api has the global bridge and app", 
   assert.equal(api.app, w.fushicho.app);
   assert.equal(typeof api.app.info, "function");
 });
+
+test("turnOffAll from the native recovery dialog turns off every plugin, late ones too, then clears itself", async () => {
+  const w = createWorld({ native: nativeWith({ plugins: { disabled: ["already"], settings: {}, turnOffAll: true } }) }).loadCore();
+  let started = 0;
+  for (const id of ["a", "b", "already"]) w.fushicho.plugins.register({ id, start() { started++; } });
+  w.boot();
+  assert.equal(started, 0, "no plugin starts");
+  w.fushicho.plugins.register({ id: "late", start() { started++; } });
+  assert.equal(started, 0, "a plugin registered later in the same session is turned off too");
+  assert.ok(w.hasLog(/recovery: turned off 2 plugin\(s\)/));
+  w.tick(1000);
+  await w.settle();
+  const saved = w.savedConfig().plugins;
+  assert.deepEqual(saved.disabled, ["already", "a", "b", "late"]);
+  assert.equal("turnOffAll" in saved, false, "the request is used once");
+  // Turning one back on works as usual.
+  w.fushicho.plugins.setEnabled("a", true);
+  assert.equal(started, 1);
+});
+
+test("turnOffAll waits for a start that loads plugins: safe mode keeps the request", async () => {
+  const w = createWorld({ native: nativeWith({ safeMode: true, plugins: { disabled: [], settings: {}, turnOffAll: true } }) }).loadCore();
+  w.boot();
+  w.fushicho.app.setSafeMode(false); // leaving safe mode in this session starts no plugin files
+  w.tick(1000);
+  await w.settle();
+  assert.equal(w.savedConfig().plugins.turnOffAll, true);
+});
