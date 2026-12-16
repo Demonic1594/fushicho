@@ -95,14 +95,14 @@ test("report: waiting before the deadline, then found/missing and a state per tw
   const summary = w.logs().filter((t) => /\] tweaks: /.test(t));
   assert.equal(summary.length, 1);
   assert.equal(summary[0], "[Fushicho] tweaks: noTrack=partial sentryOff=notFound tweakGuard=active crashLog=partial crashRecover=notFound " +
-    "startupTimings=partial quietStartup=active startNotice=off blockCrashReporting=unknown blockAttribution=unknown");
+    "startupTimings=partial quietStartup=active startNotice=off pinReactNative=unknown blockCrashReporting=unknown blockAttribution=unknown");
   w.tick(1000);
   await w.settle();
   w.tick(1000);
   assert.ok(w.T.loaderLog.some((l) => / I \[Fushicho\] tweaks: noTrack=partial /.test(l)), "the summary reaches loader.log");
   w.tick(DEADLINE * 3);
   assert.equal(w.logs().filter((t) => /\] tweaks: /.test(t)).length, 1, "once per start");
-  assert.equal(w.fushicho.tweaks.list().length, 10);
+  assert.equal(w.fushicho.tweaks.list().length, 11);
 });
 
 test("report: the summary waits for every tweak's deadline, even when ready callbacks take time", () => {

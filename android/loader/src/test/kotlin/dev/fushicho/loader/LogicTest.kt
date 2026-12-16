@@ -80,7 +80,7 @@ class LogicTest {
         assertEquals(1_765_000_000_123L, (parsed["startedAt"] as Number).toLong())
         assertEquals(emptyMap<String, Any?>(), parsed["nativeTweaks"])
         assertEquals("0.1.0", parsed["loaderVersion"])
-        assertEquals(mapOf("versionName" to "300.0 - Stable", "versionCode" to 300000), parsed["discord"])
+        assertEquals(mapOf("versionName" to "300.0 - Stable", "versionCode" to 300000, "bundle" to null), parsed["discord"])
         assertEquals(mapOf("version" to 1), parsed["bridge"])
         assertEquals(null, parsed["safeModeReason"])
         assertTrue(parsed.containsKey("safeModeReason"))
@@ -115,7 +115,7 @@ class LogicTest {
 
     @Test fun unknownVersionIsNull() {
         val js = PayloadBuilder.build("0.1.0", 1, emptyMap(), null, null, "/h", "/h/plugins", "user")
-        assertEquals(mapOf("versionName" to null, "versionCode" to null), parsePayload(js)["discord"])
+        assertEquals(mapOf("versionName" to null, "versionCode" to null, "bundle" to null), parsePayload(js)["discord"])
     }
 
     // --- IdentityWeakSet ---

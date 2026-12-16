@@ -26,9 +26,10 @@ import { hasOwn, later } from "../util";
  *    Discord's intl message proxy) are skipped. A filter that throws counts as
  *    "no match".
  *  - Results of the named finders are kept in a cache file per Discord
- *    version and module count (filter key -> module id, or "none" with how
- *    many modules there were), so later starts initialise only the modules
- *    they need. A cached id is always tested again, and a stale entry falls
+ *    version, JavaScript bundle (the loader's `discord.bundle.key`, which an
+ *    over-the-air update changes) and module count (filter key -> module id,
+ *    or "none" with how many modules there were), so later starts initialise
+ *    only the modules they need. A cached id is always tested again, and a stale entry falls
  *    back to the walk.
  *
  * Speed (docs/architecture.md, "Vendetta finders"): ids are sorted once per
@@ -45,6 +46,12 @@ export type VdFilter = ((m: any) => any) & { vdKey?: string };
 export interface CacheData {
   v: number;
   discord: string;
+  /**
+   * The loader's key for Discord's JavaScript bundle (`discord.bundle.key`).
+   * Left out when the loader didn't know it; files written before it existed
+   * have none and are started anew once the key is known.
+   */
+  bundle?: string;
   /** How many modules Metro had been given when this cache was started; another count means another bundle. */
   modules?: number;
   keys: Record<string, CacheEntry>;
@@ -320,7 +327,9 @@ function round(ms: number): number {
   return Math.round(ms * 10) / 10;
 }
 
-export function createEager(defined: MetroDefined, log: Logger, discordVersion: string, store: CacheStore | null, canForce?: () => boolean): Eager {
+export function createEager(defined: MetroDefined, log: Logger, discordVersion: string, store: CacheStore | null, canForce?: () => boolean, discordBundle?: string | null): Eager {
+  // Only a non-empty string identifies the bundle; anything else means "unknown".
+  const bundle: string | undefined = typeof discordBundle === "string" && discordBundle ? discordBundle : undefined;
   // ---- positions: ids sorted once per module count, and what we know of each module
   let sorted: unknown[] = [];
   let sortedFor = -1;
@@ -335,7 +344,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
   let msExact = 0;
   let initMsExact = 0;
 
-  let cache: CacheData = { v: CACHE_FORMAT, discord: discordVersion, keys: Object.create(null) };
+  let cache: CacheData = { v: CACHE_FORMAT, discord: discordVersion, bundle: bundle, keys: Object.create(null) };
   let lastText: string | null = null; // the file's text as read or last written
   const used = new Set<string>(); // keys looked up or written this session
   let dirty = false;
@@ -543,7 +552,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     if (keys.length > CACHE_MAX_KEYS) {
       const kept = Object.create(null);
       for (let i = 0; i < keys.length; i++) if (used.has(keys[i])) kept[keys[i]] = cache.keys[keys[i]];
-      cache = { v: CACHE_FORMAT, discord: discordVersion, modules: cache.modules, keys: kept, broken: cache.broken };
+      cache = { v: CACHE_FORMAT, discord: discordVersion, bundle: cache.bundle, modules: cache.modules, keys: kept, broken: cache.broken };
       log.info("vendetta: module cache had " + keys.length + " entries; kept the " + Object.keys(kept).length + " used this start");
     }
     return JSON.stringify(cache);
@@ -923,6 +932,15 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       startNew(count, "module cache is for another Discord version or format");
       return;
     }
+    // An over-the-air update changes Discord's JavaScript without changing its
+    // version. With no key this start (an older loader, or the loader couldn't
+    // tell), the file is used as it is.
+    if (bundle !== undefined && raw.bundle !== bundle) {
+      startNew(count, typeof raw.bundle === "string"
+        ? "module cache is for another Discord JavaScript bundle (" + raw.bundle + ", now " + bundle + "; an over-the-air update)"
+        : "module cache has no Discord bundle key (made by an older Fushicho)");
+      return;
+    }
     if (typeof raw.modules === "number" && raw.modules !== count) {
       startNew(count, "module cache was made for " + raw.modules + " modules and Discord now has " + count);
       return;
@@ -939,7 +957,9 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     const mine = Object.keys(cache.keys);
     for (let i = 0; i < mine.length; i++) keys[mine[i]] = cache.keys[mine[i]];
     const mineBroken = cache.broken;
-    cache = { v: CACHE_FORMAT, discord: discordVersion, modules: count, keys: keys, broken: mineBroken };
+    // Without a key this start, the file's own key is kept, so saving doesn't drop it.
+    const keptBundle = bundle !== undefined ? bundle : typeof raw.bundle === "string" ? raw.bundle : undefined;
+    cache = { v: CACHE_FORMAT, discord: discordVersion, bundle: keptBundle, modules: count, keys: keys, broken: mineBroken };
     const broken = adoptBroken(raw.broken);
     if (dropped || mine.length || (mineBroken && mineBroken.length) || typeof raw.modules !== "number") dirty = true;
     else lastText = JSON.stringify(cache);

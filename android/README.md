@@ -63,15 +63,19 @@ Everything lives in Discord's data folder, `files/fushicho/` (`home`):
 | `dev/fushicho.js` | you | Used instead of the packaged core when `config.devCore` is `true`. |
 | `plugins/*.js` | you / core | Plugins, run in file-name order (code-point order, hidden files skipped). |
 | `boot-count` | loader, bridge | Crash-loop counter (contract §5). |
+| `boot-start` | loader | The process that made the last count (`<pid> <ms>`), so the next start can ask Android whether it crashed (Android 11+, contract §5). |
 | `native-pending` | loader | Native tweaks' start guard: starts that died before Discord's bundle loaded (contract §7). |
 
 Order of work in Discord's main process (other processes are ignored):
 
-1. Read `config.json`, apply native tweaks (`blockCrashReporting`, `blockAttribution`) and log
+1. Read `config.json`, apply native tweaks (`pinReactNative` first, then `blockCrashReporting`,
+   `blockAttribution`) and log
    `native tweaks: <id>=<state> ...`; the states go into `native.js` as `nativeTweaks`.
 2. Hook `FileReaderModule.readAsDataURL` for the bridge (contract §4).
 3. Hook React Native's script loading. Before Discord's bundle loads into a React instance (once
    per instance), run `native.js`, the core and the plugins with the same `loadSynchronously` flag.
+   `native.js` says which bundle is loading (`discord.bundle`, its file's size and date or the OTA
+   commit), and `loader.log` gets a `bundle:` line.
 
 Every hook is wrapped: a failure is logged and Discord carries on as if Fushicho were not there.
 If no core is available, plugins are skipped too (they need `globalThis.fushicho`).

@@ -28,8 +28,13 @@
 > an early-access option, switched on per device, to Nitro members (not Nitro
 > Basic) and a small share of other users (Discord's
 > [support article](https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access)).
-> Fushicho does nothing while Phoenix is on, and will stop working if Phoenix
-> replaces the current app.
+> Fushicho only runs in the React Native app. Discord's current app holds both,
+> and Fushicho's **Keep Discord on React Native** tweak (on by default) sets
+> Discord's launch choice back to React Native before Discord reads it, so
+> Fushicho keeps working on phones that were switched to Phoenix. This is not
+> yet tested on a phone with Phoenix; `loader.log` has a `phoenix:` line that
+> says what Discord's setting held. If Discord stops shipping the React Native
+> app, or forces Phoenix from its servers, Fushicho stops working.
 
 ## Why
 

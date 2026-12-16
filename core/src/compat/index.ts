@@ -61,6 +61,8 @@ export interface CompatDeps {
   bridge: Bridge;
   version: string;
   discordVersion: string;
+  /** Which JavaScript bundle Discord runs (the payload's `discord.bundle.key`), or null when unknown. */
+  discordBundle?: string | null;
   toast(text: string): unknown;
   getKit(): Kit | null;
   restart(): void;
@@ -218,7 +220,7 @@ export function createCompat(deps: CompatDeps) {
     save: function (text: string) {
       io.write(METRO_CACHE_FILE, text).then(undefined, function (e) { log.warn("vendetta: writing the module cache failed:", errorMessage(e)); });
     },
-  }, canForce);
+  }, canForce, deps.discordBundle);
   const typo = createTypographyGuard(log);
   // Pages plugins open with navigation.push("VendettaCustomPage", ...): pages.ts.
   const pages = createCustomPages({

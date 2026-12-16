@@ -435,6 +435,7 @@ function main(): void {
     bridge: bridge,
     version: VERSION,
     discordVersion: discordVersion || "unknown",
+    discordBundle: native.discord.bundleKey,
     toast: function (text) { onReady(function () { toast(text); }); },
     getKit: function () { return kitFrom ? kitFrom.getKit() : null; },
     restart: function () { restart(); },

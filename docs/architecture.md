@@ -60,11 +60,14 @@ a crash-loop start skips them (section 7, start guard).
 globalThis.__fushicho_native = {
   loaderVersion: "0.1.0",
   config: { ...contents of home/config.json... },
-  discord: { versionName: "x", versionCode: 123 },
+  discord: { versionName: "x", versionCode: 123,
+             bundle: { key: "file:41234567:1765000000000", source: "file", path: "/data/.../index.android.bundle",
+                       size: 41234567, modified: 1765000000000, commit: null } | null },
   paths: { home: "/data/user/0/com.discord/files/fushicho", plugins: ".../plugins" },
   safeModeReason: null | "user" | "crash-loop" | "config-unreadable",
   bridge: { version: 1 },
   nativeTweaks: {                       // one entry per native tweak (section 7)
+    pinReactNative:      { state: "active", found: ["launch_client=legacy"], missing: [], note: "..." },
     blockCrashReporting: { state: "partial", found: ["SentryInitProvider.onCreate"],
                            missing: ["CrashReporting.isDisabled"], note: "..." | null },
     blockAttribution:    { state: "active", found: ["AppsFlyerLib.getInstance"], missing: [], note: null }
@@ -84,6 +87,21 @@ globalThis.__fushicho_native = {
   was skipped for this start; `note` says why).
 - `found` / `missing`: target labels such as `"AppsFlyerLib.start ×3"` (×n = n overloads).
 - `note`: one line for the user, or null.
+
+`discord.bundle` says which JavaScript bundle Discord is loading into this React instance, since
+Discord can update its JavaScript over the air (OTA) without a new APK version. The loader records
+what React Native was asked to load (`source` `"file"` with its `path`, or `"assets"` with the
+asset URL, such as `assets://index.android.bundle`, for the APK's own bundle), the file's `size`
+in bytes and `modified` time in ms (null for assets), and the OTA `commit` when it can read it
+(Discord's `com.discord.bundle_updater.BundleUpdater.getExistingOtaCommit()`, hooked when the
+updater is created; Discord 357 is shrunk with R8, so this is probably renamed there and the commit
+is null; unverified). `key` is `ota:<commit>`, else `file:<size>:<modified>`, else
+`apk:<asset name>`, or null when nothing identifies it (logic in `logic/BundleIdentity.kt`). The
+whole object is null when the loader didn't see the load. `loader.log` has one line per injection,
+`bundle: file /data/.../index.android.bundle, 41234567 bytes, modified 1765000000000, OTA commit
+unknown (no com.discord.bundle_updater.BundleUpdater in this Discord); key file:41234567:1765000000000`.
+The core reads only `key` (`NativePayload.discord.bundleKey`), for the Vendetta finder cache
+(section 6). Idea from Valenced, which keys its caches on the version code plus the OTA commit.
 
 `startedAt` is the time the loader started in Discord's process, in the same milliseconds as
 JavaScript's `Date.now()` (`startupTimings` measures from it; null or missing means unknown).
@@ -201,9 +219,30 @@ Reasons in `safeModeReason`:
   read and to restart Discord. Like `"user"` it resets the crash-loop counter; the next start
   that can read the file is normal.
 
-Closing Discord within about 10 seconds also counts as a start without `boot.ok`.
 Starts are not counted when the bridge or the core isn't present, because no `boot.ok`
 could arrive then.
+
+How the last counted start ended (Android 11 and newer). When the loader counts a start it also
+writes `home/boot-start` (`<pid> <ms>`). The next process, the first time it reads the count
+(at its start, or when Discord's bundle loads if Android can't be asked that early), asks Android
+how that process ended (`ActivityManager.getHistoricalProcessExitReasons` for that pid, this app's
+own processes only) and removes the file:
+
+- a crash (`REASON_CRASH`, `REASON_CRASH_NATIVE`, `REASON_ANR`, `REASON_INITIALIZATION_FAILURE`, a
+  crash signal such as SIGSEGV or SIGABRT, or `System.exit` with a status other than 0): it
+  counts, as before;
+- anything else (the user closed Discord, Android stopped it in the background, it was updated):
+  it is taken off the count (`count - 1`), so closing Discord before it finishes starting never
+  leads to crash-loop safe mode;
+- no answer (Android 10 or older, no record for that pid, `REASON_UNKNOWN`, a record older than
+  the start, or the call failed): it counts, as before.
+
+One `boot guard:` line in `loader.log` says what Android answered, for example `boot guard: the
+last start (pid 1234) didn't confirm it booted; it ended with: user requested, not a crash, so it
+doesn't count (1 -> 0)`. Pure logic in `logic/SafeModePolicy.kt` (`isCrash`, `lastStart`,
+`settle`), the Android part in `io/ExitReasons.kt`. Trade-off: a start that hangs on a blank
+screen and is then swiped away no longer counts; a hang that Android reports as an ANR still
+does. Idea from Valenced's recovery tweak (section in `docs/CREDITS.md`).
 
 ## 6. Core public API (`globalThis.fushicho`)
 
@@ -379,10 +418,13 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   finders see only initialised modules and write nothing to the cache. Filters test the default
   export first when the module is an ES module. Results of keyed filters (`byProps`, `byName`, …;
   key = kind + JSON of the arguments, read-only on the filter) are cached in
-  `vendetta/metro-cache.json` as `{ v: 2, discord, modules, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
-  `discord` is the version name and code and `modules` the module count when the cache was
-  started, so another Discord version, format or bundle (same version, other module count)
-  replaces the file. A file without `modules` (older) is read and rewritten with it. Each entry
+  `vendetta/metro-cache.json` as `{ v: 2, discord, bundle, modules, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
+  `discord` is the version name and code, `bundle` the loader's key for Discord's JavaScript
+  bundle (`discord.bundle.key`, section 2; left out when unknown) and `modules` the module count
+  when the cache was started, so another Discord version, format or bundle (an over-the-air
+  update, or the same version with another module count) replaces the file. When the loader sends
+  a bundle key, a file with another key or none (written by an older Fushicho) is replaced; when it
+  sends none, the file is used as it is and keeps its key. A file without `modules` (older) is read and rewritten with it. Each entry
   is checked when the file is read: a damaged one is dropped on its own, a file that isn't JSON
   is replaced. A cached id is used only if Metro defined it and the filter still matches it;
   otherwise the walk runs again and the entry is corrected. A `none` entry answers a miss with
@@ -560,6 +602,31 @@ classes that keep their public names (Sentry, AppsFlyer, Adjust) and report what
 method runs. A blocked call returns a safe value for its return type (nothing for `void`,
 `false`/0 for primitives, the object itself for builder-style calls); a method with no safe value
 is not blocked.
+- `pinReactNative` (default on, applied first): keeps Discord on its React Native app instead of
+  Phoenix, its native rewrite, which Fushicho can't run in. Discord's app holds both and picks one
+  at launch from `<dataDir>/shared_prefs/discord_fat_client.xml`. Names (idea from Unbound's
+  loader, 2026-12; **unverified on Discord 357.17**): the string `launch_client` is `legacy` (React
+  Native) or `phoenix`, and the int `unhealthy_phoenix_launches` is a marker about Phoenix starts.
+  The loader's start runs before Discord's Application is created, so before Discord reads the
+  file. Pure logic in `logic/LaunchClientPrefs.kt`, file work in `tweaks/PinReactNative.kt`:
+  - No file (no `.xml` and no `.xml.bak`): left alone, `not found`.
+  - The file already holds exactly one string `launch_client` = `legacy` and no marker: nothing
+    is written, `active`.
+  - Otherwise every `launch_client` and `unhealthy_phoenix_launches` entry is removed and one
+    `<string name="launch_client">legacy</string>` is added as the map's first entry. Every other
+    entry (such as `last_launch_client`) keeps its bytes. The new text is written to a staged file
+    in the same folder and renamed over the file, `active`.
+  - Android restores `discord_fat_client.xml.bak` over the file when it reads preferences (a
+    backup means the last save was cut short), so a backup's text is what counts: the pinned text
+    is written to the file and the backup removed (`partial` if it can't be removed).
+  - A file without a `<map>` is left alone (`not found`, missing `launch_client`); a failed write
+    is an `error`.
+  - One line in `loader.log`, for example `phoenix: discord_fat_client.xml held
+    launch_client=phoenix, unhealthy_phoenix_launches=2; set launch_client=legacy and removed
+    unhealthy_phoenix_launches`, or `...held launch_client=legacy; already on React Native,
+    nothing to do`. It ends with `unexpected contents: the file and key names are unverified on
+    this Discord` when `launch_client` is missing or holds a value or type other than these.
+  - Switched off, Discord's choice is left as it is, so Phoenix can start.
 - `blockCrashReporting` (default on): Sentry crash reporting off.
   - `com.discord.crash_reporting.CrashReporting.isDisabled()` returns true (older Discord). Its
     `init` is never blocked (Discord asserts that it ran).

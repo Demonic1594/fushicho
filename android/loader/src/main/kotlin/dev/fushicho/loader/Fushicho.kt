@@ -8,11 +8,13 @@ import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.CounterFile
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
+import dev.fushicho.loader.io.ExitReasons
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.io.NativeStartGuard
 import android.os.Build
 import dev.fushicho.loader.diagnostics.HookCheck
 import dev.fushicho.loader.diagnostics.NetworkProbe
+import dev.fushicho.loader.logic.BundleIdentity
 import dev.fushicho.loader.logic.ConfigModel
 import dev.fushicho.loader.logic.CrashFiles
 import dev.fushicho.loader.logic.LogFile
@@ -27,6 +29,7 @@ import dev.fushicho.loader.logic.ScriptPlan
 import dev.fushicho.loader.logic.TweakReport
 import dev.fushicho.loader.logic.TweakRunner
 import dev.fushicho.loader.tweaks.NativeTweaks
+import dev.fushicho.loader.tweaks.PinReactNative
 import java.io.File
 
 /**
@@ -47,7 +50,7 @@ class Fushicho(
     private val devCoreFile = File(home, "dev/fushicho.js")
 
     private val configStore = ConfigStore(File(home, "config.json"))
-    private val bootGuard = BootGuard(File(home, "boot-count"))
+    private val bootGuard = BootGuard(File(home, "boot-count"), ExitReasons)
 
     /** `System.currentTimeMillis()` when the loader started in this process (the payload's `startedAt`). */
     private val startedAt = System.currentTimeMillis()
@@ -91,6 +94,7 @@ class Fushicho(
             bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host))
         }
         step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
+        step("bundle info") { DiscordBundle.install(classLoader) }
         step("network probe") { NetworkProbe.install(classLoader) }
     }
 
@@ -102,6 +106,7 @@ class Fushicho(
         val skip = nativeGuard.begin(bootGuard.readCount())
         if (skip != null) Logger.w("Native tweaks $skip")
         confirmStartLater()
+        PinReactNative.dataDir = home.parentFile?.parentFile
         nativeOutcomes = TweakRunner.applyAll(NativeTweaks.all, config, classLoader, skip)
         nativeOutcomes.forEach { loggedDetails[it.id] = TweakReport.detail(it) }
         logNativeSummary(nativeOutcomes)
@@ -229,6 +234,7 @@ class Fushicho(
             config = config,
             versionName = versions?.first,
             versionCode = versions?.second,
+            bundle = DiscordBundle.current()?.let(BundleIdentity::payload),
             homePath = home.absolutePath,
             pluginsPath = pluginsDir.absolutePath,
             safeModeReason = decision.reason,
