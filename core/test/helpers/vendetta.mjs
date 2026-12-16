@@ -24,9 +24,11 @@ export async function pump(w, rounds = 8, ms = 50) {
 const installs = new Map();
 
 /** Installs `code` as a Vendetta plugin (once per code) and returns its plugin file. */
-export async function installed(code = PROBE) {
-  if (installs.has(code)) return installs.get(code);
-  const manifest = { name: "ApiProbe", description: "test", authors: [{ name: "Tess", id: "1" }], main: "index.js", hash: sha(code) };
+export async function installed(code = PROBE, noHash = false) {
+  const key = (noHash ? "nohash:" : "") + code;
+  if (installs.has(key)) return installs.get(key);
+  const manifest = { name: "ApiProbe", description: "test", authors: [{ name: "Tess", id: "1" }], main: "index.js" };
+  if (!noHash) manifest.hash = sha(code);
   const w = createWorld().loadCore();
   w.boot({});
   await w.settle();
@@ -37,7 +39,7 @@ export async function installed(code = PROBE) {
   if (error) throw error;
   const file = Object.keys(w.T.fs).find((k) => k.startsWith("plugins/vd-"));
   const out = { file, text: w.T.fs[file], source: BASE };
-  installs.set(code, out);
+  installs.set(key, out);
   return out;
 }
 
@@ -48,9 +50,10 @@ export async function installed(code = PROBE) {
  * @param {object} [o.native] native payload (defaults to the harness's)
  * @param {object} [o.options] fake-environment options (__test.options)
  * @param {string} [o.before] code run before Discord's bundle (e.g. globals a loader set)
+ * @param {boolean} [o.noHash] install it from a manifest without `hash`
  */
 export async function vdWorld(o = {}) {
-  const plugin = await installed(o.code || PROBE);
+  const plugin = await installed(o.code || PROBE, !!o.noHash);
   const w = createWorld({ native: o.native || DEFAULT_NATIVE, options: o.options }).loadCore();
   if (o.before) w.run(o.before, "before.js");
   w.run(plugin.text, plugin.file);

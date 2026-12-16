@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collectElements, DEFAULT_NATIVE, labelsOf, mount, render, textsOf } from "./helpers/harness.mjs";
-import { plain, pump, vdWorld } from "./helpers/vendetta.mjs";
+import { plain, PROBE, pump, sha, vdWorld } from "./helpers/vendetta.mjs";
 
 const SYS = (() => {
   const row = (seed) => Array.from({ length: 13 }, (_, i) => "#" + ((seed * 7 + i * 17) % 256).toString(16).padStart(2, "0") + "4080");
@@ -51,6 +51,18 @@ test("HTTP_REGEX_MULTI: path characters only, so spoilers, quotes, brackets and 
   const t0 = Date.now();
   all("https://x.org/" + "a".repeat(5000) + "\"".repeat(5000));
   assert.ok(Date.now() - t0 < 200);
+});
+
+test("plugin.manifest.hash is the manifest's, or the installed code's SHA-256 when the manifest has none", async () => {
+  const withHash = await vdWorld();
+  assert.equal(withHash.vd.plugin.manifest.hash, sha(PROBE));
+  assert.equal(withHash.vd.plugins.plugins[withHash.plugin.source].manifest.hash, sha(PROBE));
+  const { vd, plugin } = await vdWorld({ noHash: true });
+  assert.equal(vd.plugin.manifest.hash, sha(PROBE), "filled in from the code");
+  assert.equal(vd.plugin.manifest.hash.substring(0, 8).length, 8, "a Build: line a plugin draws from it works");
+  assert.equal(vd.plugin.manifest.name, "ApiProbe", "the rest of the manifest as it was");
+  assert.equal(vd.plugins.plugins[plugin.source].manifest.hash, sha(PROBE));
+  assert.equal(vd.plugins.plugins[plugin.source].manifest, vd.plugin.manifest, "one object for both");
 });
 
 test("settings and loader.config have the family's defaults; writes stay in memory and change nothing", async () => {

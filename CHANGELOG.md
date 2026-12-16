@@ -168,6 +168,9 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Vendetta plugins that show their build (`manifest.hash`, as Dislate,
+  PronounDB and Better Chat Gestures do) no longer fail when installed from a
+  manifest without a hash: the installed code's SHA-256 is used.
 - A Vendetta plugin with one patch that keeps failing is no longer turned off:
   Fushicho undoes that patch only (after 5 failures within a minute) and the
   plugin keeps running. It is turned off when 3 of its patches fail like that,

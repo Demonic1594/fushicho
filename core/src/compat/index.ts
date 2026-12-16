@@ -86,6 +86,21 @@ interface Defined {
   removed: boolean;
   /** The current or last run (guard.ts). */
   run: PluginRun | null;
+  /** The manifest plugins see (manifestOf), made once. */
+  shown?: any;
+}
+
+/**
+ * The manifest a plugin (and `plugins.plugins`) sees: its own, with `hash`
+ * filled in from the installed code's SHA-256 when the manifest has none, as
+ * plugins read `manifest.hash` for a "Build: …" line or to spot updates.
+ */
+function manifestOf(d: Defined): any {
+  if (d.shown) return d.shown;
+  const m: any = d.meta.manifest;
+  const shown = m && m.hash ? m : Object.assign({}, m, { hash: m.hash || d.meta.hash });
+  d.shown = shown;
+  return shown;
 }
 
 /** How long a start waits for an async onLoad before it counts as started (it keeps running). */
@@ -314,7 +329,7 @@ export function createCompat(deps: CompatDeps) {
     defs.forEach(function (d) {
       if (d.removed) return;
       const info = infos.filter(function (p) { return p.id === d.meta.id; })[0];
-      out[d.meta.source] = { id: d.meta.source, manifest: d.meta.manifest, enabled: !!(info && info.enabled), update: false, js: "" };
+      out[d.meta.source] = { id: d.meta.source, manifest: manifestOf(d), enabled: !!(info && info.enabled), update: false, js: "" };
     });
     return out;
   }
@@ -413,7 +428,7 @@ export function createCompat(deps: CompatDeps) {
     Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
     o.patcher = Object.freeze(createVdPatcher(api.patcher, run));
     o.commands = Object.freeze(guardedCommands(createCommands(eager, api.patcher, plog, uiParts.showToast), run));
-    o.plugin = Object.freeze({ id: d.meta.source, manifest: d.meta.manifest, storage: storage });
+    o.plugin = Object.freeze({ id: d.meta.source, manifest: manifestOf(d), storage: storage });
     o.logger = Object.freeze({
       log: plog.info, info: plog.info, warn: plog.warn, error: plog.error,
       verbose: plog.debug, trace: plog.debug, time: plog.debug,
