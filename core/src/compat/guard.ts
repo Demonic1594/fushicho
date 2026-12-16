@@ -10,8 +10,10 @@ import { errorMessage, later } from "../util";
  *
  *  - callback failures: a patch callback, timer or command of the plugin that
  *    throws is logged once per place, counted, and Discord carries on as if it
- *    were not there (patcher.ts). Too many failures in a short time stop the
- *    plugin and turn it off (`trip`).
+ *    were not there (patcher.ts). A patch whose callback keeps failing is
+ *    undone on its own and the plugin keeps running; several distinct patches
+ *    failing, or its timers, Flux handlers and commands failing too often,
+ *    stop the plugin and turn it off (`trip`).
  *  - leaks: Flux subscriptions and interceptors it added, timers it started
  *    through the timer functions its wrapper file hands it, and globals it
  *    replaced while its code first ran are undone when it stops, also when it
@@ -25,9 +27,24 @@ import { errorMessage, later } from "../util";
  * function runs inside the plugin's `instead` callback.
  */
 
-/** How many callback failures within FAILURE_WINDOW_MS stop the plugin. */
+/**
+ * How many failures within FAILURE_WINDOW_MS count as repeated: for one
+ * patch, it is undone; for the plugin's timers, Flux handlers and commands
+ * together, the plugin is stopped.
+ */
 export const FAILURE_LIMIT = 5;
 export const FAILURE_WINDOW_MS = 60000;
+/**
+ * How many distinct patches failing stop the whole plugin: that many patches
+ * undone this run, or that many patches failing within FAILURE_WINDOW_MS with
+ * FAILURE_LIMIT failures or more among them.
+ */
+export const FAILED_PATCH_LIMIT = 3;
+
+/** What patcher.ts hands the guard for a failing patch, so the guard can undo just that one. */
+export interface PatchRef {
+  unpatch: (() => boolean) | null;
+}
 
 export interface RunHealth {
   id: string;
@@ -42,6 +59,8 @@ export interface RunHealth {
   errors: number;
   /** The first message of the last failure, if any. */
   lastError: string | null;
+  /** Patches Fushicho undid this run because their callback kept failing ("before callback on add"). */
+  undone: string[];
   /** What Fushicho cleaned up after it at its last stop. */
   cleaned: { patches: number; flux: number; timers: number; globals: number } | null;
 }
@@ -74,8 +93,11 @@ export interface CallbackGuard {
   leave(previous: any): void;
   /** While Discord's own code runs inside a callback: no plugin is current. */
   suspend(): any;
-  /** A callback threw; `first` is true the first time for that patch. */
-  failed(error: unknown, where: string, first: boolean): void;
+  /**
+   * A callback threw; `first` is true the first time for that place. `patch`
+   * is given for a patch callback: repeated failures undo only that patch.
+   */
+  failed(error: unknown, where: string, first: boolean, patch?: PatchRef): void;
   /** A patch was made (+1) or undone by the plugin (-1). */
   count(delta: number): void;
 }
@@ -135,7 +157,7 @@ export function sharedGuard(log: Logger): CallbackGuard {
     enter: function () { const p = current; current = NO_PLUGIN; return p; },
     leave: function (p) { current = p; },
     suspend: function () { const p = current; current = null; return p; },
-    failed: function (e, where, first) {
+    failed: function (e, where, first, _patch) {
       if (first) log.error("a patch made through the shared vendetta.patcher failed in its " + where + "; Discord's own code ran instead:", e);
     },
     count: function () {},
@@ -236,6 +258,10 @@ export function createGuard(host: GuardHost) {
     let lastError: string | null = null;
     let cleaned: RunHealth["cleaned"] = null;
     const recent: number[] = [];
+    // Patch failures: times per patch, and (time, patch) for the plugin-wide check.
+    const patchTimes = new Map<PatchRef, number[]>();
+    const patchRecent: Array<{ at: number; patch: PatchRef }> = [];
+    const undone: string[] = [];
     const timeouts = new Set<unknown>();
     const intervals = new Set<unknown>();
     let globalsBefore: Map<string, unknown> | null = null;
@@ -247,15 +273,54 @@ export function createGuard(host: GuardHost) {
       return G[which];
     }
 
-    function trip(): void {
+    function trip(why: string): void {
       if (tripped) return;
       tripped = true;
       alive = false;
-      const message = "Turned off: its code failed " + FAILURE_LIMIT + " times within " + (FAILURE_WINDOW_MS / 1000) + " s (last: " + (lastError || "unknown error") +
+      const message = "Turned off: " + why + " (last: " + (lastError || "unknown error") +
         "). Fushicho undid its patches; turn it on to try again.";
       log.error("vendetta plugin " + name + ": " + message);
       // Not from inside Discord's call that just failed.
       later(function () { host.trip(id, message); }, 0);
+    }
+
+    // One patch's callback failed: undo that patch after repeated failures;
+    // stop the plugin only when several distinct patches fail.
+    function patchFailed(patch: PatchRef, where: string, now: number): void {
+      let times = patchTimes.get(patch);
+      if (!times) {
+        times = [];
+        patchTimes.set(patch, times);
+      }
+      times.push(now);
+      while (times.length && now - times[0] > FAILURE_WINDOW_MS) times.shift();
+      patchRecent.push({ at: now, patch: patch });
+      while (patchRecent.length && now - patchRecent[0].at > FAILURE_WINDOW_MS) patchRecent.shift();
+      if (times.length >= FAILURE_LIMIT) {
+        patchTimes.delete(patch);
+        undone.push(where);
+        let ok = false;
+        try {
+          if (patch.unpatch) {
+            patch.unpatch();
+            ok = true;
+          }
+        } catch (err) {
+          log.warn("vendetta plugin " + name + ": undoing its " + where + " failed:", errorMessage(err));
+        }
+        log.error("vendetta plugin " + name + ": its " + where + " failed " + FAILURE_LIMIT + " times within " + (FAILURE_WINDOW_MS / 1000) + " s; " +
+          (ok ? "Fushicho undid that patch (Discord's own code runs there now)" : "that patch couldn't be undone") +
+          "; the plugin keeps running (" + undone.length + " of " + FAILED_PATCH_LIMIT + " patches undone before it is turned off)");
+      }
+      if (undone.length >= FAILED_PATCH_LIMIT) {
+        trip(undone.length + " of its patches kept failing and were undone");
+        return;
+      }
+      const distinct = new Set<PatchRef>();
+      for (let i = 0; i < patchRecent.length; i++) distinct.add(patchRecent[i].patch);
+      if (distinct.size >= FAILED_PATCH_LIMIT && patchRecent.length >= FAILURE_LIMIT) {
+        trip(distinct.size + " of its patches failed " + patchRecent.length + " times within " + (FAILURE_WINDOW_MS / 1000) + " s");
+      }
     }
 
     const run: Run = {
@@ -267,7 +332,7 @@ export function createGuard(host: GuardHost) {
       enter: function () { const p = current; current = run; return p; },
       leave: function (p) { current = p; },
       suspend: function () { const p = current; current = null; return p; },
-      failed: function (e, where, first) {
+      failed: function (e, where, first, patch) {
         errors++;
         lastError = errorMessage(e);
         if (first) log.error("vendetta plugin " + name + ": its " + where + " failed; Discord's own code ran instead (logged once per place):", e);
@@ -280,9 +345,13 @@ export function createGuard(host: GuardHost) {
         }
         if (!alive) return;
         const now = clock();
+        if (patch) {
+          patchFailed(patch, where, now);
+          return;
+        }
         recent.push(now);
         while (recent.length && now - recent[0] > FAILURE_WINDOW_MS) recent.shift();
-        if (recent.length >= FAILURE_LIMIT) trip();
+        if (recent.length >= FAILURE_LIMIT) trip("its code failed " + FAILURE_LIMIT + " times within " + (FAILURE_WINDOW_MS / 1000) + " s");
       },
       count: function (delta) {
         patches += delta;
@@ -399,6 +468,8 @@ export function createGuard(host: GuardHost) {
         alive = false;
         if (state !== "failed") state = "stopped";
         patches = 0;
+        patchTimes.clear();
+        patchRecent.length = 0;
         // Flux subscriptions and interceptors.
         if (run.flux.length && fluxObj) {
           const list = run.flux.splice(0);
@@ -464,7 +535,7 @@ export function createGuard(host: GuardHost) {
       },
       health: function () {
         return {
-          id: id, name: name, state: state, startMs: startMs, patches: patches, errors: errors, lastError: lastError,
+          id: id, name: name, state: state, startMs: startMs, patches: patches, errors: errors, lastError: lastError, undone: undone.slice(),
           cleaned: cleaned ? { patches: cleaned.patches, flux: cleaned.flux, timers: cleaned.timers, globals: cleaned.globals } : null,
         };
       },

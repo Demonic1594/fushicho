@@ -341,9 +341,13 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   throw: `before` returns a copy of the arguments taken before it ran, `after` returns undefined,
   `instead` returns the original's result if it was called, else calls it; an error that came out of
   the original is rethrown, a thenable is ignored. Failures are logged on the first per patch and
-  counted; `FAILURE_LIMIT` (5) within `FAILURE_WINDOW_MS` (60 s, `metro.clock()`) marks the run dead
-  (callbacks pass through at once) and, from a timer, turns the plugin off with
-  `plugins.setEnabled(id, false)` and `setError`. Flux: the guard patches the real dispatcher's
+  counted. A patch callback's failure passes its holder (`PatchRef`) to the guard: `FAILURE_LIMIT`
+  (5) failures of one patch within `FAILURE_WINDOW_MS` (60 s, `metro.clock()`) unpatch that patch
+  alone (listed in `health().undone`). The run is marked dead (callbacks pass through at once) and,
+  from a timer, the plugin turned off with `plugins.setEnabled(id, false)` and `setError` when
+  `FAILED_PATCH_LIMIT` (3) patches were undone, when that many distinct patches fail with
+  `FAILURE_LIMIT` failures or more within the window, or when other callbacks (timers, Flux
+  handlers, commands) fail `FAILURE_LIMIT` times within the window. Flux: the guard patches the real dispatcher's
   `subscribe`/`unsubscribe` (before-hooks; the plugin's handler is swapped for a containing wrapper,
   which `unsubscribe` maps back) and `addInterceptor` (after-hook), owner `vendetta guard`, never
   undone. The dispatcher is looked up only among started modules (Fushicho's own finder, never

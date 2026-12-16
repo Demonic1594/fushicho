@@ -71,7 +71,7 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
     if (isSuspense(e)) return;
     const first = !holder.logged;
     holder.logged = true;
-    guard.failed(e, describe(kind, name), first);
+    guard.failed(e, describe(kind, name), first, holder);
   }
   // The unpatch handed to the plugin: true the first time, like spitroast's.
   function counted(holder: Holder, inner: Unpatch): Unpatch {

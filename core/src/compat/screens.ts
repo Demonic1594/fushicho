@@ -46,6 +46,9 @@ export function healthText(h: RunHealth): string {
   else if (h.startMs !== null) parts.push("Started in " + h.startMs + " ms");
   if (h.state === "running" || h.state === "starting") parts.push(count(h.patches, "patch", "patches"));
   parts.push(h.errors ? count(h.errors, "error", "errors") + " (contained; last: " + h.lastError + ")" : "No errors");
+  if (h.undone && h.undone.length) {
+    parts.push("Undid " + count(h.undone.length, "patch", "patches") + " that kept failing (" + h.undone.join(", ") + ")");
+  }
   const c = h.cleaned;
   if (c && (h.state === "stopped" || h.state === "failed")) {
     const left = c.patches + c.flux + c.timers + c.globals;

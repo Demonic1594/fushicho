@@ -146,17 +146,89 @@ test("a failing callback never breaks Discord's call: before, after and instead 
   assert.equal(one(w).hookErrors, 4, "counted on its row");
   assert.equal(one(w).running, true, "4 failures: still running");
 
-  // The fifth failure within a minute stops it and turns it off.
+  // A fifth failure within a minute, with several distinct patches failing, stops it and turns it off.
   assert.equal(m.add(1, 2), 3);
   assert.equal(countLogs(w, /before callback on add failed/), 1, "logged once per patch");
   await pump(w, 2);
   const info = one(w);
   assert.equal(info.running, false);
   assert.equal(info.enabled, false, "turned off");
-  assert.match(info.error, /Turned off: its code failed 5 times within 60 s \(last: before boom\)/);
+  assert.match(info.error, /Turned off: 4 of its patches failed 5 times within 60 s \(last: before boom\)/);
   assert.equal(m.sub(5, 1), 4);
   assert.equal(w.T.subCalls, 2, "its patches are gone");
   assert.equal(w.fushicho.ready, true);
+});
+
+test("one patch that keeps failing is undone on its own; the plugin and its other patches keep running", async () => {
+  const code = `(function (metro, patcher) {
+    var calc = metro.findByProps("vdCalc");
+    return { onLoad: function () {
+      patcher.after("add", calc, function () { throw new Error("add boom"); });
+      patcher.after("mul", calc, function (a, r) { return r * 10; });
+    } };
+  })(vendetta.metro, vendetta.patcher)`;
+  const { file, text } = await install(code, "OneBad", "onebad");
+  const w = await startWith({ [file]: text });
+  const m = w.run(`__r(220)`);
+  for (let i = 0; i < 4; i++) assert.equal(m.add(1, 2), 3);
+  assert.equal(w.fushicho.vendetta.health(one(w).id).patches, 2);
+  assert.equal(m.add(1, 2), 3, "the fifth failure: Discord's result");
+  await pump(w, 2);
+  assert.equal(one(w).running, true, "still running");
+  assert.equal(one(w).enabled, true);
+  const h = w.fushicho.vendetta.health(one(w).id);
+  assert.equal(h.patches, 1, "only the failing patch is gone");
+  assert.deepEqual(plain(h.undone), ["after callback on add"]);
+  assert.ok(w.hasLog(/vendetta plugin OneBad: its after callback on add failed 5 times within 60 s; Fushicho undid that patch .*the plugin keeps running \(1 of 3 patches undone/));
+  // the undone patch no longer runs (no new errors); the other one still works
+  for (let i = 0; i < 10; i++) assert.equal(m.add(1, 2), 3);
+  assert.equal(w.fushicho.vendetta.health(one(w).id).errors, 5);
+  assert.equal(m.mul(2, 3), 60);
+  // the page's row and the boot line say so
+  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`).FUSHICHO_SETTINGS.screen.getComponent();
+  const page = mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: "plugin:" + one(w).id } } }), w.T);
+  assert.ok(labelsOf(page.tree).some((l) => /1 patch · 5 errors .* · Undid 1 patch that kept failing \(after callback on add\)$/.test(l)), labelsOf(page.tree).join(" | "));
+  w.tick(10000);
+  await w.settle();
+  assert.ok(w.hasLog(/vendetta plugins: OneBad: running, started in \d+ ms, 1 patch, 5 errors, 1 failing patch undone/));
+  // and the stop line
+  w.fushicho.plugins.setEnabled(one(w).id, false);
+  await pump(w, 2);
+  assert.ok(w.hasLog(/OneBad stopped after \d+ s; Fushicho undid what it left: 1 patch; 5 callback errors this run .*; 1 patch undone earlier after repeated failures \(after callback on add\)/));
+});
+
+test("three patches that each keep failing turn the plugin off", async () => {
+  const code = `(function (metro, patcher) {
+    var calc = metro.findByProps("vdCalc");
+    return { onLoad: function () {
+      ["add", "mul", "sub"].forEach(function (k) { patcher.after(k, calc, function () { throw new Error(k + " boom"); }); });
+    } };
+  })(vendetta.metro, vendetta.patcher)`;
+  const { file, text } = await install(code, "ThreeBad", "threebad");
+  // spread out so no minute holds failures of three patches: only each patch's own count matters
+  const w = await startWith({ [file]: text }, {}, { before: (w0) => w0.run(`globalThis.nativePerformanceNow = function () { return __test.now; };`) });
+  const m = w.run(`__r(220)`);
+  for (const k of ["add", "mul"]) {
+    for (let i = 0; i < 5; i++) m[k](4, 2);
+    w.tick(61000);
+    await w.settle();
+  }
+  assert.equal(one(w).running, true);
+  assert.deepEqual(plain(w.fushicho.vendetta.health(one(w).id).undone), ["after callback on add", "after callback on mul"]);
+  for (let i = 0; i < 5; i++) m.sub(4, 2);
+  await pump(w, 2);
+  assert.equal(one(w).running, false);
+  assert.equal(one(w).enabled, false);
+  assert.match(one(w).error, /Turned off: 3 of its patches kept failing and were undone \(last: sub boom\)/);
+});
+
+test("a timer that keeps failing still turns the plugin off after 5 failures", async () => {
+  const code = `({ onLoad: function () { setInterval(function () { throw new Error("tick boom"); }, 100); } })`;
+  const { file, text } = await install(code, "BadTimer", "badtimer");
+  const w = await startWith({ [file]: text });
+  await pump(w, 8, 100);
+  assert.equal(one(w).running, false);
+  assert.match(one(w).error, /Turned off: its code failed 5 times within 60 s \(last: tick boom\)/);
 });
 
 test("failures spread out over more than a minute don't stop the plugin", async () => {

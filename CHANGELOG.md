@@ -168,6 +168,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- A Vendetta plugin with one patch that keeps failing is no longer turned off:
+  Fushicho undoes that patch only (after 5 failures within a minute) and the
+  plugin keeps running. It is turned off when 3 of its patches fail like that,
+  or several different patches fail often within a minute. Its page and the
+  log say which patch was undone. Log lines now say "patches", not "patchs".
 - Vendetta plugins that find links in text (Clean URLs, Song Spotlight, Monet
   Theme) no longer take the `||` of a spoiler, a quote, a bracket or a `*`
   after a link as part of it: `HTTP_REGEX_MULTI` allows only the characters

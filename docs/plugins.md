@@ -489,10 +489,18 @@ row) and in `logs/loader.log`.
   This also covers a patched component's render: the component draws what
   Discord would have drawn. Plugin settings pages render inside an error
   boundary that shows the error in place of the page.
-- **Too many failures.** When a plugin's callbacks, timers, Flux handlers or
-  commands fail **5 times within 60 seconds**, Fushicho stops it, turns it off
-  and shows "Turned off: its code failed 5 times …" with the last error. Turn
-  it on to try again. Failures spread out over a longer time only count.
+- **A patch that keeps failing.** When one patch's callback fails **5 times
+  within 60 seconds**, Fushicho undoes that patch only: Discord's own code runs
+  there from then on, and the plugin and its other patches keep running. The
+  log says which patch ("its after callback on add failed 5 times …; Fushicho
+  undid that patch"), and the plugin's **This session** row lists it ("Undid 1
+  patch that kept failing (…)").
+- **Too many failures.** Fushicho stops the plugin, turns it off and shows
+  "Turned off: …" with the reason and the last error when **3 of its patches**
+  have been undone this way, when **3 or more different patches** fail **5
+  times or more within 60 seconds** between them, or when its timers, Flux
+  handlers and commands fail **5 times within 60 seconds**. Turn it on to try
+  again. Failures spread out over a longer time only count.
 - **Starting.** If the plugin's code throws at its top level, or `onLoad`
   throws or its promise rejects, the start fails: `onUnload` is called,
   everything the plugin set up is undone (patches, commands, settings page,
@@ -528,8 +536,8 @@ row) and in `logs/loader.log`.
 - **Health.** Each start logs "vendetta plugin X started in N ms (P patches, …
   finds, …)", each stop "X stopped after N s; Fushicho undid what it left:
   …", and when Discord has booted one line lists every Vendetta plugin
-  (running, start time, patches, errors). The plugin's page shows the same as
-  **This session**.
+  (running, start time, patches, errors, failing patches undone). The
+  plugin's page shows the same as **This session**.
 
 ### What works
 

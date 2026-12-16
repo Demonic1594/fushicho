@@ -517,7 +517,7 @@ export function createCompat(deps: CompatDeps) {
   }
 
   function plural(n: number, word: string): string {
-    return n + " " + word + (n === 1 ? "" : "s");
+    return n + " " + word + (n === 1 ? "" : /(?:ch|sh|s|x)$/.test(word) ? "es" : "s");
   }
 
   // Undoes what the plugin left behind and logs its health line (runs last when its scope is disposed).
@@ -537,7 +537,8 @@ export function createCompat(deps: CompatDeps) {
     if (c.globals) left.push(plural(c.globals, "global"));
     log.info("vendetta plugin " + d.meta.manifest.name + " stopped after " + Math.round(ranFor / 1000) + " s" +
       (left.length ? "; Fushicho undid what it left: " + left.join(", ") : "") +
-      (h.errors ? "; " + plural(h.errors, "callback error") + " this run (last: " + h.lastError + ")" : ""));
+      (h.errors ? "; " + plural(h.errors, "callback error") + " this run (last: " + h.lastError + ")" : "") +
+      (h.undone.length ? "; " + plural(h.undone.length, "patch") + " undone earlier after repeated failures (" + h.undone.join(", ") + ")" : ""));
   }
 
   // Saves wait for a quiet moment (storage.ts), up to seconds for a big
@@ -823,6 +824,7 @@ export function createCompat(deps: CompatDeps) {
       else if (info && info.running && h) {
         line += h.startMs === null ? "still starting" : "running, started in " + h.startMs + " ms";
         line += ", " + plural(h.patches, "patch") + ", " + plural(h.errors, "error");
+        if (h.undone.length) line += ", " + plural(h.undone.length, "failing patch") + " undone";
       } else if (info && !info.enabled) line += "off";
       else line += "not running";
       parts.push(line);
