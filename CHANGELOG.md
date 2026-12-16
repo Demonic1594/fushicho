@@ -175,6 +175,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
   (React Native networking or OkHttp), so `noTrack` can be pointed at the
   right one.
 
+- JavaScript tweak `rejections` (on by default, log only): async errors that
+  nobody handled now show in Fushicho's log once each, with the plugin they
+  came from when its file is in the error's stack. A plugin that produces many
+  of them at once is reported once as flooding instead of filling the log.
+
 ### Changed
 
 - The core file is about 30% smaller (469 KB to 328 KB): it is now built

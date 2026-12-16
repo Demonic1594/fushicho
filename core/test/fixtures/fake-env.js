@@ -39,6 +39,22 @@
     T.logs.push({ text: String(text), level: level });
   };
 
+  // Hermes' promise rejection tracker (options.hermesTracker), unless the engine has a real one.
+  // Turning it on records the options and sets two hooks on Promise, as Hermes' does.
+  T.rejectionTracker = null;
+  T.trackerCalls = 0;
+  if (T.options.hermesTracker && typeof g.HermesInternal === "undefined") {
+    g.HermesInternal = {
+      hasPromise: function () { return T.options.hermesTracker !== "polyfill"; },
+      enablePromiseRejectionTracker: function (opts) {
+        T.trackerCalls++;
+        T.rejectionTracker = opts;
+        g.Promise.__fakeOnHandle = function () {};
+        g.Promise.__fakeOnReject = function () {};
+      },
+    };
+  }
+
   // ------------------------------------------------------------- timers
   var nextTimerId = 1;
   function fakeSetTimeout(fn, ms) {

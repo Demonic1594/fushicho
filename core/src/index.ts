@@ -24,6 +24,7 @@ import { createTweaks } from "./tweaks/index";
 import { createNativeTweaks } from "./tweaks/native";
 import { createNoTrack } from "./tweaks/noTrack";
 import { createQuietStartup } from "./tweaks/quietStartup";
+import { createRejections } from "./tweaks/rejections";
 import { createSentryOff } from "./tweaks/sentryOff";
 import { createStartNotice } from "./tweaks/startNotice";
 import { createStartupTimings } from "./tweaks/startupTimings";
@@ -221,6 +222,8 @@ function main(): void {
   tweaks.register(createCrashLog({ onModuleError: metroInternals.onModuleError, discordVersion: discordVersion }));
   // A crash of Discord's JavaScript: a reload is enough when Discord can't reopen by itself.
   tweaks.register(createCrashRecover({ metro: metro, restart: function () { restart("js"); } }));
+  // Async errors nobody handled, named by plugin file; on before Discord's bundle runs.
+  tweaks.register(createRejections({ plugins: function () { return plugins.api.list(); } }));
   tweaks.register(createStartupTimings({
     loaderStartedAt: native.startedAt,
     coreStartedAt: coreStartedAt,

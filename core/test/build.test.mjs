@@ -215,6 +215,33 @@ for (const location of ["legacy", "proxy"]) {
   });
 }
 
+// Hermes' own rejection tracker, turned on by the rejections tweak before the bundle runs.
+test("Hermes shell: an unhandled promise rejection reaches the core's log once, by Hermes' own tracker", { skip: hermes ? false : "set HERMES_BIN to run" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "fushicho-hermes-"));
+  const file = join(dir, "rejection.js");
+  writeFileSync(file, [
+    "globalThis.__testOptions = {};",
+    readFileSync(join(coreRoot, "test", "fixtures", "fake-env.js"), "utf8"),
+    "globalThis.__fushicho_native = " + JSON.stringify(DEFAULT_NATIVE) + ";",
+    readFileSync(distPath, "utf8"),
+    "(0, eval)(" + JSON.stringify(makeBundle({})) + ");",
+    `__test.tick(0);
+     Promise.reject(new Error("smoke rejection"));
+     Promise.reject(new TypeError("handled later")).then(undefined, function () {});
+     Promise.resolve().then(function () {
+       __test.tick(11000);
+       print(JSON.stringify({
+         lines: __test.logs.filter(function (l) { return /unhandled promise rejection/.test(l.text); }).map(function (l) { return l.text.split("\\n")[0]; }),
+         state: fushicho.tweaks.list().filter(function (t) { return t.id === "rejections"; })[0].found,
+       }));
+     });`,
+  ].join("\n;\n"));
+  const out = execFileSync(hermes, ["-w", file], { encoding: "utf8" });
+  const result = JSON.parse(out.trim().split("\n").pop());
+  assert.deepEqual(result.state, ["rejection tracker"]);
+  assert.deepEqual(result.lines, ["[Fushicho:tweak:rejections] unhandled promise rejection: Error: smoke rejection"]);
+});
+
 test("hermesc compiles dist/fushicho.js to bytecode", { skip: hermesc ? false : "set HERMESC_BIN to run" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "fushicho-hermesc-"));
   execFileSync(hermesc, ["-emit-binary", "-out", join(dir, "fushicho.hbc"), distPath], { encoding: "utf8" });

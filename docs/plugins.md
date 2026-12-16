@@ -388,6 +388,10 @@ Tips:
 - Log what you found before patching (`api.log.info(Object.keys(mod))`).
 - A plugin that throws in `start` shows up in `fushicho.plugins.list()` with
   `running: false` and an `error` message.
+- An async error nobody catches (a rejected promise without `.catch`) is
+  logged as `unhandled promise rejection in plugin <name> (<file>)` with its
+  stack, by the `rejections` tweak. A plugin that produces 20 of them within
+  10 seconds is logged once as flooding and then only counted.
 - If Discord fails to finish starting twice in a row, the third start is in
   safe mode, with plugins off for that start. Fix or remove the plugin file
   before Discord starts normally again.
