@@ -49,6 +49,25 @@ In a *before* hook, once per React instance, it runs these scripts, then lets Di
    (or `home/dev/fushicho.js` if `config.devCore` is true, for local testing)
 3. every `home/plugins/*.js`, sorted by file name
 
+The core file is built minified without renaming (`core/scripts/build-options.mjs`): only
+whitespace and comments go, so every function keeps its name in Hermes stack traces and in
+`fn.name`. esbuild's syntax minifier and identifier renaming are left out on purpose (the first
+drops names of function expressions, the second turns stack traces into one-letter names, and
+`keepNames` would add about 1100 helper calls at run time). `node core/bench/startup.mjs`
+(`HERMES=<hermes CLI>` for Hermes) builds the three variants and times loading each with a fake
+environment. Hermes 0.12 CLI on a PC, median of 31 runs, core only:
+
+| | bytes | gzip | node | Hermes (eager) | Hermes `-lazy` |
+|---|---|---|---|---|---|
+| as written | 469 072 | 110 461 | 12 ms | 291 ms | 45 ms |
+| minified, names kept (shipped) | 328 301 | 95 051 | 12 ms | 290 ms | 45 ms |
+| fully minified, `keepNames` | 270 099 | 91 340 | 13 ms | 318 ms | 49 ms |
+
+The file is 30% smaller (less to extract and read on each start), but parse and compile time
+doesn't change measurably: Hermes' cost is compiling the code, not reading its text. Compiled to
+bytecode with the matching `hermesc`, the same core loads in about 3 ms; that is the next step
+(not done yet: the loader would have to match Discord's exact bytecode version and keep the plain file as a fallback).
+
 In safe mode (`config.safeMode` true, reason `"user"`; crash-loop safe mode, or an unreadable `config.json`, from section 5) the
 loader runs `native.js` and the **packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
 off, so the user can still open the Fushicho settings and switch safe mode off. Native tweaks still apply in user safe mode;

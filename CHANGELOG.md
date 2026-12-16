@@ -175,6 +175,12 @@ on Android 17; the core runs inside Discord (its start notice shows).
   (React Native networking or OkHttp), so `noTrack` can be pointed at the
   right one.
 
+### Changed
+
+- The core file is about 30% smaller (469 KB to 328 KB): it is now built
+  without spaces and comments. Nothing is renamed, so errors in the log still
+  name the functions they came from.
+
 ### Fixed
 
 - Vendetta plugins: Discord message and channel links (FirstMessage and the

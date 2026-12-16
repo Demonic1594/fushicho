@@ -4,20 +4,68 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import * as acorn from "acorn";
 import { checkHermesSyntax } from "../scripts/check-syntax.mjs";
 import { makeBundle } from "./helpers/bundle.mjs";
-import { coreRoot, coreSource, DEFAULT_NATIVE, distPath, repoRoot } from "./helpers/harness.mjs";
+import { coreRoot, coreSource, createWorld, DEFAULT_NATIVE, distPath, repoRoot } from "./helpers/harness.mjs";
 
 test("dist/fushicho.js: one script, ES2016 syntax, no classes, no module syntax, no Node globals", () => {
   const code = coreSource();
   assert.deepEqual(checkHermesSyntax(code), []);
-  // Unminified on purpose (readable stack traces); a guard against accidental bloat, not a hard limit.
-  // About 420 KiB since the Vendetta layer gained its API coverage, guard and finder cache work.
-  assert.ok(code.length < 512 * 1024, "size " + code.length);
+  // Minified without renaming (scripts/build-options.mjs): a guard against accidental bloat, not a hard limit.
+  // About 310 KiB minified (460 KiB as written) since the Vendetta layer gained its API coverage.
+  assert.ok(code.length < 400 * 1024, "size " + code.length);
   assert.doesNotMatch(code, /\brequire\(["']/, "no CommonJS requires left");
   assert.doesNotMatch(code, /^\s*(import|export)\s/m, "no ES module syntax");
   assert.doesNotMatch(code, /\bprocess\.|\bBuffer\b|__dirname/, "no Node globals");
   assert.match(code, /Fushicho core 0\.1\.0/);
+});
+
+test("dist/fushicho.js is minified but keeps every name (stack traces and function names stay readable)", () => {
+  const code = coreSource();
+  // Whitespace is gone: the banner, then a few long lines.
+  assert.ok(code.split("\n").length < 200, "lines " + code.split("\n").length);
+  assert.match(code, /^\/\* Fushicho core 0\.1\.0 \*\/\n/);
+  // Identifiers are not renamed: functions and variables keep their source names.
+  for (const name of ["function createLogger(", "function createTweaks(", "function createMetro(", "function normalizeSource(", "function main("]) {
+    assert.ok(code.includes(name), "keeps " + name);
+  }
+  // No keepNames helper: names cost nothing at run time.
+  assert.doesNotMatch(code, /__name\(/);
+});
+
+test("every function in dist/fushicho.js has the same name as in the unminified build", async () => {
+  const { build } = await import("esbuild");
+  const { coreBuildOptions } = await import("../scripts/build-options.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "fushicho-names-"));
+  const plain = join(dir, "plain.js");
+  await build(coreBuildOptions(plain, "none"));
+  const names = (code) => {
+    const out = [];
+    (function walk(node) {
+      if (!node || typeof node.type !== "string") return;
+      if ((node.type === "FunctionDeclaration" || node.type === "FunctionExpression") && node.id) out.push(node.id.name);
+      for (const key of Object.keys(node)) {
+        const v = node[key];
+        if (Array.isArray(v)) v.forEach(walk);
+        else if (v && typeof v.type === "string") walk(v);
+      }
+    })(acorn.parse(code, { ecmaVersion: 2016, sourceType: "script" }));
+    return out;
+  };
+  const before = names(readFileSync(plain, "utf8"));
+  const after = names(coreSource());
+  assert.ok(before.length > 500, "functions " + before.length);
+  assert.deepEqual(after, before);
+});
+
+test("an error thrown inside the built core names the core's own function in its stack", () => {
+  const w = createWorld().loadCore();
+  const stack = w.run("(function () { try { fushicho.onReady(null); } catch (e) { return String(e.stack); } return ''; })()", "probe.js");
+  assert.match(stack, /onReady needs a function/);
+  assert.match(stack, /at (Object\.)?onReady \(fushicho\.js:/, stack);
+  // Function names read at run time stay too.
+  assert.equal(w.run("fushicho.app.info.name"), "info");
 });
 
 test("the syntax check rejects what Hermes can't run", () => {

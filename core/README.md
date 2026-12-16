@@ -34,7 +34,7 @@ Without these variables the five engine tests are reported as skipped.
 
 ## Hermes compatibility
 
-- esbuild bundles `src/index.ts` to one IIFE with target `es2016` and no minification.
+- esbuild bundles `src/index.ts` to one IIFE with target `es2016`, minified without renaming anything (only whitespace and comments go; `scripts/build-options.mjs`), so names in stack traces stay readable. `node bench/startup.mjs` compares the load time of the build variants.
 - `scripts/check-syntax.mjs` parses the output with acorn as ES2016 and rejects `class` and `with`. Older Hermes releases reject `class`, so the core uses function constructors instead.
 - The output is checked in two real engines: the Hermes 0.12 shell runs it end to end, and the Hermes V1 compiler compiles it.
 - One Hermes behaviour shapes the design: when a later script declares a top-level `var` that already exists on the global object as an accessor, Hermes replaces the accessor **without calling its setter** (V8 calls it). So the core cannot see Metro's `__METRO_GLOBAL_PREFIX__` being set. It traps `__d` and `__r` instead, which Metro assigns, and detects a non-empty prefix late (see Known limits).
