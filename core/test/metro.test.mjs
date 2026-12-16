@@ -58,6 +58,15 @@ test("unusual exports: primitives, null, throwing Proxy, the global object", () 
   assert.throws(() => m.find("not a function"), { name: "TypeError" });
 });
 
+test("a module whose exports throw on every read (hostile Proxy) is tracked without an error line", () => {
+  // Looking for Discord's import tracker reads a property of each module's exports; a
+  // throwing get trap used to escape and log "module tracking failed" at error level.
+  const w = booted();
+  assert.equal(w.logs(3).length, 0, w.logs(3).join("\n"));
+  assert.ok(!w.hasLog(/module tracking failed/));
+  assert.ok(w.fushicho.metro.moduleCount >= 17);
+});
+
 test("waitFor: immediate when loaded, lazy otherwise, once, cancellable", () => {
   const w = booted();
   const m = w.fushicho.metro;
