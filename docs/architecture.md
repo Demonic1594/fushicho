@@ -60,7 +60,9 @@ a crash-loop start skips them (section 7, start guard).
 globalThis.__fushicho_native = {
   loaderVersion: "0.1.0",
   config: { ...contents of home/config.json... },
-  discord: { versionName: "x", versionCode: 123 },
+  discord: { versionName: "x", versionCode: 123,
+             bundle: { key: "file:41234567:1765000000000", source: "file", path: "/data/.../index.android.bundle",
+                       size: 41234567, modified: 1765000000000, commit: null } | null },
   paths: { home: "/data/user/0/com.discord/files/fushicho", plugins: ".../plugins" },
   safeModeReason: null | "user" | "crash-loop" | "config-unreadable",
   bridge: { version: 1 },
@@ -85,6 +87,21 @@ globalThis.__fushicho_native = {
   was skipped for this start; `note` says why).
 - `found` / `missing`: target labels such as `"AppsFlyerLib.start ×3"` (×n = n overloads).
 - `note`: one line for the user, or null.
+
+`discord.bundle` says which JavaScript bundle Discord is loading into this React instance, since
+Discord can update its JavaScript over the air (OTA) without a new APK version. The loader records
+what React Native was asked to load (`source` `"file"` with its `path`, or `"assets"` with the
+asset URL, such as `assets://index.android.bundle`, for the APK's own bundle), the file's `size`
+in bytes and `modified` time in ms (null for assets), and the OTA `commit` when it can read it
+(Discord's `com.discord.bundle_updater.BundleUpdater.getExistingOtaCommit()`, hooked when the
+updater is created; Discord 357 is shrunk with R8, so this is probably renamed there and the commit
+is null; unverified). `key` is `ota:<commit>`, else `file:<size>:<modified>`, else
+`apk:<asset name>`, or null when nothing identifies it (logic in `logic/BundleIdentity.kt`). The
+whole object is null when the loader didn't see the load. `loader.log` has one line per injection,
+`bundle: file /data/.../index.android.bundle, 41234567 bytes, modified 1765000000000, OTA commit
+unknown (no com.discord.bundle_updater.BundleUpdater in this Discord); key file:41234567:1765000000000`.
+The core reads only `key` (`NativePayload.discord.bundleKey`), for the Vendetta finder cache
+(section 6). Idea from Valenced, which keys its caches on the version code plus the OTA commit.
 
 `startedAt` is the time the loader started in Discord's process, in the same milliseconds as
 JavaScript's `Date.now()` (`startupTimings` measures from it; null or missing means unknown).
@@ -401,10 +418,13 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   finders see only initialised modules and write nothing to the cache. Filters test the default
   export first when the module is an ES module. Results of keyed filters (`byProps`, `byName`, …;
   key = kind + JSON of the arguments, read-only on the filter) are cached in
-  `vendetta/metro-cache.json` as `{ v: 2, discord, modules, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
-  `discord` is the version name and code and `modules` the module count when the cache was
-  started, so another Discord version, format or bundle (same version, other module count)
-  replaces the file. A file without `modules` (older) is read and rewritten with it. Each entry
+  `vendetta/metro-cache.json` as `{ v: 2, discord, bundle, modules, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
+  `discord` is the version name and code, `bundle` the loader's key for Discord's JavaScript
+  bundle (`discord.bundle.key`, section 2; left out when unknown) and `modules` the module count
+  when the cache was started, so another Discord version, format or bundle (an over-the-air
+  update, or the same version with another module count) replaces the file. When the loader sends
+  a bundle key, a file with another key or none (written by an older Fushicho) is replaced; when it
+  sends none, the file is used as it is and keeps its key. A file without `modules` (older) is read and rewritten with it. Each entry
   is checked when the file is read: a damaged one is dropped on its own, a file that isn't JSON
   is replaced. A cached id is used only if Metro defined it and the filter still matches it;
   otherwise the walk runs again and the entry is corrected. A `none` entry answers a miss with

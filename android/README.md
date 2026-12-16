@@ -74,6 +74,8 @@ Order of work in Discord's main process (other processes are ignored):
 2. Hook `FileReaderModule.readAsDataURL` for the bridge (contract §4).
 3. Hook React Native's script loading. Before Discord's bundle loads into a React instance (once
    per instance), run `native.js`, the core and the plugins with the same `loadSynchronously` flag.
+   `native.js` says which bundle is loading (`discord.bundle`, its file's size and date or the OTA
+   commit), and `loader.log` gets a `bundle:` line.
 
 Every hook is wrapped: a failure is logged and Discord carries on as if Fushicho were not there.
 If no core is available, plugins are skipped too (they need `globalThis.fushicho`).

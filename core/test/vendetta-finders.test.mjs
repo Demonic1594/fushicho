@@ -69,7 +69,7 @@ async function started(store, options = {}) {
   const metro = makeMetro(options.table || TABLE, options.ids);
   metro.boot(options.boot ?? 0.5, 9);
   const log = memLog();
-  const eager = createEager(metro.defined, log, options.version || VERSION, store, () => options.force !== false);
+  const eager = createEager(metro.defined, log, options.version || VERSION, store, () => options.force !== false, options.bundle);
   await eager.ready();
   return { metro, eager, log };
 }
@@ -140,6 +140,44 @@ test("a miss is cached as 'none': the next start neither walks nor initialises a
   assert.equal(s.walks, 0);
   assert.equal(s.initialised, 0);
   assert.equal(s.tested, 0);
+});
+
+test("the cache file is keyed on Discord's JavaScript bundle when the loader knows it; old files are replaced", async (t) => {
+  const timers = fakeTimers();
+  t.after(() => timers.restore());
+  // A file written without a bundle key (an older Fushicho, or the loader didn't know it).
+  const old = memStore();
+  const unkeyed = await started(old);
+  run(unkeyed.eager);
+  unkeyed.eager.flushCache();
+  assert.equal(JSON.parse(old.text).bundle, undefined);
+  // Still readable without a key: used as it is.
+  const still = await started(memStore(old.text));
+  assert.ok(still.log.has(/module cache loaded/));
+  // With a key it is started anew, and the new file carries the key.
+  const store = memStore(old.text);
+  const a = await started(store, { bundle: "file:41:7" });
+  assert.ok(a.log.has(/module cache has no Discord bundle key/));
+  run(a.eager);
+  a.eager.flushCache();
+  assert.equal(JSON.parse(store.text).bundle, "file:41:7");
+  // Same key: used, no full search.
+  const same = await started(memStore(store.text), { bundle: "file:41:7" });
+  assert.ok(same.log.has(/module cache loaded/));
+  run(same.eager, CALLS.filter((c) => c.kind !== "fn"));
+  assert.equal(same.eager.stats().walks, 0);
+  // Another bundle with the same Discord version and module count (an OTA update): started anew.
+  const ota = await started(memStore(store.text), { bundle: "ota:abc" });
+  assert.ok(ota.log.has(/another Discord JavaScript bundle \(file:41:7, now ota:abc/));
+  run(ota.eager, CALLS.filter((c) => c.kind !== "fn"));
+  assert.ok(ota.eager.stats().walks > 0);
+  // Without a key this start, a keyed file is used and keeps its key when saved again.
+  const keyed = memStore(store.text);
+  const unknown = await started(keyed, { bundle: null });
+  assert.ok(unknown.log.has(/module cache loaded/));
+  unknown.eager.find(unknown.eager.filters.byProps("noModuleHasThisEither"));
+  unknown.eager.flushCache();
+  assert.equal(JSON.parse(keyed.text).bundle, "file:41:7");
 });
 
 test("the cache file is started anew for another Discord version or another module count, and when it's damaged", async (t) => {

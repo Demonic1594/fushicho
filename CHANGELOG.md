@@ -24,6 +24,12 @@ on Android 17; the core runs inside Discord (its start notice shows).
   the last one ended, and only a crash, a native crash or a freeze ("app not
   responding") counts. `loader.log` gets one `boot guard:` line with Android's
   answer. Older Android keeps the old rule.
+- The loader now tells Discord's side which JavaScript bundle Discord is loading
+  (`__fushicho_native.discord.bundle`: Discord's over-the-air update commit when
+  it can read it, otherwise the bundle file's size and date) and logs it in one
+  `bundle:` line. The Vendetta finder cache uses it, so when Discord updates its
+  JavaScript without a new app version the cache is rebuilt instead of pointing
+  at the wrong modules. Caches from before are read and then replaced once.
 
 - On Android 12 and newer the loader passes the phone's Material You colours
   (the system accent and neutral palettes) to Discord's side as

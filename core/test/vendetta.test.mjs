@@ -489,6 +489,21 @@ test("finder results are cached per Discord version: hits skip the search, stale
   await w3.settle();
   assert.equal(JSON.parse(w3.T.fs["vendetta/metro-cache.json"]).discord, "301.0 (301000)");
 
+  // an over-the-air update: same Discord version, another bundle key from the loader
+  const withBundle = (key) => ({ ...DEFAULT_NATIVE, discord: { ...DEFAULT_NATIVE.discord, bundle: { key: key, source: "file", path: "/x/index.android.bundle", size: 1, modified: 2, commit: null } } });
+  const w5 = await startWith({ [file]: text }, { "vendetta/metro-cache.json": JSON.stringify(cache) }, { native: withBundle("file:1:2") });
+  assert.ok(w5.hasLog(/module cache has no Discord bundle key \(made by an older Fushicho\); starting a new one/), "an old file is replaced");
+  w5.tick(2500);
+  await w5.settle();
+  const keyed = JSON.parse(w5.T.fs["vendetta/metro-cache.json"]);
+  assert.equal(keyed.bundle, "file:1:2");
+  const w6 = await startWith({ [file]: text }, { "vendetta/metro-cache.json": JSON.stringify(keyed) }, { native: withBundle("file:1:2") });
+  assert.ok(w6.hasLog(/module cache loaded/));
+  assert.equal(w6.fushicho.vendetta.stats().walks, 0, "same bundle: the cache is used");
+  const w7 = await startWith({ [file]: text }, { "vendetta/metro-cache.json": JSON.stringify(keyed) }, { native: withBundle("ota:c0ffee") });
+  assert.ok(w7.hasLog(/module cache is for another Discord JavaScript bundle \(file:1:2, now ota:c0ffee; an over-the-air update\)/));
+  assert.equal(w7.fushicho.vendetta.stats().cacheHits, 0);
+
   // a stale entry (the module moved) misses and is searched again
   const stale = JSON.parse(JSON.stringify(cache));
   for (const k of Object.keys(stale.keys)) if (stale.keys[k].id === 200) stale.keys[k] = { id: 202 };

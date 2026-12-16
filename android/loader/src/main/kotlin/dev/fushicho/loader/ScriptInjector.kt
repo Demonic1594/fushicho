@@ -56,6 +56,7 @@ class ScriptInjector(private val prepare: () -> List<ScriptPlan.Script>) {
                     val instance = param.thisObject ?: return@before
                     if (!tracker.claim(instance)) return@before
                     ReactReload.remember(InjectionTracker.instanceKey(instance))
+                    noteBundle(target.name == "loadScriptFromFile", param.args)
                     val sync = param.args.getOrNull(2) as? Boolean ?: true
                     runScripts { path -> XposedBridge.invokeOriginalMethod(fromFile, instance, arrayOf<Any?>(path, path, sync)) }
                 } || any
@@ -90,10 +91,16 @@ class ScriptInjector(private val prepare: () -> List<ScriptPlan.Script>) {
                 if (!tracker.claim(instance)) return@before
                 ReactReload.remember(instance)
                 Logger.i("Discord's bundle is loading (${target.name}); running Fushicho's scripts first")
+                noteBundle(target.name == "loadJSBundleFromFile", param.args)
                 runScripts { path -> XposedBridge.invokeOriginalMethod(fromFile, instance, arrayOf<Any?>(path, path)) }
             } || any
         }
         return any
+    }
+
+    /** Tells [DiscordBundle] what is being loaded: a file path (first argument) or an asset URL (second). */
+    private fun noteBundle(fromFile: Boolean, args: Array<Any?>) {
+        DiscordBundle.loading(fromFile, args.getOrNull(if (fromFile) 0 else 1))
     }
 
     private fun runScripts(load: (String) -> Unit) {

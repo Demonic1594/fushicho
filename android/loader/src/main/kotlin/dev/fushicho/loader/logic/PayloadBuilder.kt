@@ -15,6 +15,8 @@ object PayloadBuilder {
         safeModeReason: String?,
         /** [TweakReport.payload] of the native tweaks' outcomes. */
         nativeTweaks: Map<String, Any?> = emptyMap(),
+        /** [BundleIdentity.payload] of the JavaScript bundle Discord is loading, or null when unknown. */
+        bundle: Map<String, Any?>? = null,
         /** `System.currentTimeMillis()` when the loader started in Discord's process (`Date.now()` in JS). */
         startedAt: Long? = null,
         /** [SystemColors.read] output, or null to leave `syscolors` out (before Android 12, or it failed). */
@@ -23,7 +25,7 @@ object PayloadBuilder {
         val payload = linkedMapOf<String, Any?>(
             "loaderVersion" to loaderVersion,
             "config" to config,
-            "discord" to linkedMapOf("versionName" to versionName, "versionCode" to versionCode),
+            "discord" to linkedMapOf("versionName" to versionName, "versionCode" to versionCode, "bundle" to bundle),
             "paths" to linkedMapOf("home" to homePath, "plugins" to pluginsPath),
             "safeModeReason" to safeModeReason,
             "bridge" to linkedMapOf("version" to bridgeVersion),

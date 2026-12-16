@@ -14,6 +14,7 @@ import dev.fushicho.loader.io.NativeStartGuard
 import android.os.Build
 import dev.fushicho.loader.diagnostics.HookCheck
 import dev.fushicho.loader.diagnostics.NetworkProbe
+import dev.fushicho.loader.logic.BundleIdentity
 import dev.fushicho.loader.logic.ConfigModel
 import dev.fushicho.loader.logic.CrashFiles
 import dev.fushicho.loader.logic.LogFile
@@ -93,6 +94,7 @@ class Fushicho(
             bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host))
         }
         step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
+        step("bundle info") { DiscordBundle.install(classLoader) }
         step("network probe") { NetworkProbe.install(classLoader) }
     }
 
@@ -232,6 +234,7 @@ class Fushicho(
             config = config,
             versionName = versions?.first,
             versionCode = versions?.second,
+            bundle = DiscordBundle.current()?.let(BundleIdentity::payload),
             homePath = home.absolutePath,
             pluginsPath = pluginsDir.absolutePath,
             safeModeReason = decision.reason,

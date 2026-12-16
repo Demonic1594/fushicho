@@ -18,7 +18,11 @@ export interface NativeTweakReport {
 export interface NativePayload {
   loaderVersion: string | null;
   config: unknown;
-  discord: { versionName: string | null; versionCode: number | null };
+  /**
+   * `bundleKey` identifies the JavaScript bundle Discord is loading (an OTA update changes it
+   * without changing the version): the loader's `discord.bundle.key`, or null when unknown.
+   */
+  discord: { versionName: string | null; versionCode: number | null; bundleKey: string | null };
   paths: { home: string | null; plugins: string | null };
   safeModeReason: string | null;
   bridgeVersion: number | null;
@@ -94,6 +98,12 @@ export function parseNativeTweaks(raw: unknown): Record<string, NativeTweakRepor
   return out;
 }
 
+/** `discord.bundle.key` when it is a short plain string, else null. */
+function bundleKey(v: unknown): string | null {
+  const key = obj(v).key;
+  return typeof key === "string" && key.length > 0 && key.length <= 200 ? key : null;
+}
+
 /** Reads `globalThis.__fushicho_native` without trusting its shape. */
 export function readNativePayload(): NativePayload {
   let raw: unknown;
@@ -110,7 +120,7 @@ export function readNativePayload(): NativePayload {
     present: raw != null && typeof raw === "object",
     loaderVersion: str(n.loaderVersion),
     config: n.config,
-    discord: { versionName: str(discord.versionName), versionCode: num(discord.versionCode) },
+    discord: { versionName: str(discord.versionName), versionCode: num(discord.versionCode), bundleKey: bundleKey(discord.bundle) },
     paths: { home: str(paths.home), plugins: str(paths.plugins) },
     safeModeReason: str(n.safeModeReason),
     bridgeVersion: num(bridge.version),
