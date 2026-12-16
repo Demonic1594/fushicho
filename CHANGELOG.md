@@ -87,6 +87,15 @@ on Android 17; the core runs inside Discord (its start notice shows).
   of 25, a 1 MB hash 455 -> 223 ms on Hermes.)
 - A Vendetta plugin's settings are saved at once when Discord goes to the
   background, so closing Discord right after changing one keeps the change.
+- Vendetta plugins can open their own pages again (Dislate's language list,
+  CloudSync, Hide Servers and others that use `VendettaCustomPage`): the page
+  opens as a sub page of Settings with its title in the header. If Discord
+  doesn't accept that page, it opens inside the plugin's settings page with a
+  Back row instead. The log says which.
+- Vendetta plugins find Discord icons that Discord hasn't loaded yet: Fushicho
+  loads only Discord's icon modules, one at a time, until the icon is there,
+  and remembers where it was for the next start. Icon names that don't exist in
+  this Discord are listed in one log line per start.
 - `loader.log` has one line per start for the Vendetta finders (finds, cache
   hits, full searches, modules initialised, time), and each Vendetta plugin's
   start line says the same for that plugin.

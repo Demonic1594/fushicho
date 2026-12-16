@@ -444,6 +444,7 @@ function main(): void {
     setPluginError: plugins.setError,
     noteHookError: plugins.noteHookError,
     guardPatcher: patcherCore.create("vendetta guard"),
+    routeAdded: function (route) { return kitFrom ? kitFrom.hasRoute(route) : false; },
   });
   compat.setSharedPatcher(patcherCore.create("vendetta"));
   Object.keys(compat.pluginApi).forEach(function (k) {
@@ -483,6 +484,7 @@ function main(): void {
     recentLog: recentLog,
     toast: toast,
     extensions: compat.screens,
+    hiddenRoutes: compat.routes,
   });
   kitFrom = settings;
 

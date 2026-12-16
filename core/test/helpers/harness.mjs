@@ -156,6 +156,17 @@ export function mount(element, T) {
     if (!isElement(el)) return el;
     const { type, props } = el;
     const here = path + "/" + (typeof type === "string" ? type : type.displayName || type.name || "C");
+    if (typeof type === "function" && type._context) {
+      // A context Provider (fake React's createContext): its value holds while its children render.
+      const c = type._context;
+      const prev = c._value;
+      c._value = props.value;
+      try {
+        return renderAt(props.children, here);
+      } finally {
+        c._value = prev;
+      }
+    }
     if (typeof type === "function") {
       if (type.prototype && type.prototype.isReactComponent) {
         const inst = new type(props);

@@ -34,6 +34,8 @@ export interface CommonDeps {
   log: Logger;
   /** What plugins get for a module (typography.ts); identity when left out. */
   guard?: <T>(value: T) => T;
+  /** What plugins get as NavigationNative (pages.ts: pushes of VendettaCustomPage); identity when left out. */
+  wrapNavigationNative?: (mod: any) => any;
 }
 
 export function createCommon(deps: CommonDeps) {
@@ -262,7 +264,10 @@ export function createCommon(deps: CommonDeps) {
     commands: function () { return first("commands", [props("getBuiltInCommands")]); },
     navigation: function () { return first("navigation", [props("pushLazy")]); },
     navigationStack: function () { return first("navigationStack", [props("createStackNavigator")]); },
-    NavigationNative: function () { return first("NavigationNative", [props("NavigationContainer", "useNavigation"), props("useNavigation", "useRoute")]); },
+    NavigationNative: function () {
+      const m = first("NavigationNative", [props("NavigationContainer", "useNavigation"), props("useNavigation", "useRoute")]);
+      return deps.wrapNavigationNative ? deps.wrapNavigationNative(m) : m;
+    },
     moment: function () { return first("moment", [props("isMoment")]); },
     chroma: function () { return first("chroma", [props("brewer")]); },
     lodash: function () { return first("lodash", [props("debounce", "throttle", "cloneDeep")]); },

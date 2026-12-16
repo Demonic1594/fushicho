@@ -269,6 +269,15 @@ export interface Eager {
    * once per name.
    */
   findStore(name: string): any;
+  /**
+   * For an asset name the registry doesn't have yet: loads asset modules
+   * Discord hasn't loaded, one at a time, until `found()` says the name is
+   * registered. Asset modules are told apart by their dependency list (one
+   * entry: a module with `registerAsset`), so no other module is loaded.
+   * The answer is cached as "asset:<name>" (the module's id, or "none").
+   * Forced loading follows the same rule as the finders.
+   */
+  loadAsset(name: string, found: () => boolean): boolean;
 }
 
 function isId(v: unknown): v is CacheId {
@@ -751,6 +760,92 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     });
   }
 
+  // ---- asset modules (compat/ui.ts): loaded one by one until a name shows up
+  const registryDeps = new Map<unknown, boolean>(); // dependency id -> "is an asset registry"
+  let assetsWalkedFor = -1; // module count at which every asset module was loaded
+  // Only a dependency Discord already loaded is looked at (its asset registry is loaded as soon as
+  // it shows any icon): one it hasn't loaded is never loaded just to see what it is.
+  function isRegistryDep(dep: unknown): boolean {
+    const known = registryDeps.get(dep);
+    if (known !== undefined) return known;
+    if (!defined.initialised(dep)) return false; // not decided: looked at again next time
+    let yes = false;
+    try {
+      const e = defined.exportsOf(dep);
+      yes = e != null && typeof e.registerAsset === "function";
+    } catch (_) {
+      yes = false;
+    }
+    registryDeps.set(dep, yes);
+    return yes;
+  }
+
+  function loadAsset(name: string, found: () => boolean): boolean {
+    const singles = defined.singleDeps ? defined.singleDeps() : null;
+    if (!singles || !singles.size) return false;
+    const t0 = clock();
+    stats.finds++;
+    noteWork();
+    const force = forcing();
+    const ids = order();
+    const key = "asset:" + name;
+    if (hasOwn(cache.keys, key)) {
+      used.add(key);
+      const c: any = cache.keys[key];
+      if (typeof c.none === "number") {
+        if (ids.length <= c.none) {
+          stats.cacheHits++;
+          return timed(t0, false);
+        }
+      } else if (isId(c.id)) {
+        const i = position.get(c.id);
+        if (i !== undefined && singles.has(c.id) && prepare(i, force) && found()) {
+          stats.cacheHits++;
+          return timed(t0, true);
+        }
+      }
+      stats.cacheMisses++;
+    }
+    if (!force) return timed(t0, false);
+    if (assetsWalkedFor === ids.length) {
+      // Every asset module is loaded already: the name isn't there.
+      remember(key, { none: ids.length });
+      return timed(t0, false);
+    }
+    stats.walks++;
+    let hitId: unknown = undefined;
+    singles.forEach(function (dep, id) {
+      if (hitId !== undefined) return;
+      const i = position.get(id);
+      if (i === undefined || state[i] === SEEN || state[i] === BROKEN) return;
+      if (defined.initialised(id)) {
+        classify(i, defined.exportsOf(id));
+        return;
+      }
+      if (!isRegistryDep(dep)) return;
+      if (!prepare(i, true)) return;
+      let ok = false;
+      try {
+        ok = found();
+      } catch (_) {
+        ok = false;
+      }
+      if (ok) hitId = id;
+    });
+    if (hitId !== undefined) {
+      remember(key, { id: hitId as CacheId });
+      return timed(t0, true);
+    }
+    // A miss is remembered only once an asset registry was seen: without one nothing was searched.
+    let sawRegistry = false;
+    registryDeps.forEach(function (yes) { if (yes) sawRegistry = true; });
+    if (sawRegistry) {
+      assetsWalkedFor = ids.length;
+      remember(key, { none: ids.length });
+    }
+    return timed(t0, false);
+  }
+
   // ---- the read-only module table: key text -> id, built once per module count
   let names: string[] = [];
   let byText = new Map<string, unknown>();
@@ -925,5 +1020,6 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     stats: snapshot,
     describe: describe,
     flushCache: flush,
+    loadAsset: loadAsset,
   };
 }

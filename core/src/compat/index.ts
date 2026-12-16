@@ -25,6 +25,7 @@ import { getDebugInfo, installLoaderGlobals, makeIdentity, makeLoaderConfig, mak
 import { createFallbacks } from "./fallbacks";
 import { createTypographyGuard } from "./typography";
 import { createUi } from "./ui";
+import { createCustomPages, CUSTOM_PAGE_ROUTE } from "./pages";
 import { findInReactTree, findInTree, makeConstants, safeFetch, unfreeze, without } from "./utils";
 
 /**
@@ -76,6 +77,8 @@ export interface CompatDeps {
   noteHookError?(id: string, error: unknown): void;
   /** Fushicho's patcher for the compat layer's own, never undone, patches (Flux tracking). */
   guardPatcher?: Patcher;
+  /** True when Settings registered this route (ui/settings.ts: VendettaCustomPage). */
+  routeAdded?(route: string): boolean;
 }
 
 interface Defined {
@@ -217,7 +220,20 @@ export function createCompat(deps: CompatDeps) {
     },
   }, canForce);
   const typo = createTypographyGuard(log);
-  const commonParts = createCommon({ eager: eager, metro: deps.metro, log: log, guard: typo.guard });
+  // Pages plugins open with navigation.push("VendettaCustomPage", ...): pages.ts.
+  const pages = createCustomPages({
+    log: log,
+    React: function () { return commonParts.React(); },
+    getKit: deps.getKit,
+    routeAdded: function () {
+      try {
+        return deps.routeAdded ? deps.routeAdded(CUSTOM_PAGE_ROUTE) === true : false;
+      } catch (_) {
+        return false;
+      }
+    },
+  });
+  const commonParts = createCommon({ eager: eager, metro: deps.metro, log: log, guard: typo.guard, wrapNavigationNative: pages.wrapNavigationNative });
   const uiParts = createUi({
     eager: eager,
     log: log,
@@ -759,7 +775,10 @@ export function createCompat(deps: CompatDeps) {
           const comps = uiParts.components();
           const Boundary = comps ? comps.ErrorBoundary : null;
           const inner = React.createElement(Settings, {});
-          return Boundary ? React.createElement(Boundary, null, inner) : inner;
+          const page = Boundary ? React.createElement(Boundary, null, inner) : inner;
+          // Pages it opens while VendettaCustomPage isn't a route show in its place (pages.ts).
+          const k = deps.getKit();
+          return k ? pages.host(k, d.meta.manifest.name, page) : page;
         },
       }],
     });
@@ -1053,6 +1072,8 @@ export function createCompat(deps: CompatDeps) {
       uninstallVendetta: uninstall,
     },
     screens: screens,
+    /** Hidden settings routes the compat layer needs (ui/settings.ts registers them). */
+    routes: [{ route: CUSTOM_PAGE_ROUTE, title: "Vendetta plugin page", getComponent: pages.screen }],
     setSharedPatcher: setSharedPatcher,
     /** Calls fn once no Vendetta plugin is starting, or after maxMs (index.ts: boot.ok). */
     afterStarts: afterStarts,

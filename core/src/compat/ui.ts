@@ -1,6 +1,6 @@
 import type { Logger } from "../logger";
 import type { Kit } from "../ui/kit";
-import { errorMessage } from "../util";
+import { errorMessage, later } from "../util";
 import { createAlerts } from "./alerts";
 import { createColors } from "./colors";
 import { createComponents } from "./components";
@@ -17,6 +17,9 @@ import type { createToastAdapter } from "./toasts";
  * UNVERIFIED ON A DEVICE: Discord's toast and alert call shapes are taken
  * from how the maintained Vendetta-family mods call them (ideas only).
  */
+
+/** How long after the last failed icon lookup the one summary line is written. */
+const MISSING_LOG_DELAY = 8000;
 
 export interface UiDeps {
   eager: Eager;
@@ -40,11 +43,47 @@ export function createUi(deps: UiDeps) {
   let toastRouteLogged = "";
 
   // ------------------------------------------------------------ assets
-  function registry(): any {
-    return eager.find(eager.filters.byProps("registerAsset", "getAssetByID"));
-  }
+  // Names are looked up among the assets registered so far (read by id from
+  // the registry, and recorded as they are registered once registerAsset is
+  // hooked). A name that isn't there yet may belong to an asset module
+  // Discord hasn't loaded: eager.loadAsset loads those one by one and caches
+  // which module registered the name, so later starts load just that one.
   const byName: Record<string, Record<string, number>> = Object.create(null);
   let scanned = 0;
+  let hooked: any = null;
+  function registry(): any {
+    const r = eager.find(eager.filters.byProps("registerAsset", "getAssetByID"));
+    if (r && r !== hooked) hookRegistry(r);
+    return r;
+  }
+  function record(name: unknown, type: unknown, id: unknown): void {
+    if (typeof name !== "string" || typeof id !== "number") return;
+    const types = byName[name] || (byName[name] = Object.create(null));
+    const t = typeof type === "string" ? type : "?";
+    if (types[t] === undefined) types[t] = id;
+  }
+  // Assets registered from now on are known at once, without reading the registry by id.
+  function hookRegistry(r: any): void {
+    hooked = r;
+    const original = r.registerAsset;
+    if (typeof original !== "function" || original.fushichoAssetHook) return;
+    const wrapped: any = function (this: unknown, asset: any) {
+      const id = original.apply(this, arguments);
+      try {
+        if (asset && typeof asset === "object") record(asset.name, asset.type, id);
+      } catch (_) {
+        /* never changes what Discord gets */
+      }
+      return id;
+    };
+    wrapped.fushichoAssetHook = true;
+    try {
+      r.registerAsset = wrapped;
+    } catch (_) {
+      /* read-only: reading by id still works */
+    }
+    if (r.registerAsset !== wrapped) log.info("vendetta: the asset registry can't be hooked; new assets are read from it by id");
+  }
   function scan(): void {
     const r = registry();
     if (!r || typeof r.getAssetByID !== "function") return;
@@ -58,17 +97,47 @@ export function createUi(deps: UiDeps) {
       }
       if (!a) return;
       scanned = id;
-      if (typeof a.name === "string") {
-        const types = byName[a.name] || (byName[a.name] = Object.create(null));
-        const type = typeof a.type === "string" ? a.type : "?";
-        if (types[type] === undefined) types[type] = id;
-      }
+      if (typeof a.name === "string") record(a.name, a.type, id);
     }
+  }
+  // Names no asset was found for, logged in one line per start.
+  const missing: string[] = [];
+  let missLog: (() => void) | null = null;
+  let missLogged = false;
+  function noteMissing(name: string): void {
+    if (missLogged || missing.indexOf(name) !== -1) return;
+    missing.push(name);
+    if (missLog) missLog();
+    missLog = later(function () {
+      missLogged = true;
+      const shown = missing.slice(0, 20);
+      log.info("vendetta: " + missing.length + (missing.length === 1 ? " icon name" : " icon names") + " not found in this Discord (plugins get undefined): " +
+        shown.join(", ") + (missing.length > shown.length ? ", ..." : ""));
+    }, MISSING_LOG_DELAY);
+  }
+  // Names already looked for in vain this start: plugins often ask again on every render.
+  const absent = new Set<string>();
+  function lookUp(name: string): Record<string, number> | undefined {
+    if (!byName[name]) scan();
+    if (byName[name]) return byName[name];
+    if (absent.has(name)) return undefined;
+    let ok = false;
+    try {
+      ok = eager.loadAsset(name, function () {
+        if (!byName[name]) scan();
+        return !!byName[name];
+      });
+    } catch (e) {
+      log.warn("vendetta: looking for asset " + name + " in modules not loaded yet failed:", errorMessage(e));
+    }
+    if (ok && byName[name]) return byName[name];
+    absent.add(name);
+    noteMissing(name);
+    return undefined;
   }
   function getAssetIDByName(name: string): number | undefined {
     if (typeof name !== "string") return undefined;
-    if (!byName[name]) scan();
-    const types = byName[name];
+    const types = lookUp(name);
     if (!types) return undefined;
     const RN = deps.ReactNative();
     const ios = RN && RN.Platform && RN.Platform.OS === "ios";
