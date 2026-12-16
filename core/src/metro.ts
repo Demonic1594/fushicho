@@ -339,9 +339,15 @@ export function createMetro(log: Logger): MetroInternals {
   // which every Discord module calls with its own source path as it finishes.
   function hookImportTracker(mod: ModuleObject): void {
     const exports = readExports(mod);
-    if (exports == null || typeof exports !== "object" || typeof exports.fileFinishedImporting !== "function") return;
-    const original = exports.fileFinishedImporting;
-    if (isOurs(original)) return;
+    if (exports == null || typeof exports !== "object") return;
+    let original: any;
+    try {
+      // Exports can be a Proxy whose get trap throws (Discord has such modules): not the tracker.
+      original = exports.fileFinishedImporting;
+    } catch (_) {
+      return;
+    }
+    if (typeof original !== "function" || isOurs(original)) return;
     const wrapped = markOurs(function fushichoFileFinishedImporting(this: unknown, path: unknown) {
       if (typeof path === "string" && initialising.length) pendingPath.set(initialising[initialising.length - 1], path);
       return original.apply(this, arguments);

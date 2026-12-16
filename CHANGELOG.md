@@ -244,6 +244,16 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- A Discord module whose exports throw on every read no longer makes
+  Fushicho log "module tracking failed" at error level while it looks for
+  Discord's module path tracker.
+- Share diagnostics also removes a webhook token followed by punctuation or
+  written without `https://`, any `Bearer` token, and values of keys such as
+  `authToken` or `csrf_token`.
+- Switching the `rejections` tweak off and on again no longer replaces
+  Discord's own rejection tracker (Sentry) when that one had taken over.
+- A failed read of `crashes.json` (not a missing file) no longer lets the next
+  crash overwrite the earlier ones.
 - Vendetta plugins: Discord message and channel links (FirstMessage and the
   like) open the channel and jump to the message inside Discord, instead of
   going to the browser; every link opened is logged with what was tried.

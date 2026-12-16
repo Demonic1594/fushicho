@@ -148,3 +148,39 @@ test("a big log is scrubbed quickly (no slow regular expressions)", async () => 
   assert.ok(Date.now() - t0 < 1000, "took " + (Date.now() - t0) + " ms");
   assert.ok(!out.includes(USER_ID));
 });
+
+test("a webhook token is removed also when punctuation follows the link, or the link has no scheme", async () => {
+  const redact = await R();
+  const hook = "https://discord.com/api/webhooks/" + USER_ID + "/" + WEBHOOK_TOKEN;
+  for (const [input, want] of [
+    ["post failed: " + hook + ".", "post failed: https://discord.com/api/webhooks/<id>/<secret>."],
+    ["post failed: " + hook + ", retrying", "post failed: https://discord.com/api/webhooks/<id>/<secret>, retrying"],
+    ["[hook](" + hook + ")", "[hook](https://discord.com/api/webhooks/<id>/<secret>)"],
+    ["discord.com/api/webhooks/" + USER_ID + "/" + WEBHOOK_TOKEN, "discord.com/api/webhooks/<id>/<secret>"],
+    ["webhooks/" + USER_ID + "/" + WEBHOOK_TOKEN.toLowerCase().replace(/[0-9]/g, "a"), "webhooks/<id>/<secret>"],
+  ]) {
+    assert.equal(redact(input), want, input);
+    assert.equal(redact(redact(input)), redact(input));
+  }
+  // A long file name with a dot in a link is a name, not a secret.
+  assert.equal(redact("https://example.com/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789.js"), "https://example.com/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789.js");
+});
+
+test("a Bearer token of any shape and secret keys with a word in front (authToken, csrf_token) are removed", async () => {
+  const redact = await R();
+  for (const [input, want] of [
+    ["header Bearer ya29.a0AfH6SMBx-abcdefghijklmnop_QRS", "header Bearer <redacted>"],
+    ["Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345", "Authorization: <redacted>"],
+    ["authToken: abcdef123", "authToken: <redacted>"],
+    ['{"pushToken":"fcm:aa-bb"}', '{"pushToken":"<redacted>"}'],
+    ["csrf_token=zz9", "csrf_token=<redacted>"],
+    ["userPassword = hunter2", "userPassword = <redacted>"],
+  ]) {
+    assert.equal(redact(input), want, input);
+    assert.equal(redact(want), want, "twice: " + want);
+  }
+  // Words around those names, without a value, stay.
+  for (const line of ["Bearer token missing", "tokenCount: 5", "getToken was read", "the TokenStore is used", "maxTokens=1000"]) {
+    assert.equal(redact(line), line);
+  }
+});

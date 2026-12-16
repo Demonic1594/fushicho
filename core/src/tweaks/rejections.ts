@@ -37,6 +37,8 @@ export const FLOOD_WINDOW_MS = 10000;
 /** After this long from ready, check once more whether another tracker took over. */
 export const TAKEOVER_CHECK_MS = 30000;
 const MAX_SIGNATURES = 200;
+/** Ids kept to match a later "handled after all"; past this many the oldest are forgotten. */
+const MAX_REPORTED = 1000;
 
 export interface RejectionSource {
   /** The plugin's name for the log, or null when no frame is in a plugin file. */
@@ -96,7 +98,8 @@ function isRepeatShown(n: number): boolean {
 export function createRejectionLog(deps: RejectionLogDeps) {
   const log = deps.log;
   const now = deps.now || function () { return Date.now(); };
-  const reported: Record<string, true> = {};
+  let reported: Record<string, true> = {};
+  let reportedCount = 0;
   const signatures: Record<string, number> = {};
   let signatureCount = 0;
   const times: Record<string, number[]> = {};
@@ -111,7 +114,13 @@ export function createRejectionLog(deps: RejectionLogDeps) {
   function unhandled(id: unknown, value: unknown): void {
     const key = String(id);
     if (reported[key]) return; // once each
+    if (reportedCount >= MAX_REPORTED) {
+      // A long flood would otherwise keep every id for the whole session.
+      reported = {};
+      reportedCount = 0;
+    }
     reported[key] = true;
+    reportedCount++;
     const t = textOf(value);
     let src: RejectionSource;
     try {
@@ -269,6 +278,8 @@ function promiseHooks(): Record<string, unknown> {
 
 export function createRejections(deps: RejectionsDeps): TweakDef {
   let current: ReturnType<typeof createRejectionLog> | null = null;
+  // The Promise properties Hermes' tracker set when this tweak first turned it on.
+  let hookNames: string[] = [];
 
   function nameOf(file: string): string | null {
     const ids = idsForFile(file);
@@ -304,6 +315,13 @@ export function createRejections(deps: RejectionsDeps): TweakDef {
       const found = hermesTracker();
       if (!found.tracker) {
         ctx.missing("rejection tracker", found.why + "; unhandled promise rejections are not logged");
+        return;
+      }
+      // Turned on again (Settings) while another tracker holds the hooks (Discord's Sentry took
+      // over earlier): turning Hermes' tracker on again would replace that one.
+      const held = promiseHooks();
+      if (hookNames.some(function (k) { return typeof held[k] === "function"; })) {
+        ctx.missing("rejection tracker", "another promise rejection tracker is on (Discord's error reporting, unless the sentryOff tweak stops it), and Fushicho leaves it alone; unhandled promise rejections are not logged");
         return;
       }
       const rlog = createRejectionLog({
@@ -347,6 +365,7 @@ export function createRejections(deps: RejectionsDeps): TweakDef {
           hookCount++;
         }
       });
+      if (hookCount) hookNames = Object.keys(ours);
       ctx.found("rejection tracker", "Hermes' enablePromiseRejectionTracker" + (hookCount ? "" : ", hooks not visible"));
 
       let takeoverLogged = false;
