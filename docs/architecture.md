@@ -65,6 +65,7 @@ globalThis.__fushicho_native = {
   safeModeReason: null | "user" | "crash-loop" | "config-unreadable",
   bridge: { version: 1 },
   nativeTweaks: {                       // one entry per native tweak (section 7)
+    pinReactNative:      { state: "active", found: ["launch_client=legacy"], missing: [], note: "..." },
     blockCrashReporting: { state: "partial", found: ["SentryInitProvider.onCreate"],
                            missing: ["CrashReporting.isDisabled"], note: "..." | null },
     blockAttribution:    { state: "active", found: ["AppsFlyerLib.getInstance"], missing: [], note: null }
@@ -560,6 +561,31 @@ classes that keep their public names (Sentry, AppsFlyer, Adjust) and report what
 method runs. A blocked call returns a safe value for its return type (nothing for `void`,
 `false`/0 for primitives, the object itself for builder-style calls); a method with no safe value
 is not blocked.
+- `pinReactNative` (default on, applied first): keeps Discord on its React Native app instead of
+  Phoenix, its native rewrite, which Fushicho can't run in. Discord's app holds both and picks one
+  at launch from `<dataDir>/shared_prefs/discord_fat_client.xml`. Names (idea from Unbound's
+  loader, 2026-12; **unverified on Discord 357.17**): the string `launch_client` is `legacy` (React
+  Native) or `phoenix`, and the int `unhealthy_phoenix_launches` is a marker about Phoenix starts.
+  The loader's start runs before Discord's Application is created, so before Discord reads the
+  file. Pure logic in `logic/LaunchClientPrefs.kt`, file work in `tweaks/PinReactNative.kt`:
+  - No file (no `.xml` and no `.xml.bak`): left alone, `not found`.
+  - The file already holds exactly one string `launch_client` = `legacy` and no marker: nothing
+    is written, `active`.
+  - Otherwise every `launch_client` and `unhealthy_phoenix_launches` entry is removed and one
+    `<string name="launch_client">legacy</string>` is added as the map's first entry. Every other
+    entry (such as `last_launch_client`) keeps its bytes. The new text is written to a staged file
+    in the same folder and renamed over the file, `active`.
+  - Android restores `discord_fat_client.xml.bak` over the file when it reads preferences (a
+    backup means the last save was cut short), so a backup's text is what counts: the pinned text
+    is written to the file and the backup removed (`partial` if it can't be removed).
+  - A file without a `<map>` is left alone (`not found`, missing `launch_client`); a failed write
+    is an `error`.
+  - One line in `loader.log`, for example `phoenix: discord_fat_client.xml held
+    launch_client=phoenix, unhealthy_phoenix_launches=2; set launch_client=legacy and removed
+    unhealthy_phoenix_launches`, or `...held launch_client=legacy; already on React Native,
+    nothing to do`. It ends with `unexpected contents: the file and key names are unverified on
+    this Discord` when `launch_client` is missing or holds a value or type other than these.
+  - Switched off, Discord's choice is left as it is, so Phoenix can start.
 - `blockCrashReporting` (default on): Sentry crash reporting off.
   - `com.discord.crash_reporting.CrashReporting.isDisabled()` returns true (older Discord). Its
     `init` is never blocked (Discord asserts that it ran).

@@ -27,6 +27,7 @@ import dev.fushicho.loader.logic.ScriptPlan
 import dev.fushicho.loader.logic.TweakReport
 import dev.fushicho.loader.logic.TweakRunner
 import dev.fushicho.loader.tweaks.NativeTweaks
+import dev.fushicho.loader.tweaks.PinReactNative
 import java.io.File
 
 /**
@@ -102,6 +103,7 @@ class Fushicho(
         val skip = nativeGuard.begin(bootGuard.readCount())
         if (skip != null) Logger.w("Native tweaks $skip")
         confirmStartLater()
+        PinReactNative.dataDir = home.parentFile?.parentFile
         nativeOutcomes = TweakRunner.applyAll(NativeTweaks.all, config, classLoader, skip)
         nativeOutcomes.forEach { loggedDetails[it.id] = TweakReport.detail(it) }
         logNativeSummary(nativeOutcomes)

@@ -13,6 +13,15 @@ export function createNativeTweaks(): TweakDef[] {
   };
   return [
     {
+      id: "pinReactNative",
+      name: "Keep Discord on React Native",
+      description: "Discord's app can also start Phoenix, its new native app, which Fushicho can't run in. This keeps Discord starting its React Native app. Turn it off to let Discord start Phoenix. Takes effect after you restart Discord.",
+      default: true,
+      group: "stability",
+      native: true,
+      apply: nothing,
+    },
+    {
       id: "blockCrashReporting",
       name: "Block crash reporting",
       description: "Stops Discord's own crash reporting (Sentry). Takes effect after you restart Discord.",

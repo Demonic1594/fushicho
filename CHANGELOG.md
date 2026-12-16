@@ -12,6 +12,14 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- A new tweak, **Keep Discord on React Native** (on by default). Discord's app
+  can also start Phoenix, its new app that Fushicho can't run in. Before Discord
+  starts, the loader sets Discord's launch choice back to its React Native app
+  and removes Discord's note about Phoenix starts, but only when Discord's
+  setting file exists and says otherwise. `loader.log` gets one `phoenix:` line
+  saying what the file held and what was changed. Not yet tested on a phone with
+  Phoenix.
+
 - On Android 12 and newer the loader passes the phone's Material You colours
   (the system accent and neutral palettes) to Discord's side as
   `__fushicho_native.syscolors`, for theme plugins that follow the wallpaper.

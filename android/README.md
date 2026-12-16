@@ -67,7 +67,8 @@ Everything lives in Discord's data folder, `files/fushicho/` (`home`):
 
 Order of work in Discord's main process (other processes are ignored):
 
-1. Read `config.json`, apply native tweaks (`blockCrashReporting`, `blockAttribution`) and log
+1. Read `config.json`, apply native tweaks (`pinReactNative` first, then `blockCrashReporting`,
+   `blockAttribution`) and log
    `native tweaks: <id>=<state> ...`; the states go into `native.js` as `nativeTweaks`.
 2. Hook `FileReaderModule.readAsDataURL` for the bridge (contract §4).
 3. Hook React Native's script loading. Before Discord's bundle loads into a React instance (once

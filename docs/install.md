@@ -25,8 +25,13 @@ There are two ways to get it there:
 > from there
 > ([Discord's support article](https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access)).
 > Discord says that once Phoenix is ready, it will simply become Discord. Fushicho hooks React
-> Native, so it does nothing while Phoenix is on, and it will stop working if Phoenix replaces
-> the current app.
+> Native, so it does nothing while Phoenix runs. Discord's current app ships both, and picks one
+> at launch from a setting in `shared_prefs/discord_fat_client.xml`. Fushicho's **Keep Discord on
+> React Native** tweak (Settings › Fushicho › Tweaks, on by default) sets that choice back to
+> React Native each time Discord starts, before Discord reads it. Turn the tweak off if you want
+> Phoenix. Untested so far on a phone with Phoenix: `loader.log` has one `phoenix:` line saying
+> what the setting held and what was changed. Fushicho stops working if Discord stops shipping the
+> React Native app or forces Phoenix from its servers.
 
 ## Downloads
 
@@ -468,7 +473,7 @@ shows whether the module was loaded into Discord.
 | `INSTALL_FAILED_VERSION_DOWNGRADE` | The files are older than the installed Discord. Use newer files or uninstall first. |
 | `INSTALL_FAILED_NO_MATCHING_ABIS` | The files are for another processor type. Get the ones for your phone. |
 | Discord opens but Fushicho isn't there | Check that Phoenix is off (next row). Check `files/fushicho/logs/loader.log` and `core.log` (see [Logs](#logs)). On root, check the module is on and Discord is in its scope. |
-| Discord runs Phoenix | Fushicho does nothing while Phoenix is on. In Discord's settings, search for *Phoenix* and choose **Switch Back**. If Phoenix replaces the current app for everyone, Fushicho stops working. |
+| Discord runs Phoenix | Fushicho does nothing while Phoenix is on. Check that the **Keep Discord on React Native** tweak is on, restart Discord, and look at the `phoenix:` line in `loader.log`. If Discord still starts Phoenix, search for *Phoenix* in Discord's settings and choose **Switch Back**, and report the `phoenix:` line. If Phoenix replaces the current app for everyone, Fushicho stops working. |
 | Push notifications stop (no root) | A known risk of re-signed apps. Report it with a log. Root installs aren't affected. |
 
 The no-root method can't be fully verified without real devices. Reports of what works and
