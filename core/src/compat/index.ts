@@ -2,6 +2,7 @@ import type { Bridge } from "../bridge";
 import { G } from "../env";
 import type { Logger } from "../logger";
 import type { Metro, MetroDefined } from "../metro";
+import type { Patcher } from "../patcher";
 import type { PluginsApi } from "../plugins";
 import type { Kit } from "../ui/kit";
 import { errorMessage, later } from "../util";
@@ -12,8 +13,10 @@ import {
   checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, PLUGIN_ID_PREFIX, STORAGE_DIR, versionOf,
   type Candidate, type FetchText, type VdMeta,
 } from "./install";
+import { createGuard, sharedGuard, type PluginRun, type RunHealth } from "./guard";
 import { createVdPatcher } from "./patcher";
 import { createVdScreens } from "./screens";
+import { createStartGuard } from "./startGuard";
 import {
   awaitSyncWrapper, createProxy, fileBackend, loadStorage, makeUseProxy, safeName, wrapSync,
   type Backend, type FileIo, type StoredProxy,
@@ -65,15 +68,26 @@ export interface CompatDeps {
   prefs?: CompatPrefs;
   /** For tests: a fetch that replaces the global one. */
   fetchText?: FetchText;
+  /** Shows a message as the plugin's error on its page (null clears it). */
+  setPluginError?(id: string, message: string | null): void;
+  /** One of a plugin's callbacks threw (it was contained): counted on its row. */
+  noteHookError?(id: string, error: unknown): void;
+  /** Fushicho's patcher for the compat layer's own, never undone, patches (Flux tracking). */
+  guardPatcher?: Patcher;
 }
 
 interface Defined {
   meta: VdMeta;
-  factory: (vendetta: any) => any;
+  factory: (vendetta: any, ...timers: any[]) => any;
   instance: any;
   storage: StoredProxy | null;
   removed: boolean;
+  /** The current or last run (guard.ts). */
+  run: PluginRun | null;
 }
+
+/** How long a start waits for an async onLoad before it counts as started (it keeps running). */
+export const ONLOAD_LIMIT_MS = 15000;
 
 export interface VdPluginSummary {
   id: string;
@@ -374,12 +388,12 @@ export function createCompat(deps: CompatDeps) {
     return sharedFrozen;
   }
 
-  function vendettaFor(api: any, d: Defined, storage: any): any {
+  function vendettaFor(api: any, d: Defined, storage: any, run: PluginRun): any {
     const plog: Logger = api.log;
     const o: any = {};
     Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
-    o.patcher = Object.freeze(createVdPatcher(api.patcher));
-    o.commands = Object.freeze(createCommands(eager, api.patcher, plog));
+    o.patcher = Object.freeze(createVdPatcher(api.patcher, run));
+    o.commands = Object.freeze(guardedCommands(createCommands(eager, api.patcher, plog), run));
     o.plugin = Object.freeze({ id: d.meta.source, manifest: d.meta.manifest, storage: storage });
     o.logger = Object.freeze({
       log: plog.info, info: plog.info, warn: plog.warn, error: plog.error,
@@ -388,88 +402,301 @@ export function createCompat(deps: CompatDeps) {
     return Object.freeze(o);
   }
 
-  function callUnload(d: Defined): void {
+  // A command's execute runs as the plugin's code; a throw is counted for it.
+  function guardedCommands(cmds: { registerCommand(c: any): any }, run: PluginRun) {
+    return {
+      registerCommand: function (command: any) {
+        if (command && typeof command === "object" && typeof command.execute === "function") {
+          const execute = command.execute;
+          let logged = false;
+          command.execute = function (this: any) {
+            const self = this;
+            const args = arguments;
+            try {
+              return run.call(function () { return execute.apply(self, args); });
+            } catch (e) {
+              run.failed(e, "command /" + String(command.name), !logged);
+              logged = true;
+              return undefined;
+            }
+          };
+        }
+        return cmds.registerCommand(command);
+      },
+    };
+  }
+
+  // ------------------------------------------------------------ plugin lifecycle (guard.ts, startGuard.ts)
+  const guard = createGuard({
+    log: log,
+    initialising: function () { return typeof deps.defined.busy === "function" ? deps.defined.busy() : false; },
+    moduleCount: function () { return deps.metro.moduleCount; },
+    // Only among modules Discord already started: the guard never forces modules to load.
+    flux: function () {
+      const m = deps.metro;
+      return m.find(m.filters.byProps("_interceptors", "dispatch")) || m.find(m.filters.byProps("dispatch", "subscribe", "unsubscribe", "register")) || null;
+    },
+    onFlux: function (callback) {
+      deps.metro.waitFor(deps.metro.filters.byProps("dispatch", "subscribe", "unsubscribe", "register"), callback);
+    },
+    patcher: deps.guardPatcher || { before: noTrack, after: noTrack, instead: noTrack },
+    trip: function (id, message) { turnOff(id, message); },
+    noteError: deps.noteHookError,
+  });
+  function noTrack(): never { throw new Error("no patcher for the guard"); }
+  const startGuard = createStartGuard({
+    io: io,
+    log: log,
+    available: function () { return bridge.available; },
+  });
+
+  function describe(e: unknown): string {
+    const m = errorMessage(e);
+    return m || "unknown error";
+  }
+
+  /** Shows `message` on the plugin's page unless it is running again (or, without `replace`, already shows one). */
+  function showError(id: string, message: string, replace?: boolean): void {
+    if (!deps.setPluginError) return;
+    const info = deps.plugins.list().filter(function (p) { return p.id === id; })[0];
+    if (info && !info.running && (replace || !info.error)) deps.setPluginError(id, message);
+  }
+
+  /** Stops the plugin, turns its switch off and shows why. */
+  function turnOff(id: string, message: string): void {
+    try {
+      deps.plugins.setEnabled(id, false);
+    } catch (e) {
+      log.warn("vendetta: turning " + id + " off failed:", e);
+    }
+    showError(id, message, true);
+  }
+
+  function callUnload(d: Defined, stopping: boolean): void {
     const inst = d.instance;
     d.instance = null;
     if (!inst || typeof inst.onUnload !== "function") return;
+    const name = d.meta.manifest.name;
+    const id = d.meta.id;
+    const failed = function (e: unknown) {
+      const message = "its onUnload failed (Fushicho undid its patches anyway): " + describe(e);
+      log.error("vendetta plugin " + name + ": onUnload failed; its patches, commands and tracked subscriptions are undone anyway:", e);
+      if (d.run) d.run.setFailed(message);
+      if (stopping) later(function () { showError(id, message); }, 0);
+    };
     try {
-      const r = inst.onUnload();
-      if (r && typeof r.then === "function") r.then(undefined, function (e: unknown) { log.error("vendetta plugin " + d.meta.manifest.name + ": onUnload failed:", e); });
+      const r = d.run ? d.run.call(function () { return inst.onUnload(); }) : inst.onUnload();
+      if (r && typeof r.then === "function") r.then(undefined, failed);
     } catch (e) {
-      log.error("vendetta plugin " + d.meta.manifest.name + ": onUnload failed:", e);
+      failed(e);
     }
   }
+
+  function plural(n: number, word: string): string {
+    return n + " " + word + (n === 1 ? "" : "s");
+  }
+
+  // Undoes what the plugin left behind and logs its health line (runs last when its scope is disposed).
+  function finishRun(d: Defined, run: PluginRun, ranFor: number): void {
+    let c: { patches: number; flux: number; timers: number; globals: number };
+    try {
+      c = run.cleanup();
+    } catch (e) {
+      log.error("vendetta plugin " + d.meta.manifest.name + ": cleaning up after it failed:", e);
+      return;
+    }
+    const h = run.health();
+    const left: string[] = [];
+    if (c.patches) left.push(plural(c.patches, "patch"));
+    if (c.flux) left.push(plural(c.flux, "Flux subscription"));
+    if (c.timers) left.push(plural(c.timers, "timer"));
+    if (c.globals) left.push(plural(c.globals, "global"));
+    log.info("vendetta plugin " + d.meta.manifest.name + " stopped after " + Math.round(ranFor / 1000) + " s" +
+      (left.length ? "; Fushicho undid what it left: " + left.join(", ") : "") +
+      (h.errors ? "; " + plural(h.errors, "callback error") + " this run (last: " + h.lastError + ")" : ""));
+  }
+
+  // Plugins' code runs one at a time, each written down by the start guard first.
+  let turn: Promise<unknown> = Promise.resolve();
 
   function startPlugin(d: Defined, api: any): Promise<void> {
     if (d.removed) return Promise.reject(new Error("uninstalled; reload Discord to remove it from the list"));
     let stopped = false;
     const id = d.meta.id;
+    const run = guard.createRun(id, d.meta.manifest.name);
+    const since = Date.now();
+    d.run = run;
     active.add(id);
     api.onStop(function () {
       stopped = true;
       active.delete(id);
+      startGuard.end(id);
+      finishRun(d, run, Date.now() - since);
     });
-    const run = runPlugin(d, api, function () { return stopped; }).then(undefined, function (e: unknown) {
+    const p = runPlugin(d, api, run, function () { return stopped; }).then(undefined, function (e: unknown) {
       active.delete(id);
       throw e;
     });
-    starting.add(run);
-    const settle = function () { starting.delete(run); };
-    run.then(settle, settle);
-    return run;
+    starting.add(p);
+    const settle = function () { starting.delete(p); };
+    p.then(settle, settle);
+    return p;
   }
 
-  function runPlugin(d: Defined, api: any, isStopped: () => boolean): Promise<void> {
-    const before = eager.stats();
+  function runPlugin(d: Defined, api: any, run: PluginRun, isStopped: () => boolean): Promise<void> {
+    const id = d.meta.id;
     const name = d.meta.manifest.name;
     return Promise.all([
       eager.ready(),
       loadStorage(fileBackend(io, STORAGE_DIR + d.meta.slug + ".json", log), log),
+      startGuard.load(),
     ]).then(function (results) {
-      const stored = results[1];
-      d.storage = stored;
+      d.storage = results[1];
       if (isStopped()) return undefined;
-      ensureGlobals();
-      const vendetta = vendettaFor(api, d, stored.proxy);
-      let instance: any;
-      try {
-        const raw = d.factory.call(undefined, vendetta);
-        const ret = typeof raw === "function" ? raw() : raw;
-        instance = ret != null && ret.default != null ? ret.default : ret != null ? ret : {};
-      } catch (e) {
-        throw new Error("the plugin's code failed to run: " + errorMessage(e));
+      const blamed = startGuard.blamed(id);
+      if (blamed) {
+        later(function () { turnOff(id, blamed); }, 0);
+        throw new Error(blamed);
       }
-      d.instance = instance;
-      if (typeof instance.onLoad !== "function" && typeof instance.settings !== "function") {
-        log.warn("vendetta plugin " + name + ": its code returned no onLoad and no settings, so it may do nothing");
-      }
-      if (isStopped()) {
-        callUnload(d);
-        return undefined;
-      }
-      const loaded = typeof instance.onLoad === "function" ? instance.onLoad() : undefined;
-      return Promise.resolve(loaded).then(function () {
-        if (isStopped()) return;
-        const Settings = instance.settings;
-        if (typeof Settings === "function") {
-          api.settings.define({
-            title: name,
-            items: [{
-              type: "custom",
-              render: function (React: any) {
-                const comps = uiParts.components();
-                const Boundary = comps ? comps.ErrorBoundary : null;
-                const inner = React.createElement(Settings, {});
-                return Boundary ? React.createElement(Boundary, null, inner) : inner;
-              },
-            }],
-          });
-        }
-        log.info("vendetta plugin " + name + " started (finders: " + eager.describe(before) + ")");
+      const mine = turn.then(function () {
+        if (isStopped()) return null;
+        return startGuard.begin(id, name).then(function () {
+          if (isStopped()) {
+            startGuard.end(id);
+            return null;
+          }
+          // Not a promise: the next plugin's turn starts once this one's code returned.
+          return { loaded: runCode(d, api, run, isStopped) };
+        });
       });
+      turn = mine.then(undefined, function () {});
+      return mine.then(function (box) { return box ? box.loaded : undefined; });
     }).then(undefined, function (e: unknown) {
-      callUnload(d);
+      startGuard.end(id);
+      run.setFailed(describe(e));
+      callUnload(d, false);
       throw e;
+    });
+  }
+
+  /** Runs the plugin's code and onLoad; resolves once onLoad settled or ONLOAD_LIMIT_MS passed. */
+  function runCode(d: Defined, api: any, run: PluginRun, isStopped: () => boolean): Promise<void> {
+    const id = d.meta.id;
+    const name = d.meta.manifest.name;
+    const before = eager.stats();
+    ensureGlobals();
+    const vendetta = vendettaFor(api, d, d.storage ? d.storage.proxy : {}, run);
+    const t = run.timers;
+    const startedAt = Date.now();
+    run.snapshotGlobals();
+    let instance: any;
+    try {
+      instance = run.call(function () {
+        const raw = d.factory.call(undefined, vendetta, t.setTimeout, t.setInterval, t.clearTimeout, t.clearInterval);
+        const ret = typeof raw === "function" ? raw() : raw;
+        return ret != null && ret.default != null ? ret.default : ret != null ? ret : {};
+      });
+    } catch (e) {
+      run.diffGlobals();
+      throw new Error("the plugin's code failed to run: " + describe(e));
+    }
+    d.instance = instance;
+    if (typeof instance.onLoad !== "function" && typeof instance.settings !== "function") {
+      log.warn("vendetta plugin " + name + ": its code returned no onLoad and no settings, so it may do nothing");
+    }
+    defineSettings(d, api, instance);
+    if (isStopped()) {
+      run.diffGlobals();
+      callUnload(d, false);
+      return Promise.resolve();
+    }
+    let loaded: any;
+    try {
+      loaded = typeof instance.onLoad === "function" ? run.call(function () { return instance.onLoad(); }) : undefined;
+    } catch (e) {
+      run.diffGlobals();
+      throw new Error("onLoad failed: " + describe(e));
+    }
+    run.diffGlobals();
+    const done = function () {
+      const ms = Date.now() - startedAt;
+      run.started(ms);
+      startGuard.started(id);
+      const h = run.health();
+      log.info("vendetta plugin " + name + " started in " + ms + " ms (" + plural(h.patches, "patch") + "; finders: " + eager.describe(before) +
+        (h.errors ? "; " + plural(h.errors, "callback error") : "") + ")");
+    };
+    if (!loaded || typeof loaded.then !== "function") {
+      done();
+      return Promise.resolve();
+    }
+    return new Promise<void>(function (resolve, reject) {
+      let settled = false;
+      const cancel = later(function () {
+        if (settled) return;
+        settled = true;
+        log.warn("vendetta plugin " + name + ": its onLoad hasn't finished after " + (ONLOAD_LIMIT_MS / 1000) + " s; Fushicho stops waiting for it (it keeps running)");
+        if (!isStopped()) done();
+        resolve();
+      }, ONLOAD_LIMIT_MS);
+      Promise.resolve(loaded).then(function () {
+        if (settled) return;
+        settled = true;
+        cancel();
+        if (!isStopped()) done();
+        resolve();
+      }, function (e: unknown) {
+        if (!settled) {
+          settled = true;
+          cancel();
+          reject(new Error("onLoad failed: " + describe(e)));
+          return;
+        }
+        // Too late for the start: stop it now, with the reason on its page.
+        if (isStopped()) return;
+        const message = "onLoad failed after Fushicho stopped waiting for it: " + describe(e);
+        log.error("vendetta plugin " + name + ": " + message);
+        run.setFailed(message);
+        try {
+          deps.plugins.stop(id);
+        } catch (_) {
+          /* already stopped */
+        }
+        showError(id, message, true);
+      });
+    });
+  }
+
+  function defineSettings(d: Defined, api: any, instance: any): void {
+    const Settings = instance.settings;
+    if (typeof Settings !== "function") return;
+    api.settings.define({
+      title: d.meta.manifest.name,
+      items: [{
+        type: "custom",
+        render: function (React: any) {
+          // Discord's or the compat layer's error boundary; Fushicho's settings page has one around custom items too.
+          const comps = uiParts.components();
+          const Boundary = comps ? comps.ErrorBoundary : null;
+          const inner = React.createElement(Settings, {});
+          return Boundary ? React.createElement(Boundary, null, inner) : inner;
+        },
+      }],
+    });
+  }
+
+  // Plugins turned off after a crash in an earlier start show why on their page.
+  let notesShown = false;
+  function showCrashNotes(): void {
+    if (notesShown) return;
+    notesShown = true;
+    startGuard.load().then(function () {
+      const infos = deps.plugins.list();
+      startGuard.offIds().forEach(function (id) {
+        const info = infos.filter(function (p) { return p.id === id; })[0];
+        const note = startGuard.offNote(id);
+        if (info && !info.enabled && !info.running && !info.error && note && deps.setPluginError) deps.setPluginError(id, note);
+      });
     });
   }
 
@@ -487,8 +714,10 @@ export function createCompat(deps: CompatDeps) {
       log.warn("vendetta: plugin " + meta.id + " is defined twice; keeping the first");
       return false;
     }
-    const d: Defined = { meta: meta, factory: factory as any, instance: null, storage: null, removed: false };
+    const d: Defined = { meta: meta, factory: factory as any, instance: null, storage: null, removed: false, run: null };
     defs.set(meta.id, d);
+    // Once Discord is ready (a timer set now waits for it).
+    if (!notesShown) later(showCrashNotes, 0);
     try {
       return deps.plugins.register({
         id: meta.id,
@@ -499,7 +728,7 @@ export function createCompat(deps: CompatDeps) {
         kind: "vendetta",
         start: function (api: any) { return startPlugin(d, api); },
         stop: function () {
-          callUnload(d);
+          callUnload(d, true);
           const s = d.storage;
           if (s) s.flush();
         },
@@ -509,6 +738,32 @@ export function createCompat(deps: CompatDeps) {
       log.error("vendetta: registering " + meta.id + " failed:", e);
       return false;
     }
+  }
+
+  /** Each Vendetta plugin's health: the plugin page and the report. */
+  function health(id: string): RunHealth | null {
+    const d = defs.get(id);
+    return d && d.run ? d.run.health() : null;
+  }
+
+  /** One line per Vendetta plugin, for loader.log (index.ts logs it when boot.ok is sent). */
+  function report(): void {
+    if (!defs.size) return;
+    const infos = deps.plugins.list();
+    const parts: string[] = [];
+    defs.forEach(function (d, id) {
+      const info = infos.filter(function (p) { return p.id === id; })[0];
+      const h = d.run ? d.run.health() : null;
+      let line = d.meta.manifest.name + ": ";
+      if (info && info.error) line += "failed (" + info.error + ")";
+      else if (info && info.running && h) {
+        line += h.startMs === null ? "still starting" : "running, started in " + h.startMs + " ms";
+        line += ", " + plural(h.patches, "patch") + ", " + plural(h.errors, "error");
+      } else if (info && !info.enabled) line += "off";
+      else line += "not running";
+      parts.push(line);
+    });
+    log.info("vendetta plugins: " + parts.join("; "));
   }
 
   // ------------------------------------------------------------ install / update / uninstall
@@ -661,6 +916,7 @@ export function createCompat(deps: CompatDeps) {
       removedIds.add(id);
       pendingUpdates.delete(id);
       sessionInstalls.delete(id);
+      startGuard.forget(id);
       log.info("vendetta: uninstalled " + meta.manifest.name + " (" + id + ")");
       return true;
     });
@@ -681,11 +937,13 @@ export function createCompat(deps: CompatDeps) {
     /** The "Load modules for Vendetta plugins" switch (default on). */
     get forceLoading() { return forceLoadingOn(); },
     setForceLoading: setForceLoading,
+    /** A Vendetta plugin's health this run (start time, patches, errors, what was cleaned up), or null. */
+    health: health,
   });
 
   // Fushicho's own patcher for the shared object (owner "vendetta"): set by index.ts.
   function setSharedPatcher(p: any): void {
-    sharedPatcher = Object.freeze(createVdPatcher(p));
+    sharedPatcher = Object.freeze(createVdPatcher(p, sharedGuard(log)));
   }
 
   const screens = createVdScreens({
@@ -694,6 +952,7 @@ export function createCompat(deps: CompatDeps) {
       isVendetta: function (id: string) { return defs.has(id) || sessionInstalls.has(id); },
       forceLoading: forceLoadingOn,
       setForceLoading: setForceLoading,
+      health: health,
     },
     reload: deps.reload,
     toast: function (t: string) { deps.toast(t); },
@@ -716,5 +975,7 @@ export function createCompat(deps: CompatDeps) {
     /** Calls fn once no Vendetta plugin is starting, or after maxMs (index.ts: boot.ok). */
     afterStarts: afterStarts,
     flushCache: eager.flushCache,
+    /** Logs one health line per Vendetta plugin (index.ts: when boot.ok is sent). */
+    report: report,
   };
 }
