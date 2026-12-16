@@ -705,6 +705,9 @@ test("Plugins page: an Add Vendetta plugin row; the add page checks the URL, sho
   const labels = labelsOf(m.tree);
   for (const t of ["Install this plugin?", "Counter", "Counts its starts", "Tess", BASE, "Install"]) assert.ok(labels.includes(t), "missing " + t + ": " + labels.join(" | "));
   assert.ok(labels.some((t) => /runs inside Discord with your account/.test(t)), "warning shown");
+  // The counter fixture uses none of what the scan looks for: one line says so, without calling it safe.
+  assert.ok(labels.includes("What the code uses"), labels.join(" | "));
+  assert.ok(labels.some((t) => /^A search of the code's text found no login token use/.test(t)));
   assert.equal(Object.keys(w.T.fs).filter((k) => k.startsWith("plugins/")).length, 0, "nothing written before Install");
   assert.deepEqual(fetched, [BASE + "manifest.json", BASE + "index.js"]);
 
@@ -726,6 +729,38 @@ test("Plugins page: an Add Vendetta plugin row; the add page checks the URL, sho
   byKey(m.tree, "reload").props.onPress();
   await pump(w, 2);
   assert.equal(w.T.reloads, 2);
+});
+
+test("the install preview lists what a search of the code found: token, network and hosts, native modules", async () => {
+  const code = COUNTER.replace("onLoad", "tokenOf: function () { return vendetta.metro.findByStoreName(\"AuthenticationStore\").getToken(); }," +
+    " ping: function () { return fetch(\"https://stats.example.net/ping\"); }," +
+    " files: function () { return vendetta.metro.common.ReactNative.NativeModules.DCDFileManager; }, onLoad");
+  assert.notEqual(code, COUNTER, "the fixture has an onLoad to put the extra functions before");
+  const served = { [BASE + "manifest.json"]: JSON.stringify(manifestFor(code)), [BASE + "index.js"]: code };
+  const { w } = await installerWorld(served);
+  let c = null;
+  w.fushicho.vendetta.check(BASE).then((x) => { c = x; });
+  await pump(w, 3);
+  assert.deepEqual(plain(c.uses.slice(0, 4)), [
+    "Reads your Discord login token (getToken, AuthenticationStore)",
+    "Makes its own network requests (fetch)",
+    "Uses Android native modules directly (NativeModules, file manager module)",
+    "Names these web hosts: stats.example.net",
+  ]);
+  const m = openPage(w, "compat:vendetta-add");
+  collectElements(m.tree).find((e) => e.props && e.props.label === "Plugin URL" && typeof e.props.onChange === "function").props.onChange(BASE);
+  m.rerender();
+  byKey(m.tree, "check").props.onPress();
+  m.rerender();
+  await pump(w, 3);
+  m.rerender();
+  const labels = labelsOf(m.tree);
+  assert.ok(labels.includes("What the code uses"));
+  const list = labels.find((t) => t.startsWith("• "));
+  assert.ok(list, labels.join(" | "));
+  assert.equal(list.split("\n").length, 4);
+  assert.match(list, /^• Reads your Discord login token \(getToken, AuthenticationStore\)\n• Makes its own network requests/);
+  assert.ok(labels.some((t) => /can't tell you a plugin is safe/.test(t)));
 });
 
 test("a Vendetta plugin's page: update needs a check and a confirmation; uninstall needs a confirmation", async () => {

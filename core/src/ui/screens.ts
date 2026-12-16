@@ -46,6 +46,8 @@ export interface ScreenDeps {
   /** Runs Discord's JavaScript again with Fushicho; the app stays open (plugins, JavaScript tweaks). */
   reload?(): void;
   shareLog?(which: "loader" | "core"): void;
+  /** Versions, tweak report, plugins and recent log lines, scrubbed (diagnostics.ts), to the share sheet or the clipboard. */
+  shareDiagnostics?(how: "share" | "copy"): void;
   /** A plugin's settings page definition (unchecked), or undefined. */
   pluginSettings?(id: string): unknown;
   /** The storage a plugin's settings are saved in. */
@@ -496,6 +498,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
     function LogsPage(props: { nav: Nav }) {
       const nav = props.nav;
       const share = deps.shareLog;
+      const diag = deps.shareDiagnostics;
       const lines = deps.recentLog ? deps.recentLog().slice(-RECENT_LINES) : [];
       return k.page([
         backRow(nav),
@@ -507,6 +510,10 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
           key: "crashes", label: "Crashes", subLabel: crashCount(deps.crashes().length),
           icon: k.icon("CircleErrorIcon"), arrow: true, onPress: function () { nav.open("crashes"); },
         })]) : null,
+        diag ? k.group("diagnostics", "Diagnostics", [
+          k.row({ key: "diag-share", label: "Share diagnostics", subLabel: "Versions, tweak report, plugins and recent log lines in one text", icon: k.icon("FileIcon"), onPress: function () { diag("share"); } }),
+          k.row({ key: "diag-copy", label: "Copy diagnostics", subLabel: "The same text, to the clipboard", icon: k.icon("CopyIcon"), onPress: function () { diag("copy"); } }),
+        ], "Tokens, passwords, emails, link user names and queries, and long IDs are replaced by <...> first. The loader and core logs are shared as they are.") : null,
         k.group("recent", "Recent lines", [k.row({ key: "refresh", label: "Refresh", icon: k.icon("RetryIcon"), onPress: nav.rerender })],
           lines.length ? "The newest " + lines.length + " lines are below." : undefined),
         lines.length ? k.block("lines", [k.text(lines.join("\n"), "mono", "t")]) : k.block("lines", [k.text("No lines yet.", "muted", "t")]),

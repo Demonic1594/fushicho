@@ -388,6 +388,10 @@ Tips:
 - Log what you found before patching (`api.log.info(Object.keys(mod))`).
 - A plugin that throws in `start` shows up in `fushicho.plugins.list()` with
   `running: false` and an `error` message.
+- An async error nobody catches (a rejected promise without `.catch`) is
+  logged as `unhandled promise rejection in plugin <name> (<file>)` with its
+  stack, by the `rejections` tweak. A plugin that produces 20 of them within
+  10 seconds is logged once as flooding and then only counted.
 - If Discord fails to finish starting twice in a row, the third start is in
   safe mode, with plugins off for that start. Fix or remove the plugin file
   before Discord starts normally again.
@@ -434,8 +438,15 @@ page and Discord keeps running.
    It must start with `https://`.
 3. Tap **Check plugin**. Fushicho downloads the manifest and the code and shows
    the plugin's name, authors, description, where it comes from and how big it
-   is, with a warning that a plugin runs with your Discord account. Nothing is
-   installed yet.
+   is, with a warning that a plugin runs with your Discord account. Under
+   **What the code uses** it lists what a search of the code's text found, one
+   line each: reading the login token (`getToken`, `AuthenticationStore`), its
+   own network requests (`fetch`, `XMLHttpRequest`, `WebSocket`) and the web
+   hosts the code names (up to 8), Android native modules (`NativeModules`,
+   `TurboModuleRegistry`, the file manager module) and code built at run time
+   (`eval`, `new Function`). The code is never run for this, so hidden or
+   obfuscated code doesn't show: the list says what was found, never that a
+   plugin is safe. Nothing is installed yet.
 4. Tap **Install**, then **Reload Discord**. Discord's JavaScript runs again
    with the plugin (the app stays open), and the plugin shows in the Plugins
    list with a **Vendetta plugin** label.

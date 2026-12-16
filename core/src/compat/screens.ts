@@ -135,6 +135,14 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
         k.block("warning", [k.text(WARNING, "danger", "w")]),
       ];
       if (c.warnings.length) parts.push(k.block("notes", [k.text(c.warnings.join("\n"), "muted", "n")]));
+      if (c.uses && c.uses.length) {
+        // Every line but the last is a finding; the last says how they were found.
+        const found = c.uses.slice(0, -1);
+        const blocks = [k.text("What the code uses", "title", "ut")];
+        if (found.length) blocks.push(k.text(found.map(function (l) { return "• " + l; }).join("\n"), "body", "ul"));
+        blocks.push(k.text(c.uses[c.uses.length - 1], "muted", "un"));
+        parts.push(k.block("uses", blocks));
+      }
       const installed = "installed" in c && (c as any).installed;
       parts.push(k.group("decide", undefined, [
         installed

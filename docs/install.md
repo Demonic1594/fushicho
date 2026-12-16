@@ -461,7 +461,14 @@ Fushicho writes its own log files into its folder inside Discord's files, so you
 read them on the phone. The quickest way to send one:
 
 - In Discord: **Settings › Fushicho › Logs › Share loader log** (or **Share core log**).
-  This opens Android's share sheet with the newest part of the file.
+  This opens Android's share sheet with the newest part of the file, as it is.
+- To ask someone for help: **Settings › Fushicho › Logs › Share diagnostics** (or **Copy
+  diagnostics** for the clipboard). It sends one text with the Fushicho, Discord, React Native,
+  Hermes and Android versions, safe mode, the tweak report, the plugin list with each plugin's
+  state, and the last 150 lines of both logs. Before it leaves the phone, Discord tokens,
+  passwords and other secret values, email addresses, user names and passwords in links, link
+  queries, and long numbers such as user and channel IDs are replaced by `<token>`, `<email>`,
+  `<id>` and the like. This works on shapes, so read the text before posting it in public.
 - In the manager: **Settings › Share a Fushicho log from Discord** opens the system file picker
   (this needs [files access](#files-access-optional)); choose **Discord** in its side menu,
   then `files › fushicho › logs`.

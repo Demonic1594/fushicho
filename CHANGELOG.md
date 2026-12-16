@@ -218,6 +218,29 @@ on Android 17; the core runs inside Discord (its start notice shows).
   (React Native networking or OkHttp), so `noTrack` can be pointed at the
   right one.
 
+- JavaScript tweak `rejections` (on by default, log only): async errors that
+  nobody handled now show in Fushicho's log once each, with the plugin they
+  came from when its file is in the error's stack. A plugin that produces many
+  of them at once is reported once as flooding instead of filling the log.
+
+- **Share diagnostics** and **Copy diagnostics** on Settings › Fushicho › Logs:
+  one text with the versions, the tweak report, your plugins and their state,
+  and the last lines of both logs, for asking someone for help. Discord
+  tokens, passwords, email addresses, user names and queries in links, and
+  user or channel IDs are removed from it first.
+
+- Installing a Vendetta plugin now shows **What the code uses**: whether its
+  code reads your login token, makes its own network requests (and to which
+  web hosts), uses Android native modules or builds code at run time. It is a
+  search of the code's text, so it says what was found, not that a plugin is
+  safe.
+
+### Changed
+
+- The core file is about 30% smaller (469 KB to 328 KB): it is now built
+  without spaces and comments. Nothing is renamed, so errors in the log still
+  name the functions they came from.
+
 ### Fixed
 
 - Vendetta plugins: Discord message and channel links (FirstMessage and the
