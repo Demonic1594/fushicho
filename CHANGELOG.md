@@ -66,6 +66,18 @@ on Android 17; the core runs inside Discord (its start notice shows).
   real plugins on a phone so far.
 - A "Load modules for Vendetta plugins" switch (on by default) for the forced
   module loading those plugins expect; it only runs while such a plugin is on.
+- Vendetta plugins start faster: their module finders go through Discord's
+  modules about twice as fast, `vendetta.metro.modules` no longer scans every
+  module on each read, the finder cache is also renewed when Discord's module
+  count changes, survives a damaged file and is written only when it changed,
+  plugin storage is saved less often and not at all when nothing changed, and
+  checking a plugin's hash at install takes half the time. (Measured with a
+  synthetic benchmark on a PC, not on the phone: a full search over 5000 modules
+  3.3 -> 1.9 ms, a storage changed every 100 ms for 10 s written 5 times instead
+  of 25, a 1 MB hash 455 -> 223 ms on Hermes.)
+- `loader.log` has one line per start for the Vendetta finders (finds, cache
+  hits, full searches, modules initialised, time), and each Vendetta plugin's
+  start line says the same for that plugin.
 - Tweaks report what they found (active, partly active, not found) on the
   Tweaks page and in one `tweaks:` log line; each tweak has its own page.
 - New tweaks: Sentry off in Discord's JavaScript, tweak guard (turns off a
