@@ -334,13 +334,62 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   finders see only initialised modules and write nothing to the cache. Filters test the default
   export first when the module is an ES module. Results of keyed filters (`byProps`, `byName`, …;
   key = kind + JSON of the arguments, read-only on the filter) are cached in
-  `vendetta/metro-cache.json` as `{ v: 2, discord, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
-  `discord` is the version name and code, so another Discord version (or format) replaces the file.
-  A cached id is used only if Metro defined it and the filter still matches it; otherwise the walk
-  runs again. Saved 2 s after a change. The research names no module that must never be forced,
-  so there is no deny list beyond the failed-module list. Catch-all exports (React Native's
-  bridgeless NativeModules proxy, which claims every property) are skipped like in Fushicho's own
-  finders.
+  `vendetta/metro-cache.json` as `{ v: 2, discord, modules, keys: { key: {id} | {none: moduleCount} | {ids, count} } }`;
+  `discord` is the version name and code and `modules` the module count when the cache was
+  started, so another Discord version, format or bundle (same version, other module count)
+  replaces the file. A file without `modules` (older) is read and rewritten with it. Each entry
+  is checked when the file is read: a damaged one is dropped on its own, a file that isn't JSON
+  is replaced. A cached id is used only if Metro defined it and the filter still matches it;
+  otherwise the walk runs again and the entry is corrected. A `none` entry answers a miss with
+  no walk while the module count is unchanged. Above 1500 entries a save keeps only those used
+  this start. Filters without a key (`find(fn)` with the plugin's own function) can't be cached:
+  two closures with the same source can match different modules, so they always walk. The
+  research names no module that must never be forced, so there is no deny list beyond the
+  failed-module list. Catch-all exports (React Native's bridgeless NativeModules proxy, which
+  claims every property) are skipped like in Fushicho's own finders.
+- **Vendetta finders: speed.** Ids are sorted once per module count (not at all when Metro
+  defined them in order). For each position `eager.ts` keeps what a filter sees there: the ES
+  default (checked as usable) then the module, worked out once per exports object; a walk over
+  initialised modules is one `exportsOf` lookup (to notice a replaced exports object) plus the
+  filter calls per module. `byProps` with one prop has no loop. `modules[id]`, `id in modules`
+  and `Object.keys(modules)` use a text-to-id table built once per module count. The cache file
+  is written once the finders were quiet for a tick (500 ms; at most 10 s of steady finds) and
+  only when its text changed; a warm start that found everything in the cache writes nothing.
+  Finding several pending filters in one pass was considered: the finders are synchronous, so
+  only lazy finders could be batched, and the plugins scanned use none. `stats()` gives
+  `finds`, `walks`, `cacheHits`, `cacheMisses`, `initialised`, `failed`, `unforced`, `tested`
+  (modules a filter was tried on), `ms` and `initMs` (time in finders, and the part spent
+  initialising modules). Each plugin's start line says `finders: N finds, H from the cache,
+  W full searches, I modules initialised, T ms`, and one `vendetta finders this start: …` line
+  follows once the finds stop (a later line only for a burst that walked or initialised
+  modules, three at most). Benchmark: `node core/bench/run.mjs [--compare <rev>]` on a
+  synthetic 5000-module table shaped like Discord's (plain objects, ES modules, functions,
+  stores, null-prototype and catch-all proxies, throwing modules); `HERMES=<hermes CLI>` runs it
+  on Hermes too. Synthetic numbers, Hermes 0.12 CLI on a PC, not the phone:
+
+  | | before | after |
+  |---|---|---|
+  | full walk, 5000 initialised modules | 3.3 ms | 1.9 ms |
+  | 122 finds, first start (no cache; 1155 modules initialised) | 289 ms | 149 ms |
+  | same finds again in one session | 8 ms | 3.8 ms |
+  | warm start, 120 named finds from the cache (no walk either way) | 7 ms | 4 ms |
+  | 500 reads of `vendetta.metro.modules[id]` | 1384 ms | 9 ms |
+
+- **Plugin storage** (`storage.ts`): a deep proxy over the plain data; a nested object's proxy is
+  made once (WeakMap) and handed out again without rebuilding its path. Every set and delete is
+  reported to the emitter (`SET`/`DEL` with the path), also one that changes nothing, as plugins
+  expect, but a set of the same primitive (`Object.is`) or a delete of a missing key doesn't
+  schedule a save. A save waits until changes stop for 400 ms, at most 2 s from the first
+  unsaved change; when the last save took long (`backend.set` time, mostly `JSON.stringify` of a
+  big storage) the waits grow to 10x and 50x that time (10 s cap), so saving stays around 2% of
+  the JS thread. A file backend remembers the text it read or wrote and skips a write of the
+  same text. Synthetic 1.8 MB storage on the Hermes 0.12 CLI: a set every 100 ms for 10 s wrote
+  25 times (363 ms of saving) before and 5 times (84 ms) after; 20 sets of an unchanged value
+  wrote 20 times before and never after.
+- **SHA-256** (`sha256.ts`): the string's UTF-8 bytes go straight into the block's words (four
+  ASCII characters at a time), with the schedule and state in reused `Int32Array`s and the
+  rotations inline. 1 MB bundle on the Hermes 0.12 CLI: 455 ms before, 223 ms after; checked
+  against `node:crypto` in the tests.
 - **Text styles and fonts** (`typography.ts`): a module a plugin's finder returns with a
   `TextStyleSheet` or `Fonts` object is handed over as a view (the same view each time; reads of
   other properties, writes and patches go to Discord's module, which is never changed). A missing

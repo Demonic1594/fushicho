@@ -473,6 +473,11 @@ test("finder results are cached per Discord version: hits skip the search, stale
   assert.ok(s2.cacheHits >= 2, JSON.stringify(s2));
   assert.equal(s2.walks, 0, "no full search");
   assert.ok(w2.hasLog(/module cache loaded/));
+  assert.ok(w2.hasLog(/vendetta plugin Counter started \(finders: \d+ finds, \d+ from the cache, 0 full searches, \d+ modules? initialised, [\d.]+ ms/));
+  w2.tick(2000);
+  await w2.settle();
+  assert.ok(w2.hasLog(/vendetta finders this start: \d+ finds?, \d+ from the cache, 0 full searches/));
+  assert.equal(w2.T.fs["vendetta/metro-cache.json"], JSON.stringify(JSON.parse(w2.T.fs["vendetta/metro-cache.json"])), "still valid JSON");
 
   // another Discord version: the cache is not used and is replaced
   const other = { ...DEFAULT_NATIVE, discord: { versionName: "301.0", versionCode: 301000 } };

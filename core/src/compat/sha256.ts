@@ -56,60 +56,135 @@ export function utf8Length(text: string): number {
   return n;
 }
 
-function rotr(x: number, n: number): number {
-  return (x >>> n) | (x << (32 - n));
+// The 64 message-schedule words and the state, reused by every call (the
+// JS thread is single: no call can interleave with another).
+const W = typeof Int32Array === "function" ? new Int32Array(64) : new Array<number>(64);
+const KW = typeof Int32Array === "function" ? new Int32Array(K) : K.slice();
+const H = typeof Int32Array === "function" ? new Int32Array(8) : new Array<number>(8);
+
+/**
+ * One 64-byte block, already in W[0..15]. Written out without helper calls
+ * (rotations inline): Hermes interprets this, and calls cost more than the
+ * arithmetic.
+ */
+function compress(): void {
+  for (let t = 16; t < 64; t++) {
+    const x = W[t - 15];
+    const y = W[t - 2];
+    const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+    const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+    W[t] = (W[t - 16] + s0 + W[t - 7] + s1) | 0;
+  }
+  let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+  for (let t = 0; t < 64; t++) {
+    const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+    const t1 = (h + S1 + ((e & f) ^ (~e & g)) + KW[t] + W[t]) | 0;
+    const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+    const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+    h = g;
+    g = f;
+    f = e;
+    e = (d + t1) | 0;
+    d = c;
+    c = b;
+    b = a;
+    a = (t1 + t2) | 0;
+  }
+  H[0] = (H[0] + a) | 0;
+  H[1] = (H[1] + b) | 0;
+  H[2] = (H[2] + c) | 0;
+  H[3] = (H[3] + d) | 0;
+  H[4] = (H[4] + e) | 0;
+  H[5] = (H[5] + f) | 0;
+  H[6] = (H[6] + g) | 0;
+  H[7] = (H[7] + h) | 0;
 }
 
+/**
+ * SHA-256 of the string's UTF-8 bytes. The bytes are never collected: they
+ * are packed into the block's words as the string is read, four ASCII
+ * characters at a time where possible.
+ */
 export function sha256Hex(text: string): string {
-  const bytes = utf8Bytes(text);
-  const bitLength = bytes.length * 8;
-  bytes.push(0x80);
-  while (bytes.length % 64 !== 56) bytes.push(0);
-  // 64-bit big-endian length; the high word is 0 for anything under 512 MiB.
-  const high = Math.floor(bitLength / 0x100000000);
-  const low = bitLength >>> 0;
-  bytes.push((high >>> 24) & 255, (high >>> 16) & 255, (high >>> 8) & 255, high & 255);
-  bytes.push((low >>> 24) & 255, (low >>> 16) & 255, (low >>> 8) & 255, low & 255);
-
-  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-  const W = new Array<number>(64);
-  for (let off = 0; off < bytes.length; off += 64) {
-    for (let t = 0; t < 16; t++) {
-      const j = off + t * 4;
-      W[t] = ((bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3]) | 0;
+  H[0] = 0x6a09e667; H[1] = 0xbb67ae85 | 0; H[2] = 0x3c6ef372; H[3] = 0xa54ff53a | 0;
+  H[4] = 0x510e527f; H[5] = 0x9b05688c | 0; H[6] = 0x1f83d9ab; H[7] = 0x5be0cd19;
+  const len = text.length;
+  let word = 0; // the word being filled
+  let fill = 0; // bytes in `word` (0..3)
+  let wi = 0; // words in the block (0..15)
+  let bytes = 0; // message length so far
+  let i = 0;
+  while (i < len) {
+    // Fast path: at a word boundary with four ASCII characters ahead.
+    if (fill === 0 && i + 3 < len) {
+      const c0 = text.charCodeAt(i);
+      const c1 = text.charCodeAt(i + 1);
+      const c2 = text.charCodeAt(i + 2);
+      const c3 = text.charCodeAt(i + 3);
+      if ((c0 | c1 | c2 | c3) < 0x80) {
+        W[wi++] = (c0 << 24) | (c1 << 16) | (c2 << 8) | c3;
+        bytes += 4;
+        i += 4;
+        if (wi === 16) {
+          compress();
+          wi = 0;
+        }
+        continue;
+      }
     }
-    for (let t = 16; t < 64; t++) {
-      const s0 = rotr(W[t - 15], 7) ^ rotr(W[t - 15], 18) ^ (W[t - 15] >>> 3);
-      const s1 = rotr(W[t - 2], 17) ^ rotr(W[t - 2], 19) ^ (W[t - 2] >>> 10);
-      W[t] = (W[t - 16] + s0 + W[t - 7] + s1) | 0;
+    let c = text.charCodeAt(i++);
+    let n: number; // bytes for this code point
+    let cp = c;
+    if (c < 0x80) n = 1;
+    else if (c < 0x800) n = 2;
+    else if (c >= 0xd800 && c <= 0xdfff) {
+      const d = i < len ? text.charCodeAt(i) : 0;
+      if (c <= 0xdbff && d >= 0xdc00 && d <= 0xdfff) {
+        cp = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
+        i++;
+        n = 4;
+      } else {
+        cp = 0xfffd; // a lone surrogate, as TextEncoder writes it
+        n = 3;
+      }
+    } else n = 3;
+    // Emit the code point's bytes, high first.
+    for (let k = n - 1; k >= 0; k--) {
+      c = k === n - 1
+        ? (n === 1 ? cp : n === 2 ? 0xc0 | (cp >> 6) : n === 3 ? 0xe0 | (cp >> 12) : 0xf0 | (cp >> 18))
+        : 0x80 | ((cp >> (6 * k)) & 63);
+      word = (word << 8) | c;
+      if (++fill === 4) {
+        W[wi++] = word;
+        word = 0;
+        fill = 0;
+        if (wi === 16) {
+          compress();
+          wi = 0;
+        }
+      }
     }
-    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
-    for (let t = 0; t < 64; t++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const t1 = (h + S1 + ch + K[t] + W[t]) | 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const t2 = (S0 + maj) | 0;
-      h = g;
-      g = f;
-      f = e;
-      e = (d + t1) | 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (t1 + t2) | 0;
-    }
-    H[0] = (H[0] + a) | 0;
-    H[1] = (H[1] + b) | 0;
-    H[2] = (H[2] + c) | 0;
-    H[3] = (H[3] + d) | 0;
-    H[4] = (H[4] + e) | 0;
-    H[5] = (H[5] + f) | 0;
-    H[6] = (H[6] + g) | 0;
-    H[7] = (H[7] + h) | 0;
+    bytes += n;
   }
+  // Padding: 0x80, zeros, then the bit length as 64 bits.
+  word = (word << 8) | 0x80;
+  fill++;
+  while (fill !== 4) {
+    word <<= 8;
+    fill++;
+  }
+  W[wi++] = word;
+  if (wi > 14) {
+    while (wi < 16) W[wi++] = 0;
+    compress();
+    wi = 0;
+  }
+  while (wi < 14) W[wi++] = 0;
+  // high word is 0 below 512 MiB
+  W[14] = Math.floor(bytes / 0x20000000) | 0;
+  W[15] = (bytes * 8) | 0;
+  compress();
   let hex = "";
-  for (let i = 0; i < 8; i++) hex += ("00000000" + (H[i] >>> 0).toString(16)).slice(-8);
+  for (let k = 0; k < 8; k++) hex += ("00000000" + (H[k] >>> 0).toString(16)).slice(-8);
   return hex;
 }

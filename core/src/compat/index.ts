@@ -7,7 +7,7 @@ import type { Kit } from "../ui/kit";
 import { errorMessage, later } from "../util";
 import { createCommands } from "./commands";
 import { createCommon } from "./common";
-import { createEager, vdFilters, type CacheData } from "./eager";
+import { createEager, vdFilters } from "./eager";
 import {
   checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, PLUGIN_ID_PREFIX, STORAGE_DIR, versionOf,
   type Candidate, type FetchText, type VdMeta,
@@ -180,9 +180,9 @@ export function createCompat(deps: CompatDeps) {
   }
 
   const eager = createEager(deps.defined, log, deps.discordVersion, {
-    load: function () { return io.read(METRO_CACHE_FILE).then(function (t) { return t ? JSON.parse(t) : null; }); },
-    save: function (data: CacheData) {
-      io.write(METRO_CACHE_FILE, JSON.stringify(data)).then(undefined, function (e) { log.warn("vendetta: writing the module cache failed:", errorMessage(e)); });
+    load: function () { return io.read(METRO_CACHE_FILE); },
+    save: function (text: string) {
+      io.write(METRO_CACHE_FILE, text).then(undefined, function (e) { log.warn("vendetta: writing the module cache failed:", errorMessage(e)); });
     },
   }, canForce);
   const typo = createTypographyGuard(log);
@@ -465,9 +465,7 @@ export function createCompat(deps: CompatDeps) {
             }],
           });
         }
-        const after = eager.stats();
-        log.info("vendetta plugin " + name + " started (" + (after.finds - before.finds) + " finds, " + (after.cacheHits - before.cacheHits) +
-          " from the cache, " + (after.initialised - before.initialised) + " modules initialised by finders)");
+        log.info("vendetta plugin " + name + " started (finders: " + eager.describe(before) + ")");
       });
     }).then(undefined, function (e: unknown) {
       callUnload(d);

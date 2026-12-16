@@ -1,7 +1,7 @@
 import { G } from "../env";
 import type { Logger } from "../logger";
-import { isCatchAll, type MetroDefined } from "../metro";
-import { hasOwn } from "../util";
+import { clock, isCatchAll, type MetroDefined } from "../metro";
+import { hasOwn, later } from "../util";
 
 /**
  * Module finders with the semantics Vendetta-format plugins expect.
@@ -26,9 +26,18 @@ import { hasOwn } from "../util";
  *    Discord's intl message proxy) are skipped. A filter that throws counts as
  *    "no match".
  *  - Results of the named finders are kept in a cache file per Discord
- *    version (filter key -> module id, or "none" with how many modules there
- *    were), so later starts initialise only the modules they need. A cached
- *    id is always tested again, and a stale entry falls back to the walk.
+ *    version and module count (filter key -> module id, or "none" with how
+ *    many modules there were), so later starts initialise only the modules
+ *    they need. A cached id is always tested again, and a stale entry falls
+ *    back to the walk.
+ *
+ * Speed (docs/architecture.md, "Vendetta finders"): ids are sorted once per
+ * module count. What each module offers a filter (its default export and the
+ * module itself, already checked as usable) is worked out once per exports
+ * object and kept in arrays by position, so walking initialised modules costs
+ * one Map lookup plus the filter calls per module. The cache file is written
+ * once the finders have been quiet for a moment, and only when its text
+ * changed.
  */
 
 export type VdFilter = ((m: any) => any) & { vdKey?: string };
@@ -36,33 +45,64 @@ export type VdFilter = ((m: any) => any) & { vdKey?: string };
 export interface CacheData {
   v: number;
   discord: string;
+  /** How many modules Metro had been given when this cache was started; another count means another bundle. */
+  modules?: number;
   keys: Record<string, CacheEntry>;
 }
 
-export type CacheEntry = { id: unknown } | { ids: unknown[] } | { none: number };
+type CacheId = number | string;
+export type CacheEntry = { id: CacheId } | { ids: CacheId[]; count: number } | { none: number };
 
 export interface CacheStore {
+  /** The cache file: its text (or the parsed object), or null when there is none. */
   load(): Promise<unknown>;
-  save(data: CacheData): void;
+  /** Writes the cache file. Only called when its text changed. */
+  save(text: string): void;
 }
 
 export interface EagerStats {
   finds: number;
+  /** Finds that went through the modules one by one (no usable cache entry). */
   walks: number;
   cacheHits: number;
   cacheMisses: number;
+  /** Modules the finders initialised (Discord hadn't needed them yet). */
   initialised: number;
   failed: number;
   /** Finds that ran without forced loading (no Vendetta plugin active, or the switch is off). */
   unforced: number;
+  /** Modules a filter was tried on. */
+  tested: number;
+  /** Time spent in the finders, in ms (0.1 steps), including initialising modules. */
+  ms: number;
+  /** The part of `ms` spent initialising modules. */
+  initMs: number;
 }
 
 // 2: filter keys are the filter's kind and its JSON-encoded arguments, so two
 // different filters can't share an entry ("props:a,b" was both byProps("a,b")
-// and byProps("a", "b")).
+// and byProps("a", "b")). Files without `modules` (written before it was
+// added) are still read, and rewritten with it.
 export const CACHE_FORMAT = 2;
 
+/** Above this many entries, a save keeps only the ones this session used. */
+export const CACHE_MAX_KEYS = 1500;
+
+// The cache file is saved (and the summary line logged) once a tick passes
+// with no find, or after SAVE_MAX_TICKS ticks of steady use.
+const TICK_MS = 500;
+const SAVE_MAX_TICKS = 20;
+// Summary lines after the first one, at most (only bursts that walked or initialised modules).
+const MAX_LATER_SUMMARIES = 3;
+
 const LAZY_TARGET = typeof Symbol === "function" ? Symbol("fushicho.vendetta.lazyTarget") : "__fushichoLazyTarget";
+
+// What we know of the module at a position.
+const UNSEEN = 0;
+const SEEN = 1;
+const BROKEN = 2;
+/** "Nothing for a filter here". */
+const NOTHING: any = typeof Symbol === "function" ? Symbol("fushicho.vendetta.nothing") : { nothing: true };
 
 function compareIds(a: any, b: any): number {
   const na = typeof a === "number";
@@ -73,6 +113,12 @@ function compareIds(a: any, b: any): number {
   const sa = String(a);
   const sb = String(b);
   return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+/** True when ids are already in ascending order (Metro bundles define them that way). */
+function inOrder(ids: unknown[]): boolean {
+  for (let i = 1; i < ids.length; i++) if (compareIds(ids[i - 1], ids[i]) > 0) return false;
+  return true;
 }
 
 /** False for exports no filter should see. */
@@ -96,18 +142,15 @@ function safeTest(filter: VdFilter, value: any): boolean {
   }
 }
 
-/** The export a filter matched (default first), wrapped so a falsy export still counts. */
-function testExports(filter: VdFilter, exports: any): { value: any } | undefined {
-  if (!usableExport(exports)) return undefined;
+/** The ES-module default a filter should see first, or NOTHING. */
+function defaultOf(exports: any): any {
   let def: any;
   try {
     def = exports.__esModule ? exports.default : undefined;
   } catch (_) {
     def = undefined;
   }
-  if (def != null && usableExport(def) && safeTest(filter, def)) return { value: def };
-  if (safeTest(filter, exports)) return { value: exports };
-  return undefined;
+  return def != null && usableExport(def) ? def : NOTHING;
 }
 
 /** Gives a filter its cache key; read-only, so a plugin can't make two filters share an entry by accident. */
@@ -140,9 +183,14 @@ function read(m: any, key: string): any {
 
 export const vdFilters = {
   byProps: function (...props: any[]): VdFilter {
-    return keyed(function (m: any) {
-      if (!props.length || m == null) return false;
-      for (let i = 0; i < props.length; i++) if (m[props[i]] === undefined) return false;
+    const n = props.length;
+    const p0 = props[0];
+    // One prop is by far the most common call: no loop for it.
+    return keyed(n === 1 ? function (m: any) {
+      return m != null && m[p0] !== undefined;
+    } : function (m: any) {
+      if (!n || m == null) return false;
+      for (let i = 0; i < n; i++) if (m[props[i]] === undefined) return false;
       return true;
     }, keyOf("props", props));
   },
@@ -183,26 +231,76 @@ export interface Eager {
   /** Waits (at most a few seconds) for the cache file to be read. */
   ready(): Promise<void>;
   stats(): EagerStats;
+  /** "12 finds, 10 from the cache, 1 full search, 3 modules initialised, 4.2 ms" for the work since `since`. */
+  describe(since?: EagerStats): string;
   /** Writes pending cache changes now (tests). */
   flushCache(): void;
 }
 
+function isId(v: unknown): v is CacheId {
+  return typeof v === "number" || typeof v === "string";
+}
+
+/** A cache entry as this file writes them, or null for anything else (a damaged or hand-edited file). */
+function cleanEntry(e: any): CacheEntry | null {
+  if (e == null || typeof e !== "object" || Array.isArray(e)) return null;
+  if (hasOwn(e, "id")) return isId(e.id) ? { id: e.id } : null;
+  if (hasOwn(e, "none")) return typeof e.none === "number" && e.none >= 0 ? { none: e.none } : null;
+  if (hasOwn(e, "ids")) {
+    if (!Array.isArray(e.ids) || typeof e.count !== "number") return null;
+    for (let i = 0; i < e.ids.length; i++) if (!isId(e.ids[i])) return null;
+    return { ids: e.ids.slice(), count: e.count };
+  }
+  return null;
+}
+
+function sameEntry(a: any, b: any): boolean {
+  if ("id" in b) return "id" in a && a.id === b.id;
+  if ("none" in b) return "none" in a && a.none === b.none;
+  if (!("ids" in a) || a.count !== b.count || a.ids.length !== b.ids.length) return false;
+  for (let i = 0; i < b.ids.length; i++) if (a.ids[i] !== b.ids[i]) return false;
+  return true;
+}
+
+function round(ms: number): number {
+  return Math.round(ms * 10) / 10;
+}
+
 export function createEager(defined: MetroDefined, log: Logger, discordVersion: string, store: CacheStore | null, canForce?: () => boolean): Eager {
-  const failed = new Set<unknown>();
+  // ---- positions: ids sorted once per module count, and what we know of each module
   let sorted: unknown[] = [];
   let sortedFor = -1;
-  let known = new Set<unknown>();
-  const stats: EagerStats = { finds: 0, walks: 0, cacheHits: 0, cacheMisses: 0, initialised: 0, failed: 0, unforced: 0 };
+  let position = new Map<unknown, number>(); // id -> position in `sorted`
+  let state: number[] = []; // UNSEEN / SEEN / BROKEN
+  let seenExports: any[] = []; // the exports object `first` and `second` were worked out from
+  let first: any[] = []; // what a filter sees first: the ES default, or the module, or NOTHING
+  let second: any[] = []; // what it sees next: the module (when `first` is its default), or NOTHING
+  const failedIds = new Set<unknown>(); // kept across re-sorts: Metro never runs a factory twice
+
+  const stats: EagerStats = { finds: 0, walks: 0, cacheHits: 0, cacheMisses: 0, initialised: 0, failed: 0, unforced: 0, tested: 0, ms: 0, initMs: 0 };
+  let msExact = 0;
+  let initMsExact = 0;
+
   let cache: CacheData = { v: CACHE_FORMAT, discord: discordVersion, keys: Object.create(null) };
+  let lastText: string | null = null; // the file's text as read or last written
+  const used = new Set<string>(); // keys looked up or written this session
   let dirty = false;
-  let saveScheduled = false;
 
   function order(): unknown[] {
     const ids = defined.ids();
     if (ids.length !== sortedFor) {
-      sorted = ids.slice().sort(compareIds);
+      sorted = inOrder(ids) ? ids.slice() : ids.slice().sort(compareIds);
       sortedFor = ids.length;
-      known = new Set(sorted);
+      const n = sorted.length;
+      position = new Map();
+      state = new Array(n);
+      seenExports = new Array(n);
+      first = new Array(n);
+      second = new Array(n);
+      for (let i = 0; i < n; i++) {
+        position.set(sorted[i], i);
+        state[i] = failedIds.has(sorted[i]) ? BROKEN : UNSEEN;
+      }
     }
     return sorted;
   }
@@ -218,131 +316,293 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     return on;
   }
 
-  function exportsFor(id: unknown, force: boolean): any {
-    if (failed.has(id)) return undefined;
-    if (defined.initialised(id)) return defined.exportsOf(id);
-    if (!force) return undefined;
+  function classify(i: number, exports: any): void {
+    state[i] = SEEN;
+    seenExports[i] = exports;
+    if (!usableExport(exports)) {
+      first[i] = NOTHING;
+      second[i] = NOTHING;
+      return;
+    }
+    const def = defaultOf(exports);
+    if (def === NOTHING) {
+      first[i] = exports;
+      second[i] = NOTHING;
+    } else {
+      first[i] = def;
+      second[i] = exports;
+    }
+  }
+
+  /**
+   * Makes sure the module at position i is worked out; false when it can't
+   * be looked at (broken, or not initialised and not forcing).
+   */
+  function prepare(i: number, force: boolean): boolean {
+    const st = state[i];
+    if (st === BROKEN) return false;
+    const id = sorted[i];
+    if (st === SEEN) {
+      // An initialised module stays initialised; only a replaced exports object needs a new look.
+      const e = defined.exportsOf(id);
+      if (e !== seenExports[i]) classify(i, e);
+      return true;
+    }
+    if (defined.initialised(id)) {
+      classify(i, defined.exportsOf(id));
+      return true;
+    }
+    if (!force) return false;
+    const t0 = clock();
     const r = defined.load(id);
+    initMsExact += clock() - t0;
     if (!r.ok) {
-      failed.add(id);
+      state[i] = BROKEN;
+      failedIds.add(id);
       stats.failed++;
-      return undefined;
+      return false;
     }
     stats.initialised++;
-    return r.exports;
+    classify(i, r.exports);
+    return true;
   }
 
+  /**
+   * Walks positions from `from`, calling `onHit(i, export)` for each match
+   * until it returns true. The loop is written out (no helper calls for
+   * modules already looked at): it runs over every module on a miss.
+   */
+  function walk(filter: VdFilter, force: boolean, onHit: (i: number, value: any) => boolean): void {
+    const n = sorted.length;
+    let tested = 0;
+    for (let i = 0; i < n; i++) {
+      if (state[i] === SEEN) {
+        const e = defined.exportsOf(sorted[i]);
+        if (e !== seenExports[i]) classify(i, e);
+      } else if (!prepare(i, force)) {
+        continue;
+      }
+      const a = first[i];
+      if (a === NOTHING) continue;
+      tested++;
+      let hit: any = NOTHING;
+      try {
+        if (filter(a)) hit = a;
+      } catch (_) {
+        /* a filter that throws doesn't match */
+      }
+      if (hit === NOTHING) {
+        const b = second[i];
+        if (b !== NOTHING) {
+          try {
+            if (filter(b)) hit = b;
+          } catch (_) {
+            /* no match */
+          }
+        }
+      }
+      if (hit !== NOTHING && onHit(i, hit)) break;
+    }
+    stats.tested += tested;
+  }
+
+  /** The export at position i the filter matches (default first), or NOTHING. */
+  function testAt(filter: VdFilter, i: number): any {
+    const a = first[i];
+    if (a === NOTHING) return NOTHING;
+    stats.tested++;
+    if (safeTest(filter, a)) return a;
+    const b = second[i];
+    if (b !== NOTHING && safeTest(filter, b)) return b;
+    return NOTHING;
+  }
+
+  // ---- quiet ticks: save the cache file and log the summary once finds stop
+  let ticking = false;
+  let ticks = 0;
+  let busy = false;
+  let summaryBase: EagerStats | null = null;
+  let laterSummaries = 0;
+
+  function noteWork(): void {
+    busy = true;
+    if (ticking) return;
+    ticking = true;
+    ticks = 0;
+    try {
+      later(tick, TICK_MS);
+    } catch (_) {
+      ticking = false;
+    }
+  }
+
+  function tick(): void {
+    ticks++;
+    if (busy && ticks < SAVE_MAX_TICKS) {
+      busy = false;
+      try {
+        later(tick, TICK_MS);
+        return;
+      } catch (_) {
+        /* settle now */
+      }
+    }
+    busy = false;
+    ticking = false;
+    flush();
+    logSummary();
+  }
+
+  function logSummary(): void {
+    const now = snapshot();
+    const base = summaryBase;
+    if (base && now.finds === base.finds) return;
+    summaryBase = now;
+    if (base) {
+      if ((now.walks === base.walks && now.initialised === base.initialised) || laterSummaries >= MAX_LATER_SUMMARIES) return;
+      laterSummaries++;
+    }
+    log.info("vendetta finders " + (base ? "since then" : "this start") + ": " + describe(base || undefined) +
+      "; module cache " + Object.keys(cache.keys).length + " entries");
+  }
+
+  // ---- the cache file
   function remember(key: string | undefined, entry: CacheEntry): void {
     if (!key) return;
+    used.add(key);
     const old = hasOwn(cache.keys, key) ? cache.keys[key] : undefined;
-    if (old && JSON.stringify(old) === JSON.stringify(entry)) return;
+    if (old && sameEntry(old, entry)) return;
     cache.keys[key] = entry;
     dirty = true;
-    scheduleSave();
   }
 
-  function scheduleSave(): void {
-    if (!store || saveScheduled) return;
-    saveScheduled = true;
-    const run = function () {
-      saveScheduled = false;
-      flush();
-    };
-    try {
-      if (typeof G.setTimeout === "function") G.setTimeout(run, 2000);
-      else saveScheduled = false;
-    } catch (_) {
-      saveScheduled = false;
+  function cacheText(): string {
+    const keys = Object.keys(cache.keys);
+    if (keys.length > CACHE_MAX_KEYS) {
+      const kept = Object.create(null);
+      for (let i = 0; i < keys.length; i++) if (used.has(keys[i])) kept[keys[i]] = cache.keys[keys[i]];
+      cache = { v: CACHE_FORMAT, discord: discordVersion, modules: cache.modules, keys: kept };
+      log.info("vendetta: module cache had " + keys.length + " entries; kept the " + Object.keys(kept).length + " used this start");
     }
+    return JSON.stringify(cache);
   }
 
   function flush(): void {
     if (!store || !dirty) return;
     dirty = false;
     try {
-      store.save(cache);
+      if (cache.modules === undefined) cache.modules = order().length;
+      const text = cacheText();
+      if (text === lastText) return;
+      lastText = text;
+      store.save(text);
     } catch (e) {
       log.warn("vendetta: saving the module cache failed:", e);
     }
   }
 
+  function describe(since?: EagerStats): string {
+    const b: EagerStats = since || { finds: 0, walks: 0, cacheHits: 0, cacheMisses: 0, initialised: 0, failed: 0, unforced: 0, tested: 0, ms: 0, initMs: 0 };
+    const finds = stats.finds - b.finds;
+    const walks = stats.walks - b.walks;
+    const inits = stats.initialised - b.initialised;
+    return finds + (finds === 1 ? " find, " : " finds, ") + (stats.cacheHits - b.cacheHits) + " from the cache, " +
+      walks + (walks === 1 ? " full search, " : " full searches, ") +
+      inits + (inits === 1 ? " module" : " modules") + " initialised, " + round(msExact - b.ms) + " ms" +
+      (inits ? " (" + round(initMsExact - b.initMs) + " ms of it initialising)" : "");
+  }
+
+  function timed<T>(t0: number, value: T): T {
+    msExact += clock() - t0;
+    return value;
+  }
+
+  // ---- finders
   function find(filter: VdFilter): any {
     if (typeof filter !== "function") throw new TypeError("find needs a filter function");
+    const t0 = clock();
     stats.finds++;
+    noteWork();
     const force = forcing();
     const key = typeof filter.vdKey === "string" ? filter.vdKey : undefined;
     const ids = order();
     if (key && hasOwn(cache.keys, key)) {
+      used.add(key);
       const c: any = cache.keys[key];
-      if (c && typeof c.none === "number") {
+      if (typeof c.none === "number") {
         if (ids.length <= c.none) {
           stats.cacheHits++;
-          return undefined;
+          return timed(t0, undefined);
         }
-      } else if (c && "id" in c && known.has(c.id)) {
+      } else if (isId(c.id)) {
         // Only an id Metro was given: a damaged cache never makes us require an unknown module.
-        const hit = testExports(filter, exportsFor(c.id, force));
-        if (hit) {
-          stats.cacheHits++;
-          return hit.value;
+        const i = position.get(c.id);
+        if (i !== undefined && prepare(i, force)) {
+          const hit = testAt(filter, i);
+          if (hit !== NOTHING) {
+            stats.cacheHits++;
+            return timed(t0, hit);
+          }
         }
       }
       stats.cacheMisses++;
     }
     stats.walks++;
-    for (let i = 0; i < ids.length; i++) {
-      const hit = testExports(filter, exportsFor(ids[i], force));
-      if (hit) {
-        if (force) remember(key, { id: ids[i] });
-        return hit.value;
-      }
+    let found: any = NOTHING;
+    let at = -1;
+    walk(filter, force, function (i, value) {
+      found = value;
+      at = i;
+      return true;
+    });
+    if (found !== NOTHING) {
+      if (force) remember(key, { id: ids[at] as CacheId });
+      return timed(t0, found);
     }
     if (force) remember(key, { none: ids.length });
-    return undefined;
+    return timed(t0, undefined);
   }
 
   function findAll(filter: VdFilter): any[] {
     if (typeof filter !== "function") throw new TypeError("findAll needs a filter function");
+    const t0 = clock();
     stats.finds++;
+    noteWork();
     const force = forcing();
     const key = typeof filter.vdKey === "string" ? "all|" + filter.vdKey : undefined;
     const ids = order();
     if (key && hasOwn(cache.keys, key)) {
+      used.add(key);
       const c: any = cache.keys[key];
-      if (c && Array.isArray(c.ids) && typeof c.count === "number" && c.count === ids.length) {
+      if (Array.isArray(c.ids) && c.count === ids.length) {
         const out: any[] = [];
         let stale = false;
-        for (let i = 0; i < c.ids.length; i++) {
-          if (!known.has(c.ids[i])) {
+        for (let k = 0; k < c.ids.length; k++) {
+          const i = position.get(c.ids[k]);
+          const hit = i !== undefined && prepare(i, force) ? testAt(filter, i) : NOTHING;
+          if (hit === NOTHING) {
             stale = true;
             break;
           }
-          const hit = testExports(filter, exportsFor(c.ids[i], force));
-          if (!hit) {
-            stale = true;
-            break;
-          }
-          out.push(hit.value);
+          out.push(hit);
         }
         if (!stale) {
           stats.cacheHits++;
-          return out;
+          return timed(t0, out);
         }
       }
       stats.cacheMisses++;
     }
     stats.walks++;
     const out: any[] = [];
-    const matched: unknown[] = [];
-    for (let i = 0; i < ids.length; i++) {
-      const hit = testExports(filter, exportsFor(ids[i], force));
-      if (hit) {
-        out.push(hit.value);
-        matched.push(ids[i]);
-      }
-    }
-    if (force) remember(key, { ids: matched, count: ids.length } as any);
-    return out;
+    const matched: CacheId[] = [];
+    walk(filter, force, function (i, value) {
+      out.push(value);
+      matched.push(ids[i] as CacheId);
+      return false;
+    });
+    if (force) remember(key, { ids: matched, count: ids.length });
+    return timed(t0, out);
   }
 
   function lazy(resolve: () => any, what: string): any {
@@ -386,11 +646,31 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     });
   }
 
-  function moduleEntry(p: string): any {
+  // ---- the read-only module table: key text -> id, built once per module count
+  let names: string[] = [];
+  let byText = new Map<string, unknown>();
+  let namesFor = -1;
+  function nameTable(): Map<string, unknown> {
     const ids = defined.ids();
-    let id: unknown = p;
-    for (let i = 0; i < ids.length; i++) if (String(ids[i]) === p) { id = ids[i]; break; }
-    if (ids.indexOf(id) === -1) return undefined;
+    if (ids.length !== namesFor) {
+      namesFor = ids.length;
+      byText = new Map();
+      names = [];
+      for (let i = 0; i < ids.length; i++) {
+        const s = String(ids[i]);
+        if (!byText.has(s)) {
+          byText.set(s, ids[i]);
+          names.push(s);
+        }
+      }
+    }
+    return byText;
+  }
+
+  function moduleEntry(p: string): any {
+    const table = nameTable();
+    if (!table.has(p)) return undefined;
+    const id = table.get(p);
     const init = defined.initialised(id);
     return { isInitialized: init, publicModule: { exports: init ? defined.exportsOf(id) : undefined } };
   }
@@ -401,17 +681,68 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       return moduleEntry(p);
     },
     has: function (_t, p) {
-      return typeof p === "string" && defined.ids().some(function (id) { return String(id) === p; });
+      return typeof p === "string" && nameTable().has(p);
     },
-    ownKeys: function () { return defined.ids().map(String); },
+    ownKeys: function () {
+      nameTable();
+      return names.slice();
+    },
     getOwnPropertyDescriptor: function (_t, p) {
-      if (typeof p !== "string" || !defined.ids().some(function (id) { return String(id) === p; })) return undefined;
+      if (typeof p !== "string" || !nameTable().has(p)) return undefined;
       return { configurable: true, enumerable: true, writable: false, value: moduleEntry(p) };
     },
     set: function () { return false; },
     defineProperty: function () { return false; },
     deleteProperty: function () { return false; },
   }) : Object.create(null);
+
+  // ---- reading the cache file
+  function startNew(count: number, why: string | null): void {
+    cache.modules = count;
+    if (why) {
+      dirty = true; // replace the file
+      log.info("vendetta: " + why + "; starting a new one");
+    }
+  }
+
+  function adopt(raw: any): void {
+    const count = order().length;
+    if (typeof raw === "string") {
+      try {
+        raw = JSON.parse(raw);
+      } catch (_) {
+        startNew(count, "the module cache file is damaged");
+        return;
+      }
+    }
+    if (raw == null) {
+      startNew(count, null);
+      return;
+    }
+    if (typeof raw !== "object" || raw.v !== CACHE_FORMAT || raw.discord !== discordVersion || !raw.keys || typeof raw.keys !== "object") {
+      startNew(count, "module cache is for another Discord version or format");
+      return;
+    }
+    if (typeof raw.modules === "number" && raw.modules !== count) {
+      startNew(count, "module cache was made for " + raw.modules + " modules and Discord now has " + count);
+      return;
+    }
+    const keys = Object.create(null);
+    let dropped = 0;
+    const rawKeys = Object.keys(raw.keys);
+    for (let i = 0; i < rawKeys.length; i++) {
+      const e = cleanEntry(raw.keys[rawKeys[i]]);
+      if (e) keys[rawKeys[i]] = e;
+      else dropped++;
+    }
+    // Anything found before the file was read is newer: it wins.
+    const mine = Object.keys(cache.keys);
+    for (let i = 0; i < mine.length; i++) keys[mine[i]] = cache.keys[mine[i]];
+    cache = { v: CACHE_FORMAT, discord: discordVersion, modules: count, keys: keys };
+    if (dropped || mine.length || typeof raw.modules !== "number") dirty = true;
+    else lastText = JSON.stringify(cache);
+    log.info("vendetta: module cache loaded (" + Object.keys(keys).length + " entries" + (dropped ? ", " + dropped + " damaged ones dropped" : "") + ")");
+  }
 
   let loading: Promise<void> | null = null;
   function ready(): Promise<void> {
@@ -433,17 +764,17 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       } catch (_) {
         /* no timer: the read decides */
       }
-      s.load().then(function (raw: any) {
-        if (raw && typeof raw === "object" && raw.v === CACHE_FORMAT && raw.discord === discordVersion && raw.keys && typeof raw.keys === "object") {
-          const keys = Object.create(null);
-          Object.keys(raw.keys).forEach(function (k) { keys[k] = raw.keys[k]; });
-          // Anything found before the file was read is newer: it wins.
-          Object.keys(cache.keys).forEach(function (k) { keys[k] = cache.keys[k]; });
-          cache = { v: CACHE_FORMAT, discord: discordVersion, keys: keys };
-          log.info("vendetta: module cache loaded (" + Object.keys(keys).length + " entries)");
-        } else if (raw != null) {
-          dirty = true; // replace the file of another Discord version
-          log.info("vendetta: module cache is for another Discord version or format; starting a new one");
+      let reading: Promise<unknown>;
+      try {
+        reading = Promise.resolve(s.load());
+      } catch (e) {
+        reading = Promise.reject(e);
+      }
+      reading.then(function (raw: any) {
+        try {
+          adopt(raw);
+        } catch (e) {
+          log.warn("vendetta: the module cache could not be used:", e);
         }
         finish();
       }, function (e: unknown) {
@@ -454,6 +785,14 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     return loading;
   }
 
+  function snapshot(): EagerStats {
+    return {
+      finds: stats.finds, walks: stats.walks, cacheHits: stats.cacheHits, cacheMisses: stats.cacheMisses,
+      initialised: stats.initialised, failed: stats.failed, unforced: stats.unforced, tested: stats.tested,
+      ms: round(msExact), initMs: round(initMsExact),
+    };
+  }
+
   return {
     filters: vdFilters,
     find: find,
@@ -461,9 +800,8 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     lazy: lazy,
     modules: modules,
     ready: ready,
-    stats: function () {
-      return { finds: stats.finds, walks: stats.walks, cacheHits: stats.cacheHits, cacheMisses: stats.cacheMisses, initialised: stats.initialised, failed: stats.failed, unforced: stats.unforced };
-    },
+    stats: snapshot,
+    describe: describe,
     flushCache: flush,
   };
 }
