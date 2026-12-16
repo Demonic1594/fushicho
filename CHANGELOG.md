@@ -186,7 +186,8 @@ on Android 17; the core runs inside Discord (its start notice shows).
   is signed with to a file you pick, encrypted with a password you type
   (AES-256-GCM, PBKDF2 with 600,000 rounds). **Restore signing key** checks the
   password, shows the key's fingerprint and which installed Discord it matches,
-  and asks before it replaces the current key. After reinstalling the manager or
+  and asks before it replaces the current key (the restored key is read back
+  before it takes the old one's place). After reinstalling the manager or
   on a new phone, Discord can then be updated in place instead of reinstalled.
 - Manager: **Export manager settings** and **Import manager settings** save and
   load the theme, colours, installer and patch options as a JSON file (never the

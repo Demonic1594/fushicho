@@ -279,8 +279,10 @@ uses the safe mode above; every step logs one `Recovery:` line in `loader.log`.
   intent targets Discord's launcher activity with the action `dev.fushicho.action.SAFE_MODE`.
   The launcher activity's `onCreate` (hooked on `Activity`) and `onNewIntent` see that action,
   replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. If this
-  process already injected Fushicho without safe mode, Discord reloads (React Native's reload,
-  or a restart when that isn't found); otherwise the start that is loading reads the flag. An
+  process already injected Fushicho without safe mode, or in crash-loop safe mode (whose core
+  holds a copy of the config without the flag and would write it back), Discord reloads (React
+  Native's reload, or a restart when that isn't found); otherwise the start that is loading
+  reads the flag. An
   injection that read the config just before the flag was written reloads once
   (`RecoveryLogic.SafeModeRequests`). When Discord's own shortcuts fill the launcher's slots,
   the log says so and the two-finger hold remains.
