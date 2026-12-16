@@ -33,6 +33,7 @@ import { checkValue, normalizePage, valueFor } from "./ui/pages";
 import { pluginPageId } from "./ui/screens";
 import { createSettingsUi } from "./ui/settings";
 import { createCompat } from "./compat";
+import { buildDiagnostics } from "./diagnostics";
 import { createToast } from "./ui/toast";
 import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
 
@@ -397,31 +398,100 @@ function main(): void {
   }
 
 
-  // Shares the end of a log file through Android's share sheet (React Native's Share), or
-  // copies it when Share isn't there, so a log can be sent without a file manager.
-  function shareLog(which: "loader" | "core"): void {
-    const path = which === "loader" ? "logs/loader.log" : LOG_FILE;
-    bridge.call("fs.read", path).then(function (text: unknown): Promise<void> | void {
-      if (typeof text !== "string" || !text) {
-        toast("No " + which + " log yet.");
-        return;
-      }
-      if (text.length > SHARE_LOG_MAX) text = "[... first " + (text.length - SHARE_LOG_MAX) + " characters cut]\n" + text.slice(-SHARE_LOG_MAX);
-      const RN = metro.find(metro.filters.byProps("View", "Text", "ScrollView", "Switch"));
-      const Share = RN && RN.Share;
-      if (Share && typeof Share.share === "function") {
-        return Promise.resolve(Share.share({ message: text, title: "Fushicho " + which + " log" })).then(function () {});
+  // Hands text to Android's share sheet (React Native's Share), or copies it when Share isn't
+  // there or `how` is "copy", so a log can be sent without a file manager.
+  function shareText(text: string, title: string, what: string, how: "share" | "copy"): Promise<void> {
+    return Promise.resolve().then(function (): Promise<void> | void {
+      if (how === "share") {
+        const RN = metro.find(metro.filters.byProps("View", "Text", "ScrollView", "Switch"));
+        const Share = RN && RN.Share;
+        if (Share && typeof Share.share === "function") {
+          return Promise.resolve(Share.share({ message: text, title: title })).then(function () {});
+        }
       }
       const Clipboard = metro.find(metro.filters.byProps("setString", "getString"));
       if (Clipboard && typeof Clipboard.setString === "function") {
         Clipboard.setString(text);
-        toast("Copied the " + which + " log. Paste it where you want to send it.");
+        toast("Copied " + what + ". Paste it where you want to send it.");
         return;
       }
-      toast("Fushicho can't share or copy here. The file is files/fushicho/" + path + " in Discord's data.");
+      throw new Error("Fushicho can't share or copy here");
+    });
+  }
+
+  // Shares the end of a log file (as it is: it isn't scrubbed; Share diagnostics is).
+  function shareLog(which: "loader" | "core"): void {
+    const path = which === "loader" ? "logs/loader.log" : LOG_FILE;
+    bridge.call("fs.read", path).then(function (read: unknown): Promise<void> | void {
+      if (typeof read !== "string" || !read) {
+        toast("No " + which + " log yet.");
+        return;
+      }
+      let text: string = read;
+      if (text.length > SHARE_LOG_MAX) text = "[... first " + (text.length - SHARE_LOG_MAX) + " characters cut]\n" + text.slice(-SHARE_LOG_MAX);
+      return shareText(text, "Fushicho " + which + " log", "the " + which + " log", "share").then(undefined, function (e: unknown) {
+        if (errorMessage(e) !== "Fushicho can't share or copy here") throw e;
+        toast("Fushicho can't share or copy here. The file is files/fushicho/" + path + " in Discord's data.");
+      });
     }).then(undefined, function (e: unknown) {
       log.error("sharing the " + which + " log failed:", e);
       toast("Could not share the " + which + " log: " + errorMessage(e));
+    });
+  }
+
+  // Share diagnostics (diagnostics.ts): versions, the tweak report, the plugin list and recent
+  // log lines in one scrubbed text.
+  function collectDiagnostics(): Promise<string> {
+    const readLoader: Promise<string | null> = bridge.available
+      ? bridge.call("fs.read", "logs/loader.log").then(function (t: unknown) {
+        return typeof t === "string" ? t : null;
+      }, function (e: unknown) { return "(the loader log could not be read: " + errorMessage(e) + ")"; })
+      : Promise.resolve("(the loader log could not be read: the link to the loader isn't working)");
+    return readLoader.then(function (loaderLog) {
+      let d: any = {};
+      try {
+        d = (compat.api as any).debug.getDebugInfo() || {};
+      } catch (_) {
+        d = {};
+      }
+      const sub = function (o: any, k: string): any { return o && typeof o === "object" ? o[k] : undefined; };
+      let summary = "";
+      try {
+        summary = tweaks.summary();
+      } catch (_) {
+        summary = "";
+      }
+      return buildDiagnostics({
+        generatedAt: new Date().toISOString(),
+        core: VERSION,
+        loader: native.loaderVersion,
+        discord: discordVersion,
+        react: sub(d.react, "version"),
+        reactNative: sub(d.react, "nativeVersion"),
+        hermes: sub(d.hermes, "version"),
+        bytecode: sub(d.hermes, "bytecodeVersion"),
+        android: sub(d.os, "version"),
+        sdk: sub(d.os, "sdk"),
+        safeMode: safeMode,
+        safeModeReason: safeModeReason,
+        bridgeProblem: bridgeInternals.problem(),
+        moduleCount: metro.moduleCount,
+        pathCount: metro.pathCount,
+        tweaks: tweaks.api.list(),
+        tweakSummary: summary,
+        plugins: plugins.api.list(),
+        coreLog: recentLog(),
+        loaderLog: loaderLog,
+      });
+    });
+  }
+
+  function shareDiagnostics(how: "share" | "copy"): void {
+    collectDiagnostics().then(function (text) {
+      return shareText(text, "Fushicho diagnostics", "the diagnostics", how);
+    }).then(undefined, function (e: unknown) {
+      log.error("sharing the diagnostics failed:", e);
+      toast("Could not " + (how === "copy" ? "copy" : "share") + " the diagnostics: " + errorMessage(e));
     });
   }
 
@@ -481,6 +551,7 @@ function main(): void {
     restart: function () { restart(); },
     reload: reload,
     shareLog: shareLog,
+    shareDiagnostics: shareDiagnostics,
     pluginSettings: plugins.settingsOf,
     pluginStorage: function (id) { return createStorage(config, id); },
     restartPlugin: plugins.restart,

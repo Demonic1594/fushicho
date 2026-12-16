@@ -1,0 +1,124 @@
+import { redactText } from "./redact";
+
+/**
+ * The text of "Share diagnostics" (Settings > Fushicho > Logs): what someone
+ * helping with a problem asks for first, in one block, scrubbed by
+ * redact.ts before it leaves (tokens, secrets, emails, link credentials and
+ * queries, long IDs). Built from plain values, so it is easy to test.
+ *
+ * Idea from Unbound's diagnostics zip and Kettu's debug info (GPL-3.0 /
+ * BSD-3-Clause, behaviour only).
+ */
+
+export const DIAGNOSTICS_MAX = 60000;
+export const CORE_LINES = 150;
+export const LOADER_LINES = 150;
+
+export interface DiagnosticsInput {
+  generatedAt: string;
+  core: string;
+  loader: string | null;
+  discord: string | null;
+  /** From vendetta.debug.getDebugInfo() where it has them. */
+  react?: string;
+  reactNative?: string;
+  hermes?: string;
+  bytecode?: string | number;
+  android?: string | number;
+  sdk?: string | number;
+  safeMode: boolean;
+  safeModeReason: string | null;
+  bridgeProblem: string | null;
+  moduleCount?: number;
+  pathCount?: number;
+  tweaks: Array<{ id: string; enabled: boolean; state: string; stateText: string; status?: string }>;
+  tweakSummary?: string;
+  plugins: Array<{ id: string; name: string; version: string; kind?: string; enabled: boolean; running: boolean; error: string | null; hookErrors?: number }>;
+  coreLog: string[];
+  /** The loader's log text; a string starting "(" is a note that it couldn't be read. */
+  loaderLog: string | null;
+}
+
+function v(x: unknown): string {
+  return x === undefined || x === null || x === "" ? "unknown" : String(x);
+}
+
+function oneLine(s: string): string {
+  return s.replace(/[\r\n\u2028\u2029]+/g, " ");
+}
+
+function pluginLine(p: DiagnosticsInput["plugins"][number]): string {
+  const state: string[] = [p.enabled ? "on" : "off"];
+  if (p.enabled) state.push(p.running ? "running" : "not running");
+  if (p.error) state.push("error: " + oneLine(p.error).slice(0, 300));
+  if (p.hookErrors) state.push(p.hookErrors + " hook errors");
+  return "- " + p.id + " \"" + oneLine(p.name) + "\" " + (p.version || "?") + (p.kind ? " (" + p.kind + ")" : "") + ": " + state.join(", ");
+}
+
+function tail(lines: string[], n: number): string[] {
+  return lines.length > n ? lines.slice(lines.length - n) : lines.slice();
+}
+
+/** Builds the diagnostics text, scrubbed, at most `max` characters (the oldest log lines go first). */
+export function buildDiagnostics(input: DiagnosticsInput, max?: number): string {
+  const limit = typeof max === "number" && max > 1000 ? max : DIAGNOSTICS_MAX;
+  const head: string[] = [];
+  head.push("Fushicho diagnostics, " + input.generatedAt);
+  head.push("Scrubbed before sharing: tokens, passwords, emails, link user names, queries and long IDs are replaced by <...>.");
+  head.push("");
+  head.push("== Versions");
+  head.push("Fushicho core " + v(input.core) + ", loader " + v(input.loader));
+  head.push("Discord " + v(input.discord));
+  head.push("React " + v(input.react) + ", React Native " + v(input.reactNative) + ", Hermes " + v(input.hermes) + " (bytecode " + v(input.bytecode) + ")");
+  head.push("Android " + v(input.android) + " (SDK " + v(input.sdk) + ")");
+  head.push("");
+  head.push("== State");
+  head.push("Safe mode: " + (input.safeMode ? "on (" + v(input.safeModeReason) + ")" : "off"));
+  head.push("Link to the loader: " + (input.bridgeProblem ? "not working: " + oneLine(input.bridgeProblem) : "ok"));
+  head.push("Discord modules seen: " + v(input.moduleCount) + (input.pathCount ? " (" + input.pathCount + " with paths)" : ""));
+  head.push("");
+  head.push("== Tweaks");
+  if (input.tweakSummary) head.push(input.tweakSummary);
+  for (let i = 0; i < input.tweaks.length; i++) {
+    const t = input.tweaks[i];
+    head.push("- " + t.id + ": " + t.state + " (" + oneLine(t.stateText) + ")" + (t.status ? "; " + oneLine(t.status) : ""));
+  }
+  head.push("");
+  head.push("== Plugins (" + input.plugins.length + ")");
+  for (let i = 0; i < input.plugins.length; i++) head.push(pluginLine(input.plugins[i]));
+  if (!input.plugins.length) head.push("none");
+  head.push("");
+
+  let core = tail(input.coreLog, CORE_LINES);
+  let loader: string[] = [];
+  let loaderNote: string | null = null;
+  if (typeof input.loaderLog === "string" && input.loaderLog.charAt(0) === "(") loaderNote = input.loaderLog;
+  else if (typeof input.loaderLog === "string" && input.loaderLog) loader = tail(input.loaderLog.replace(/\s+$/, "").split("\n"), LOADER_LINES);
+  else loaderNote = "(no loader log)";
+
+  function assemble(): string {
+    const parts = head.slice();
+    parts.push("== Loader log (last " + loader.length + " lines of logs/loader.log)");
+    if (loaderNote) parts.push(loaderNote);
+    else parts.push.apply(parts, loader);
+    parts.push("");
+    parts.push("== Core log (last " + core.length + " lines)");
+    parts.push.apply(parts, core.length ? core : ["none"]);
+    return redactText(parts.join("\n")) + "\n";
+  }
+
+  let text = assemble();
+  // Over the limit: drop the oldest lines of the longer log (the loader's on a tie: it repeats
+  // the core's lines), at most half of it per step, so both keep their newest lines.
+  while (text.length > limit && (loader.length || core.length)) {
+    const over = text.length - limit;
+    const fromLoader = loader.length >= core.length;
+    const n = fromLoader ? loader.length : core.length;
+    const drop = Math.min(Math.max(1, Math.ceil(over / 120)), Math.ceil(n / 2));
+    if (fromLoader) loader = loader.slice(drop);
+    else core = core.slice(drop);
+    text = assemble();
+  }
+  if (text.length > limit) text = text.slice(0, limit) + "\n[cut]\n";
+  return text;
+}

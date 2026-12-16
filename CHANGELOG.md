@@ -180,6 +180,12 @@ on Android 17; the core runs inside Discord (its start notice shows).
   came from when its file is in the error's stack. A plugin that produces many
   of them at once is reported once as flooding instead of filling the log.
 
+- **Share diagnostics** and **Copy diagnostics** on Settings › Fushicho › Logs:
+  one text with the versions, the tweak report, your plugins and their state,
+  and the last lines of both logs, for asking someone for help. Discord
+  tokens, passwords, email addresses, user names and queries in links, and
+  user or channel IDs are removed from it first.
+
 ### Changed
 
 - The core file is about 30% smaller (469 KB to 328 KB): it is now built
