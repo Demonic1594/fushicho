@@ -485,9 +485,10 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   read (from a static scan of plugin sources); `core/test/vendetta-surface.test.mjs` checks every
   one resolves, with a short commented allowlist for members the fake environment lacks.
 - **Files** (home-relative): `plugins/vd-<slug>.js`, `vendetta/storage/<slug>.json` (plugin storage),
-  `vendetta/metro-cache.json`, `vendetta/mmkv/<name>.json` and `vendetta/files/<name>` (storage
-  backends). Uninstall closes the plugin's storage (a pending save is dropped), stops it, and
-  deletes the plugin file, its storage file and its `.corrupt` copy, nothing else.
+  `vendetta/metro-cache.json`, `vendetta/start-guard.json` (crash-loop notes), `vendetta/mmkv/<name>.json`
+  and `vendetta/files/<name>` (storage backends). Uninstall closes the plugin's storage (a pending save
+  is dropped), stops it, deletes the plugin file, its storage file and its `.corrupt` copy, nothing
+  else, and drops the plugin from the start guard's notes.
 - **boot.ok** waits (`afterStarts`, at most 20 s more) for Vendetta plugins still starting, so a
   crash during their start counts towards crash-loop safe mode. In safe mode the loader doesn't
   load `plugins/`, so no Vendetta file runs.
