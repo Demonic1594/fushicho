@@ -48,10 +48,13 @@ export async function installed(code = PROBE) {
  * @param {object} [o.native] native payload (defaults to the harness's)
  * @param {object} [o.options] fake-environment options (__test.options)
  * @param {string} [o.before] code run before Discord's bundle (e.g. globals a loader set)
+ * @param {Record<string,string>} [o.fs] files already there (e.g. an earlier start's module cache)
  */
 export async function vdWorld(o = {}) {
   const plugin = await installed(o.code || PROBE);
-  const w = createWorld({ native: o.native || DEFAULT_NATIVE, options: o.options }).loadCore();
+  const w = createWorld({ native: o.native || DEFAULT_NATIVE, options: o.options });
+  Object.assign(w.T.fs, o.fs || {});
+  w.loadCore();
   if (o.before) w.run(o.before, "before.js");
   w.run(plugin.text, plugin.file);
   w.boot({ extraModules: o.extraModules || [] });

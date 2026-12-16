@@ -474,6 +474,17 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `module.open` holds now; a function written through the view (a plugin's patch) goes to
   Discord's module and reads back as itself, and a converter written back (unpatch) puts the
   function behind it back, so a patch chain never calls itself.
+- **Assets** (`ui.ts`, `eager.ts` `loadAsset`): names are read from React Native's asset registry
+  by id (`getAssetByID(1..)`) and, once the registry is found, from a wrapper around its
+  `registerAsset` that records each asset as it is registered. A name not there yet goes to
+  `eager.loadAsset`: `metro.ts` keeps, per module, the dependency of modules whose dependency map has
+  exactly one entry; those whose one dependency is already loaded and exports `registerAsset` are
+  asset modules, and only they are loaded, in define order, until the name is registered (a
+  dependency Discord hasn't loaded is never loaded to check it). The result is cached as
+  `asset:<name>` (`{ id }`, or `{ none: moduleCount }` once a registry was seen); a cached id is
+  loaded alone and checked again.
+  Forced loading follows the finders' rule. Names not found are logged in one line per start
+  (8 s after the last new one) and not searched again that start.
 - **Pages plugins open** (`pages.ts`): `navigation.push("VendettaCustomPage", { title, render, ... })`.
   `compat.routes` lists that route; `ui/settings.ts` adds it to `SETTING_RENDERER_CONFIG` like
   `FUSHICHO_SETTINGS_PAGE` (`parent` Fushicho's route, `unsearchable`, in no section). Its screen

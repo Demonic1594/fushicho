@@ -195,6 +195,12 @@ export interface MetroDefined {
   load(id: unknown): { ok: boolean; exports: any };
   /** True while a module's factory is running (a module is being initialised). */
   busy?(): boolean;
+  /**
+   * Modules whose dependency list has exactly one entry, with that entry:
+   * React Native's asset modules look like this (they only call the asset
+   * registry). Kept only for such modules, so it stays small.
+   */
+  singleDeps?(): Map<unknown, unknown>;
 }
 
 export interface MetroInternals {
@@ -242,6 +248,7 @@ export function createMetro(log: Logger): MetroInternals {
   // Every defined module id (compat/eager.ts), and Metro's own require.
   const definedIds: unknown[] = [];
   const definedSeen = new Set<unknown>();
+  const singleDeps = new Map<unknown, unknown>(); // id -> its one dependency (asset modules, compat/ui.ts)
   let rawRequire: Function | null = null;
 
   function notify(mod: ModuleObject): void {
@@ -369,6 +376,12 @@ export function createMetro(log: Logger): MetroInternals {
       if (args.length > 1 && !definedSeen.has(args[1])) {
         definedSeen.add(args[1]);
         definedIds.push(args[1]);
+        try {
+          const dm = args[2];
+          if (dm != null && dm.length === 1) singleDeps.set(args[1], dm[0]);
+        } catch (_) {
+          /* an odd dependency map: not an asset module */
+        }
       }
       return original.apply(this, args);
     });
@@ -777,6 +790,7 @@ export function createMetro(log: Logger): MetroInternals {
       },
       load: loadModule,
       busy: function () { return initialising.length > 0; },
+      singleDeps: function () { return singleDeps; },
     },
     stats: function () {
       return {

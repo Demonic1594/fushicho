@@ -84,7 +84,9 @@ const MODULES = {
         if (__test.options.noShare) return undefined;
         return { share: function (o) { (__test.shared || (__test.shared = [])).push(o); return Promise.resolve({ action: "sharedAction" }); } };
       },
-    };`,
+    };
+    // Like the real one: lets the Vendetta React Native lookup hit without walking modules.
+    if (__test.options.appRegistry) module.exports.AppRegistry = { registerComponent: function () {} };`,
   [IDS.toastAndroid]: `
     module.exports = { SHORT: 0, LONG: 1, show: function (msg, d) { __test.toasts.push(String(msg)); } };`,
   [IDS.nativeModules]: `
@@ -216,7 +218,7 @@ const MAIN_REQUIRES = [
  * @param {boolean} [o.guard] production Metro's guarded require (errors go to ErrorUtils, not thrown)
  * @param {boolean} [o.hermesVars] emulate Hermes' handling of the prelude's `var`
  * @param {string} [o.mainExtra] extra code at the end of the main module
- * @param {Array<{id:number, code:string}>} [o.extraModules]
+ * @param {Array<{id:number, code:string, deps?:number[]}>} [o.extraModules] `deps` is the module's dependency map (default [])
  */
 export function makeBundle(o = {}) {
   const P = o.prefix || "";
@@ -234,11 +236,15 @@ export function makeBundle(o = {}) {
   parts.push(`globalThis.__METRO_TEST_MODERN__=${o.modern ? "true" : "false"};`);
   parts.push(`globalThis.__METRO_TEST_GUARD__=${o.guard ? "true" : "false"};`);
   parts.push(runtimeSource);
-  const define = (id, body) =>
-    `${P}__d(function (global, require, _importDefault, _importAll, module, exports, _dependencyMap) {${body}\n}, ${id}, []);`;
+  const define = (id, body, deps) =>
+    `${P}__d(function (global, require, _importDefault, _importAll, module, exports, _dependencyMap) {${body}\n}, ${id}, ${JSON.stringify(deps || [])});`;
   const all = { ...MODULES };
-  for (const m of o.extraModules || []) all[m.id] = m.code;
-  for (const id of Object.keys(all)) parts.push(define(Number(id), all[id]));
+  const depsOf = {};
+  for (const m of o.extraModules || []) {
+    all[m.id] = m.code;
+    if (m.deps) depsOf[m.id] = m.deps;
+  }
+  for (const id of Object.keys(all)) parts.push(define(Number(id), all[id], depsOf[id]));
   const main = MAIN_REQUIRES.map((id) => `require(${id});`).join("") +
     `try { require(${IDS.throwing}); } catch (e) { __test.throwingModuleError = e.message; }` +
     `__test.mainRan = true;` + (o.mainExtra || "");
