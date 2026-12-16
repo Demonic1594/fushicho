@@ -115,6 +115,16 @@ export async function benchStorage(opts) {
       await Promise.resolve();
     }
     result.unchanged = { sets: 20, writes: writes, saveMs: writeMs };
+
+    // an object stored again with the same content (serialised, not written)
+    writes = 0;
+    writeMs = 0;
+    for (let i = 0; i < 5; i++) {
+      s.settings.nested = { deep: { flag: true } };
+      timers.advance(5000);
+      await Promise.resolve();
+    }
+    result.sameContent = { sets: 5, writes: writes, saveMs: writeMs };
     await stored.flush();
     result.fileOk = JSON.parse(files["s.json"]).settings.counter === 10099;
   } finally {

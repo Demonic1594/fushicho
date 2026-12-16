@@ -33,6 +33,7 @@ const opts = {
   walks: Number(arg("walks", 20)),
   items: Number(arg("items", 12000)),
   reads: Number(arg("reads", 100000)),
+  burst: Number(arg("burst", 1000)),
 };
 
 function sourceOf(impl, name) {

@@ -1,5 +1,6 @@
 import type { Logger } from "../logger";
-import { errorMessage, later } from "../util";
+import { clock } from "../metro";
+import { errorMessage, hasOwn, later } from "../util";
 
 /**
  * Storage with the shape Vendetta-format plugins use (`vendetta.storage` and
@@ -9,7 +10,11 @@ import { errorMessage, later } from "../util";
  *    object returns a proxy for it too; every set or delete, at any depth,
  *    is reported to the proxy's emitter ("SET" / "DEL" with the path).
  *  - A storage made by `createStorage(backend)` writes the whole object back
- *    through its backend after each change (debounced here).
+ *    through its backend after changes. Here the write waits until the
+ *    changes stop for a moment (at most a couple of seconds, longer for a
+ *    storage that takes long to serialise), a set that stores the value
+ *    already there doesn't count as a change, and a file backend doesn't
+ *    write text that is already in the file.
  *  - `useProxy(proxy)` is a React hook: the component renders again after
  *    each change.
  *  - `wrapSync(promise)` gives an object usable at once that forwards to the
@@ -33,9 +38,10 @@ export interface Emitter {
 export function createEmitter(log?: Logger): Emitter {
   const listeners: Record<string, Listener[]> = { SET: [], DEL: [], GET: [] };
   const emitter: Emitter = {
+    // Lists are replaced, never changed in place, so emit needs no copy.
     on: function (event, fn) {
-      const list = listeners[event] || (listeners[event] = []);
-      if (list.indexOf(fn) === -1) list.push(fn);
+      const list = listeners[event] || [];
+      if (list.indexOf(fn) === -1) listeners[event] = list.concat([fn]);
     },
     off: function (event, fn) {
       const list = listeners[event];
@@ -49,7 +55,8 @@ export function createEmitter(log?: Logger): Emitter {
       emitter.on(event, wrapper);
     },
     emit: function (event, data) {
-      const list = (listeners[event] || []).slice();
+      const list = listeners[event];
+      if (!list) return;
       for (let i = 0; i < list.length; i++) {
         try {
           list[i](event, data);
@@ -68,6 +75,11 @@ const SYNC_KEY = typeof Symbol === "function" ? Symbol.for("vendetta.storage.acc
 const RAW_KEY = typeof Symbol === "function" ? Symbol("fushicho.vendetta.raw") : "__fushichoRaw";
 
 const emitters = new WeakMap<object, Emitter>();
+
+// True while a proxy reports a set or delete that changed nothing (the same
+// primitive stored again, a delete of a missing key). Listeners still hear
+// it, as plugins expect; a storage's own saver skips it.
+let unchanged = false;
 
 export function emitterOf(proxy: any): Emitter | undefined {
   if (proxy == null || (typeof proxy !== "object" && typeof proxy !== "function")) return undefined;
@@ -97,6 +109,16 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
   const emitter = createEmitter(log);
   const proxies = new WeakMap<object, any>();
 
+  function report(event: EmitterEvent, path: string[], value: any, same: boolean): void {
+    const before = unchanged;
+    unchanged = same;
+    try {
+      emitter.emit(event, { path: path, value: value });
+    } finally {
+      unchanged = before;
+    }
+  }
+
   function wrap(obj: any, path: string[]): any {
     const known = proxies.get(obj);
     if (known) return known;
@@ -106,21 +128,27 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
         if (prop === RAW_KEY) return t;
         const value = Reflect.get(t, prop, receiver);
         if (value !== null && typeof value === "object" && typeof prop === "string") {
-          return wrap(value, path.concat(prop));
+          // A child read before is handed out again without building its path.
+          return proxies.get(value) || wrap(value, path.concat(prop));
         }
         return value;
       },
       set: function (t, prop, value) {
         // Store plain values: a proxy assigned back is unwrapped first.
         const plain = rawOf(value);
-        (t as any)[prop as any] = plain;
-        emitter.emit("SET", { path: path.concat(String(prop)), value: plain });
+        const key = prop as any;
+        // The same primitive stored again changes nothing to save. (An object
+        // stored again may have been changed in place, so it always counts.)
+        const same = (plain === null || typeof plain !== "object") && typeof prop === "string" && hasOwn(t, prop) && sameValue((t as any)[key], plain);
+        (t as any)[key] = plain;
+        report("SET", path.concat(String(prop)), plain, same);
         return true;
       },
       deleteProperty: function (t, prop) {
+        const had = typeof prop !== "string" || hasOwn(t, prop);
         const old = (t as any)[prop as any];
         const ok = delete (t as any)[prop as any];
-        if (ok) emitter.emit("DEL", { path: path.concat(String(prop)), value: old });
+        if (ok) report("DEL", path.concat(String(prop)), old, !had);
         return ok;
       },
     });
@@ -133,6 +161,10 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
   return { proxy: proxy, emitter: emitter };
 }
 
+function sameValue(a: any, b: any): boolean {
+  return a === b ? a !== 0 || 1 / a === 1 / b : a !== a && b !== b;
+}
+
 export interface Backend {
   get(): any;
   set(data: any): any;
@@ -143,21 +175,32 @@ export interface FileIo {
   write(path: string, text: string): Promise<unknown>;
 }
 
-const SAVE_DELAY_MS = 400;
+// A save waits for SAVE_QUIET_MS without changes, but no longer than
+// SAVE_MAX_WAIT_MS after the first unsaved one. For a storage whose save
+// (serialising it) takes long, both grow so saves use at most about 2% of
+// the JS thread: a 40 ms save waits at least 2 s.
+const SAVE_QUIET_MS = 400;
+const SAVE_MAX_WAIT_MS = 2000;
+const SAVE_LONGEST_WAIT_MS = 10000;
 
 /**
  * A backend over one JSON file (home-relative path). `get` reads and parses
  * it ({} when missing); a file that isn't valid JSON is kept as `.corrupt`
- * and starts empty. `set` writes the JSON.
+ * and starts empty. `set` writes the JSON, unless the file already holds
+ * exactly that text.
  */
 export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: () => any): Backend {
+  let inFile: string | null = null; // the file's text as read or last written
   return {
     get: function () {
       return io.read(path).then(function (text) {
         if (text == null || text === "") return fallback ? fallback() : {};
         try {
           const data = JSON.parse(text);
-          if (data !== null && typeof data === "object") return data;
+          if (data !== null && typeof data === "object") {
+            inFile = text;
+            return data;
+          }
         } catch (_) {
           /* fall through */
         }
@@ -177,7 +220,13 @@ export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: ()
         log.error("vendetta: " + path + " can't be saved as JSON:", e);
         return Promise.resolve(false);
       }
-      return io.write(path, text === undefined ? "{}" : text);
+      const next = text === undefined ? "{}" : text;
+      if (next === inFile) return Promise.resolve(true);
+      inFile = null; // unknown until the write is done
+      return Promise.resolve(io.write(path, next)).then(function (r) {
+        inFile = next;
+        return r;
+      });
     },
   };
 }
@@ -189,22 +238,35 @@ export interface StoredProxy {
   close(): void;
 }
 
-/** Loads a backend's data into a storage proxy that saves itself (debounced) after each change. */
+/** Loads a backend's data into a storage proxy that saves itself after changes (debounced, see SAVE_QUIET_MS). */
 export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy> {
   return Promise.resolve(backend.get()).then(function (data) {
     const made = createProxy(data && typeof data === "object" ? data : {}, log);
     let timer: (() => void) | null = null;
     let pending = false;
     let closed = false;
+    let lastCost = 0; // ms the last save took on the JS thread
+    let waited = 0; // ms since the first unsaved change (in timer steps)
+    let changedSinceArm = false;
+    function quietMs(): number {
+      return Math.min(SAVE_LONGEST_WAIT_MS, Math.max(SAVE_QUIET_MS, lastCost * 10));
+    }
+    function maxWaitMs(): number {
+      return Math.min(SAVE_LONGEST_WAIT_MS, Math.max(SAVE_MAX_WAIT_MS, lastCost * 50));
+    }
     function save(): Promise<unknown> {
       pending = false;
+      waited = 0;
       if (timer) {
         timer();
         timer = null;
       }
       if (closed) return Promise.resolve();
+      const t0 = clock();
       try {
-        return Promise.resolve(backend.set(made.proxy)).then(undefined, function (e) {
+        const r = backend.set(made.proxy);
+        lastCost = clock() - t0;
+        return Promise.resolve(r).then(undefined, function (e) {
           log.warn("vendetta: saving storage failed:", e);
         });
       } catch (e) {
@@ -212,13 +274,27 @@ export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy>
         return Promise.resolve();
       }
     }
-    const changed = function () {
-      if (pending || closed) return;
-      pending = true;
+    function arm(ms: number): void {
+      changedSinceArm = false;
+      // Changes in the same run of code as the arming are one burst with it.
+      Promise.resolve().then(function () { changedSinceArm = false; });
       timer = later(function () {
         timer = null;
-        if (pending) save();
-      }, SAVE_DELAY_MS);
+        if (!pending) return;
+        waited += ms;
+        // Still changing: wait for a quiet moment, up to the longest wait.
+        const room = maxWaitMs() - waited;
+        if (changedSinceArm && room > 0) arm(Math.min(quietMs(), room));
+        else save();
+      }, ms);
+    }
+    const changed = function () {
+      if (closed || unchanged) return;
+      changedSinceArm = true;
+      if (pending) return;
+      pending = true;
+      waited = 0;
+      arm(quietMs());
     };
     made.emitter.on("SET", changed);
     made.emitter.on("DEL", changed);
