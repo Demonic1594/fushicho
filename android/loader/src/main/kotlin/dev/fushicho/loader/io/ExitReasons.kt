@@ -49,7 +49,12 @@ object ExitReasons : SafeModePolicy.ExitSource {
             val activityThread = Class.forName("android.app.ActivityThread")
             val current = activityThread.getMethod("currentActivityThread").invoke(null)
             val system = current?.let { activityThread.getMethod("getSystemContext").invoke(it) as? Context }
-            system?.createContextAsUser(UserHandle.getUserHandleForUid(Process.myUid()), 0)
+            // createContextAsUser is a system API, missing from the public SDK, so it is called by name.
+            system?.let {
+                Context::class.java
+                    .getMethod("createContextAsUser", UserHandle::class.java, Int::class.javaPrimitiveType)
+                    .invoke(it, UserHandle.getUserHandleForUid(Process.myUid()), 0) as? Context
+            }
         }
     } catch (_: Throwable) {
         null
