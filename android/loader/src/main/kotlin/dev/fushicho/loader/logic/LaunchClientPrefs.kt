@@ -132,6 +132,10 @@ object LaunchClientPrefs {
         return if (e.type == expected) v else "$v (${e.type})"
     }
 
+    /** The character for a numeric reference, or null (kept as written) when it names none. */
+    private fun codePoint(cp: Int?): String? =
+        if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else null
+
     private fun unescape(s: String): String {
         if (!s.contains('&')) return s
         val sb = StringBuilder()
@@ -148,8 +152,8 @@ object LaunchClientPrefs {
                         ent == "amp" -> "&"
                         ent == "quot" -> "\""
                         ent == "apos" -> "'"
-                        ent.startsWith("#x") -> ent.substring(2).toIntOrNull(16)?.let { String(Character.toChars(it)) }
-                        ent.startsWith("#") -> ent.substring(1).toIntOrNull()?.let { String(Character.toChars(it)) }
+                        ent.startsWith("#x") -> codePoint(ent.substring(2).toIntOrNull(16))
+                        ent.startsWith("#") -> codePoint(ent.substring(1).toIntOrNull())
                         else -> null
                     }
                     if (rep != null) {

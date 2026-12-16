@@ -25,6 +25,7 @@ import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.RecoveryLogic
 import dev.fushicho.loader.logic.RecoveryLogic.Choice
+import dev.fushicho.loader.logic.SafeModePolicy
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import kotlin.math.roundToInt
@@ -88,7 +89,7 @@ class Recovery(
      */
     fun onInjected(safeMode: Boolean, reason: String?) {
         try {
-            if (requests.onInjected(safeMode)) {
+            if (requests.onInjected(safeMode, reason == SafeModePolicy.REASON_USER)) {
                 Logger.w("Recovery: safe mode was asked for while this start was reading its settings; reloading once")
                 saveConfig("safe mode") { RecoveryLogic.withSafeMode(it, true) }
                 main.postDelayed({ reloadOrRestart("safe mode asked for during the start") }, 500)

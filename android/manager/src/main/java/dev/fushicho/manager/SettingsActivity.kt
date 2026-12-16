@@ -454,9 +454,11 @@ class SettingsActivity : ScreenActivity() {
             KeyBackup.wipe(password)
             val work = Workspace(app)
             val current = PatchJob.existingKeySha(work)
+            // A key file that exists but can't be read is not "no key": say so before replacing it.
+            val unreadable = current == null && work.signingKeystore.exists()
             val apps = if (result.isSuccess) runCatching { InstalledApps.read(app, current) }.getOrDefault(emptyList()) else emptyList()
             onUi {
-                result.fold({ key -> confirmRestore(key, current, apps) }, { e ->
+                result.fold({ key -> confirmRestore(key, current, unreadable, apps) }, { e ->
                     if (e is KeyBackup.Failure && e.problem == KeyBackup.Problem.WRONG_PASSWORD) {
                         askRestorePassword(file, e.message)
                     } else {
@@ -470,7 +472,7 @@ class SettingsActivity : ScreenActivity() {
         }
     }
 
-    private fun confirmRestore(key: ApkSigningKey, currentSha: String?, apps: List<InstalledApp>) {
+    private fun confirmRestore(key: ApkSigningKey, currentSha: String?, currentUnreadable: Boolean, apps: List<InstalledApp>) {
         val sha = KeyBackup.fingerprint(key)
         if (sha.equals(currentSha, ignoreCase = true)) {
             dialog().icon(Icon.KEY, CardTone.SUCCESS).title("Already in use")
@@ -482,7 +484,10 @@ class SettingsActivity : ScreenActivity() {
         }
         val text = buildString {
             append("Key in the backup (SHA-256):\n${KeyBackup.spaced(sha)}\n\n")
-            if (currentSha == null) append("The manager has no signing key yet.\n\n")
+            if (currentSha == null && currentUnreadable) append("The manager's current key file can't be read (it may be " +
+                "damaged). Restoring replaces it, so a patched Discord signed with it has to be uninstalled before " +
+                "the next install.\n\n")
+            else if (currentSha == null) append("The manager has no signing key yet.\n\n")
             else append("The manager's current key:\n${KeyBackup.spaced(currentSha)}\n\n")
             for (a in apps.filter { it.info.isLSPatched }) {
                 val name = a.label ?: a.info.packageName

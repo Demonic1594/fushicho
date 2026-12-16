@@ -185,6 +185,18 @@ class KeyBackupTest {
         assertTrue(File(target.path + ".password").isFile)
     }
 
+    @Test fun aRestoreThatCannotWriteLeavesTheCurrentKeyAndPasswordAsTheyWere() {
+        val current = newKey("signing.keystore")
+        val before = current.keystore.readBytes()
+        val passwordBefore = File(current.keystore.path + ".password").readText()
+        // The staging file can't be written (a folder is in its place).
+        File(current.keystore.path + ".tmp").mkdirs()
+        assertTrue(runCatching { SigningKey.replace(current.keystore, newKey("x.keystore").apkSigner()) }.isFailure)
+        assertArrayEquals(before, current.keystore.readBytes())
+        assertEquals(passwordBefore, File(current.keystore.path + ".password").readText())
+        assertEquals(current.certificateSha256(), SigningKey.loadOrCreate(current.keystore).certificateSha256())
+    }
+
     @Test fun restoreRefusesAKeystoreWithoutItsPassword() {
         val current = newKey("signing.keystore")
         val before = current.keystore.readBytes()

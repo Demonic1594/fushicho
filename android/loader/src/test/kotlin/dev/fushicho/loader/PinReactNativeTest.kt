@@ -104,6 +104,14 @@ class PinReactNativeTest {
         assertEquals("launch_client=" + "x".repeat(40) + "…", long.held)
     }
 
+    @Test fun aNumericReferenceToNoCharacterIsKeptAsWrittenInsteadOfThrowing() {
+        val text = doc("<string name=\"launch_client\">&#x110000;&#99999999999;</string>")
+        assertEquals("&#x110000;&#99999999999;", LaunchClientPrefs.read(text)!!.launchClient[0].value)
+        val plan = LaunchClientPrefs.plan(text)
+        assertTrue(plan.unexpected)
+        assertTrue(plan.newText!!.contains(pinnedEntry))
+    }
+
     @Test fun notAPreferencesFileIsLeftAlone() {
         val plan = LaunchClientPrefs.plan("garbage")
         assertNull(plan.newText)

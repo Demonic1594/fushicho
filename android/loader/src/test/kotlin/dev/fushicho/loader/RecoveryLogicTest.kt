@@ -113,6 +113,22 @@ class RecoveryLogicTest {
         assertFalse(r.onRequest())
     }
 
+    @Test fun requestDuringACrashLoopSafeModeReloadsSoTheCoreHoldsTheSavedConfig() {
+        val r = RecoveryLogic.SafeModeRequests()
+        assertFalse(r.onInjected(safeMode = true, userSafeMode = false))
+        assertTrue(r.onRequest())
+        // The reload's injection reads the user's safeMode: nothing more to do.
+        assertFalse(r.onInjected(safeMode = true, userSafeMode = true))
+        assertFalse(r.onRequest())
+    }
+
+    @Test fun requestMissedByACrashLoopSafeModeInjectionReloadsOnce() {
+        val r = RecoveryLogic.SafeModeRequests()
+        assertFalse(r.onRequest()) // saved while the start was reading its settings
+        assertTrue(r.onInjected(safeMode = true, userSafeMode = false))
+        assertFalse(r.onInjected(safeMode = true, userSafeMode = false))
+    }
+
     @Test fun injectionThatMissedARequestReloadsOnlyOnce() {
         val r = RecoveryLogic.SafeModeRequests()
         assertFalse(r.onRequest()) // saved while the start was reading its settings

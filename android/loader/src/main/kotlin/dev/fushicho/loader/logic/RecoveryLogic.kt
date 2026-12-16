@@ -136,12 +136,20 @@ object RecoveryLogic {
         private var pending = false
         /** null until Fushicho injected in this process, then whether that injection was safe mode. */
         private var lastInjectionSafe: Boolean? = null
+        /** Whether that injection's safe mode came from the user's own `safeMode` setting. */
+        private var lastInjectionUser = false
 
-        /** A request was saved. Returns true when a reload is needed now. */
+        /**
+         * A request was saved. Returns true when a reload is needed now: the running injection is
+         * not in safe mode, or is in safe mode for another reason (a crash loop). In the second
+         * case the running core holds a copy of the config without `safeMode` and writes that
+         * copy back on its next settings change, which would undo the request; after a reload
+         * it holds the saved one.
+         */
         @Synchronized
         fun onRequest(): Boolean {
             pending = true
-            if (lastInjectionSafe == false) {
+            if (lastInjectionSafe == false || (lastInjectionSafe == true && !lastInjectionUser)) {
                 pending = false
                 return true
             }
@@ -152,11 +160,17 @@ object RecoveryLogic {
         @Synchronized
         fun injected(): Boolean = lastInjectionSafe != null
 
-        /** Fushicho injected. Returns true when that injection missed a request (reload once). */
+        /**
+         * Fushicho injected; [userSafeMode] when its safe mode is the user's own setting. Returns
+         * true when that injection missed a request (reload once).
+         */
         @Synchronized
-        fun onInjected(safeMode: Boolean): Boolean {
+        fun onInjected(safeMode: Boolean, userSafeMode: Boolean = safeMode): Boolean {
             lastInjectionSafe = safeMode
-            val missed = pending && !safeMode
+            lastInjectionUser = safeMode && userSafeMode
+            // An injection that read the request is in the user's safe mode; any other read the
+            // config before it was saved.
+            val missed = pending && !lastInjectionUser
             pending = false
             return missed
         }

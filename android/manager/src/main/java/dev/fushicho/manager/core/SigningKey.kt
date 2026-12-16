@@ -3,6 +3,7 @@ package dev.fushicho.manager.core
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.math.BigInteger
 import java.security.KeyPair
@@ -79,23 +80,39 @@ class SigningKey(val keystore: File, val password: String, val alias: String) {
             val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
             ks.setKeyEntry(alias, key.privateKey, password.toCharArray(), key.certificates.toTypedArray())
             val tmp = File(keystore.path + ".tmp")
-            tmp.outputStream().use { ks.store(it, password.toCharArray()) }
-            if (!passwordFile.isFile) {
-                val tmpPassword = File(passwordFile.path + ".tmp").apply { writeText(password) }
-                if (!tmpPassword.renameTo(passwordFile)) {
-                    tmp.delete()
-                    throw IOException("Could not save the signing key")
+            try {
+                FileOutputStream(tmp).use { out ->
+                    ks.store(out, password.toCharArray())
+                    out.flush()
+                    out.fd.sync()
                 }
+                // Read the staged copy back before it replaces anything: a keystore that can't be
+                // opened, or holds another certificate, must never take the old key's place.
+                val staged = SigningKey(tmp, password, alias)
+                val readBack = runCatching {
+                    staged.apkSigner() // the private key opens with the password
+                    staged.certificate().encoded.contentEquals(key.certificates.first().encoded)
+                }
+                if (!readBack.getOrDefault(false)) {
+                    throw IOException("The restored signing key could not be read back; the current key is unchanged")
+                }
+                if (!passwordFile.isFile) {
+                    val tmpPassword = File(passwordFile.path + ".tmp")
+                    FileOutputStream(tmpPassword).use { out ->
+                        out.write(password.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                        out.fd.sync()
+                    }
+                    if (!tmpPassword.renameTo(passwordFile)) {
+                        tmpPassword.delete()
+                        throw IOException("Could not save the signing key")
+                    }
+                }
+                if (!tmp.renameTo(keystore)) throw IOException("Could not save the signing key")
+            } finally {
+                if (tmp.exists()) tmp.delete()
             }
-            if (!tmp.renameTo(keystore)) {
-                tmp.delete()
-                throw IOException("Could not save the signing key")
-            }
-            val saved = SigningKey(keystore, password, alias)
-            if (!saved.certificate().encoded.contentEquals(key.certificates.first().encoded)) {
-                throw IOException("The restored signing key could not be read back")
-            }
-            return saved
+            return SigningKey(keystore, password, alias)
         }
 
         /**
