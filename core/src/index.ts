@@ -434,6 +434,9 @@ function main(): void {
     reload: function () { reload(); },
     appInfo: function () { return appInfo(); },
     prefs: createStorage(config, "_vendetta"),
+    setPluginError: plugins.setError,
+    noteHookError: plugins.noteHookError,
+    guardPatcher: patcherCore.create("vendetta guard"),
   });
   compat.setSharedPatcher(patcherCore.create("vendetta"));
   Object.keys(compat.pluginApi).forEach(function (k) {
@@ -580,6 +583,11 @@ function main(): void {
       // is waited for, a bounded time, so a crash it causes counts towards
       // crash-loop protection.
       compat.afterStarts(function () {
+        try {
+          compat.report();
+        } catch (e) {
+          log.warn("the Vendetta plugin report failed:", e);
+        }
         bridge.call("boot.ok").then(
           function () { bootOkSent = true; log.info("boot.ok sent"); },
           function (e: unknown) { log.warn("boot.ok failed:", e); },

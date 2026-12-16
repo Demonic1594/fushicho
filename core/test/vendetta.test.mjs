@@ -281,7 +281,8 @@ test("after a restart the plugin runs with its own vendetta object: finders, pat
 test("storage survives a restart and the settings component re-renders when a value changes", async () => {
   const { file, text } = await installCounter();
   const w1 = await startWith({ [file]: text });
-  w1.tick(1000);
+  // Past the start guard's few seconds, so the next start isn't taken for one after a crash.
+  w1.tick(9000);
   await w1.settle();
   const saved = Object.fromEntries(Object.entries(w1.T.fs).filter(([k]) => k.startsWith("vendetta/")));
   const w = await startWith({ [file]: text }, saved);

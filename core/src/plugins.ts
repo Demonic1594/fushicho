@@ -75,6 +75,8 @@ export interface PluginsInternals {
   restart(id: string): boolean;
   /** One of the plugin's hooks threw (logged and skipped already): counted for its row. */
   noteHookError(id: string, error: unknown): void;
+  /** Shows `message` as the plugin's error (null clears it); the next start clears it too. */
+  setError(id: string, message: string | null): void;
 }
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -233,11 +235,16 @@ export function createPlugins(host: PluginHost): PluginsInternals {
   }
 
   return {
+    setError: function (id, message) {
+      const entry = entries.get(id);
+      if (entry) entry.error = message;
+    },
     noteHookError: function (id, error) {
       const entry = entries.get(id);
       if (!entry) return;
       entry.hookErrors++;
-      if (entry.hookErrors === 3) log.warn("plugin " + id + ": its hooks failed 3 times this session (last: " + errorMessage(error) + "); it keeps running");
+      // A Vendetta plugin's own guard (compat/guard.ts) logs and may stop it.
+      if (entry.hookErrors === 3 && entry.def.kind !== "vendetta") log.warn("plugin " + id + ": its hooks failed 3 times this session (last: " + errorMessage(error) + "); it keeps running");
     },
     api: {
       register: register,

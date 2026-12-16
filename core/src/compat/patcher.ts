@@ -1,4 +1,5 @@
 import type { Patcher, Unpatch } from "../patcher";
+import { isSuspense, type CallbackGuard } from "./guard";
 
 /**
  * `vendetta.patcher`: before / after / instead with the argument order and
@@ -15,6 +16,17 @@ import type { Patcher, Unpatch } from "../patcher";
  *  - Each returns `unpatch()` (true the first time). With `oneTime` the patch
  *    removes itself after its first call.
  *  - Throws when `parent[name]` isn't a function.
+ *
+ * Containment (guard.ts), where Fushicho differs from spitroast on purpose: a
+ * callback that throws never breaks Discord's call. A failing `before` lets
+ * the call go on with the arguments as they were before it ran, a failing
+ * `after` keeps the result it was given, a failing `instead` runs Discord's
+ * function (unless it already did: then its result is used). An error thrown
+ * by Discord's own function still reaches the caller unchanged, and a thrown
+ * promise (React Suspense) counts as no failure. The first failure of each
+ * patch is logged with the plugin's name; all are counted, and too many in a
+ * short time stop the plugin. Once its guard says it is stopped, its
+ * callbacks are passed over.
  */
 
 export interface VdPatcher {
@@ -37,51 +49,119 @@ function check(name: PropertyKey, parent: any, cb: unknown): void {
   if (typeof current !== "function") throw new TypeError("patcher: " + String(name) + " is not a function (it is " + (current === null ? "null" : typeof current) + ")");
 }
 
-export function createVdPatcher(base: Patcher): VdPatcher {
-  function once(oneTime: boolean | undefined, holder: { unpatch: Unpatch | null; done: boolean }): void {
+interface Holder {
+  unpatch: Unpatch | null;
+  done: boolean;
+  /** The first failure of this patch was logged. */
+  logged: boolean;
+}
+
+function describe(kind: string, name: PropertyKey): string {
+  return kind + " callback on " + (typeof name === "symbol" ? name.toString() : String(name));
+}
+
+export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher {
+  function once(oneTime: boolean | undefined, holder: Holder): void {
     if (!oneTime || holder.done) return;
     holder.done = true;
     if (holder.unpatch) holder.unpatch();
   }
+  function failed(holder: Holder, kind: string, name: PropertyKey, e: unknown): void {
+    if (isSuspense(e)) return;
+    const first = !holder.logged;
+    holder.logged = true;
+    guard.failed(e, describe(kind, name), first);
+  }
+  // The unpatch handed to the plugin: true the first time, like spitroast's.
+  function counted(holder: Holder, inner: Unpatch): Unpatch {
+    guard.count(1);
+    let undone = false;
+    const unpatch: Unpatch = function () {
+      const r = inner();
+      if (!undone) {
+        undone = true;
+        guard.count(-1);
+      }
+      return r;
+    };
+    holder.unpatch = unpatch;
+    return unpatch;
+  }
   return {
     before: function (name, parent, cb, oneTime) {
       check(name, parent, cb);
-      const holder: { unpatch: Unpatch | null; done: boolean } = { unpatch: null, done: false };
-      holder.unpatch = base.before(parent, name, function (this: any, args: any[]) {
+      const holder: Holder = { unpatch: null, done: false, logged: false };
+      return counted(holder, base.before(parent, name, function (this: any, args: any[]) {
+        if (!guard.live()) return undefined;
+        const saved = args.slice();
+        const previous = guard.enter();
         try {
           const out = cb.call(this, args);
           return Array.isArray(out) ? out : undefined;
+        } catch (e) {
+          failed(holder, "before", name, e);
+          return saved; // also undoes changes it made to the array before it threw
         } finally {
+          guard.leave(previous);
           once(oneTime, holder);
         }
-      });
-      return holder.unpatch;
+      }));
     },
     after: function (name, parent, cb, oneTime) {
       check(name, parent, cb);
-      const holder: { unpatch: Unpatch | null; done: boolean } = { unpatch: null, done: false };
-      holder.unpatch = base.after(parent, name, function (this: any, args: any[], result: any) {
+      const holder: Holder = { unpatch: null, done: false, logged: false };
+      return counted(holder, base.after(parent, name, function (this: any, args: any[], result: any) {
+        if (!guard.live()) return undefined;
+        const previous = guard.enter();
         try {
           const out = cb.call(this, args, result);
           return out === null ? undefined : out;
+        } catch (e) {
+          failed(holder, "after", name, e);
+          return undefined;
         } finally {
+          guard.leave(previous);
           once(oneTime, holder);
         }
-      });
-      return holder.unpatch;
+      }));
     },
     instead: function (name, parent, cb, oneTime) {
       check(name, parent, cb);
-      const holder: { unpatch: Unpatch | null; done: boolean } = { unpatch: null, done: false };
-      holder.unpatch = base.instead(parent, name, function (this: any, args: any[], original: (a: any[]) => any) {
-        const spread = function (this: any) { return original(Array.prototype.slice.call(arguments)); };
+      const holder: Holder = { unpatch: null, done: false, logged: false };
+      return counted(holder, base.instead(parent, name, function (this: any, args: any[], original: (a: any[]) => any) {
+        if (!guard.live()) return original(args);
+        let called = false;
+        let result: any;
+        const NONE = holder; // a value no error can be
+        let thrown: unknown = NONE;
+        const spread = function (this: any) {
+          called = true;
+          // Discord's own code: not the plugin's.
+          const outer = guard.suspend();
+          try {
+            result = original(Array.prototype.slice.call(arguments));
+            return result;
+          } catch (e) {
+            thrown = e;
+            throw e;
+          } finally {
+            guard.leave(outer);
+          }
+        };
+        const previous = guard.enter();
         try {
           return cb.call(this, args, spread);
+        } catch (e) {
+          // An error from Discord's function goes on to its caller as it is.
+          if (thrown !== NONE && e === thrown) throw e;
+          failed(holder, "instead", name, e);
         } finally {
+          guard.leave(previous);
           once(oneTime, holder);
         }
-      });
-      return holder.unpatch;
+        // The callback failed: Discord's function, never twice.
+        return called ? result : original(args);
+      }));
     },
   };
 }

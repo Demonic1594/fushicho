@@ -193,6 +193,8 @@ export interface MetroDefined {
    * was never seen by Fushicho, or when Metro's require was never seen.
    */
   load(id: unknown): { ok: boolean; exports: any };
+  /** True while a module's factory is running (a module is being initialised). */
+  busy?(): boolean;
 }
 
 export interface MetroInternals {
@@ -769,6 +771,7 @@ export function createMetro(log: Logger): MetroInternals {
         return mod ? readExports(mod) : undefined;
       },
       load: loadModule,
+      busy: function () { return initialising.length > 0; },
     },
     stats: function () {
       return {

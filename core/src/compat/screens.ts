@@ -2,6 +2,7 @@ import type { Logger } from "../logger";
 import type { Kit } from "../ui/kit";
 import type { Nav, ScreenExtensions } from "../ui/screens";
 import { errorMessage } from "../util";
+import type { RunHealth } from "./guard";
 import type { Candidate } from "./install";
 
 /**
@@ -26,6 +27,8 @@ interface VdApi {
   isVendetta(id: string): boolean;
   forceLoading(): boolean;
   setForceLoading(on: boolean): void;
+  /** This run's health (guard.ts), when the plugin ran this session. */
+  health?(id: string): RunHealth | null;
 }
 
 export interface VdScreenDeps {
@@ -34,6 +37,25 @@ export interface VdScreenDeps {
   reload(): void;
   toast(text: string): void;
   log: Logger;
+}
+
+/** One line on how the plugin's run went: start time, patches, errors, what was cleaned up. */
+export function healthText(h: RunHealth): string {
+  const parts: string[] = [];
+  if (h.state === "starting") parts.push("Starting");
+  else if (h.startMs !== null) parts.push("Started in " + h.startMs + " ms");
+  if (h.state === "running" || h.state === "starting") parts.push(count(h.patches, "patch", "patches"));
+  parts.push(h.errors ? count(h.errors, "error", "errors") + " (contained; last: " + h.lastError + ")" : "No errors");
+  const c = h.cleaned;
+  if (c && (h.state === "stopped" || h.state === "failed")) {
+    const left = c.patches + c.flux + c.timers + c.globals;
+    parts.push(left ? "At its stop Fushicho undid " + count(left, "thing", "things") + " it left behind" : "Stopped cleanly");
+  }
+  return parts.join(" · ");
+}
+
+function count(n: number, one: string, many: string): string {
+  return n + " " + (n === 1 ? one : many);
 }
 
 function kib(bytes: number): string {
@@ -186,6 +208,8 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
       k.row({ key: "source", label: "Source", subLabel: p.source }),
       k.row({ key: "code", label: "Installed code", subLabel: "Version " + p.version + " · " + kib(p.size) + " · sha256 " + p.hash.slice(0, 16) + "…" }),
     ];
+    const h = api.health ? api.health(id) : null;
+    if (h) rows.push(k.row({ key: "health", label: "This session", subLabel: healthText(h), danger: h.state === "failed" || h.errors > 0 }));
     const note = notes[id];
     if (busy[id]) {
       rows.push(k.row({ key: "busy", label: busy[id] }));

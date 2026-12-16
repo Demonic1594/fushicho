@@ -214,6 +214,15 @@ function engineContainsBodies(F: FunctionConstructor): boolean {
   return bodyContained;
 }
 
+/**
+ * The parameters of the function around a plugin's code: its `vendetta`
+ * object, then timer functions that compat/guard.ts tracks for the plugin
+ * (they shadow the global ones inside its code only), so timers it leaves
+ * running are cleared when it stops. Files written before these existed
+ * take only `vendetta`.
+ */
+export const FACTORY_PARAMS = ["vendetta", "setTimeout", "setInterval", "clearTimeout", "clearInterval"];
+
 export const UNCHECKED_WARNING = "This Discord can't compile the plugin's code ahead of time, so code that would run outside its wrapper (also while the plugin is off) can't be ruled out. Uninstall it, rather than only turning it off, if you stop trusting it.";
 
 /**
@@ -227,7 +236,7 @@ export function compileCheck(code: string): { error: string | null; warning: str
   let F: FunctionConstructor;
   try {
     F = Function;
-    F("vendetta", body);
+    F.apply(null, FACTORY_PARAMS.concat([body]));
   } catch (e) {
     const name = e && (e as Error).name;
     if (name === "SyntaxError") return { error: errorMessage(e), warning: null };
@@ -256,7 +265,7 @@ export function buildWrapper(meta: VdMeta, code: string, version: string): strin
     "// sha256 " + meta.hash + ". An update replaces this whole file: don't edit it.",
     "(function () {",
     "  if (typeof fushicho === \"undefined\" || !fushicho.vendetta) return;",
-    "  fushicho.vendetta.define(" + jsonForScript(meta) + ", function (vendetta) {",
+    "  fushicho.vendetta.define(" + jsonForScript(meta) + ", function (" + FACTORY_PARAMS.join(", ") + ") {",
     "return " + codeBody(code),
     "  });",
     "})();",
