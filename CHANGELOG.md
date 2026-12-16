@@ -30,7 +30,22 @@ on Android 17; the core runs inside Discord (its start notice shows).
   `bundle:` line. The Vendetta finder cache uses it, so when Discord updates its
   JavaScript without a new app version the cache is rebuilt instead of pointing
   at the wrong modules. Caches from before are read and then replaced once.
-
+- Recovery that works when Fushicho's or Discord's JavaScript is broken, all in
+  the loader: a **Fushicho safe mode** shortcut on Discord's launcher icon; a
+  two-finger hold for 3 seconds in the first 5 seconds after Discord opens,
+  which opens a native dialog (Reload, Start in safe mode, Turn off all
+  plugins, Cancel); and a native dialog on every safe-mode start saying why,
+  with **Leave safe mode**. Each step writes one `Recovery:` line to
+  `loader.log`. Shaking the phone is not used: Discord's builds don't have
+  that menu.
+- **Turn off all plugins** (from the recovery dialog) switches every plugin
+  off at the next start that loads plugins, Vendetta plugins included, and
+  says how many in `core.log`.
+- A **Crashes** page under Settings › Fushicho › Logs lists the newest 20 of
+  Discord's "Something went wrong" crashes, also from earlier starts. Each
+  names the plugin file when the stack runs through one, and a "Minified
+  React error #N" shows its number and where its text is. The `crashLog`
+  line in `core.log` says the same.
 - On Android 12 and newer the loader passes the phone's Material You colours
   (the system accent and neutral palettes) to Discord's side as
   `__fushicho_native.syscolors`, for theme plugins that follow the wallpaper.

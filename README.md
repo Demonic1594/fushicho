@@ -81,7 +81,9 @@ Discord would otherwise do.
 - **Safe mode and crash-loop protection.** If Discord fails to finish starting
   twice in a row, the third start is in safe mode: plugins and JS tweaks stay
   off for that start, and the settings page stays reachable. You can also turn
-  safe mode on yourself in Discord's **Settings > Fushicho**.
+  safe mode on yourself in Discord's **Settings > Fushicho**, or, when that page
+  doesn't show, with the **Fushicho safe mode** shortcut on Discord's icon or a
+  two-finger hold right after opening Discord. See [Safe mode](docs/install.md#safe-mode).
 - **Root and non-root install.** With root, enable the loader as an Xposed
   module in LSPosed (or its fork Vector). Without root, the manager app patches
   Discord with LSPatch.

@@ -73,6 +73,9 @@ class Fushicho(
         override fun reload() = ReactReload.reload()
     }
 
+    /** Native recovery: launcher shortcut, two-finger hold, safe-mode notice (Recovery.kt). */
+    private val recovery = Recovery(configStore, { host.reload() }, { host.restart(RestartPlan.IfCannotReopen.CLOSE) })
+
     /** Whether the JS -> loader bridge is hooked; without it `boot.ok` can never arrive. */
     @Volatile
     private var bridgeInstalled = false
@@ -96,6 +99,7 @@ class Fushicho(
         step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
         step("bundle info") { DiscordBundle.install(classLoader) }
         step("network probe") { NetworkProbe.install(classLoader) }
+        step("recovery") { recovery.install() }
     }
 
     /**
@@ -220,6 +224,7 @@ class Fushicho(
         if (decision.safeMode) {
             Logger.w("Safe mode (${decision.reason}): native.js and the packaged core only, no plugins or dev core")
         }
+        recovery.onInjected(decision.safeMode, decision.reason)
 
         // Safe mode still loads the packaged core so the user can turn safe mode off in Discord;
         // the core keeps plugins and JS tweaks off. The dev core is never used in safe mode.

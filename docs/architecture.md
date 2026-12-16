@@ -138,6 +138,11 @@ the loader has read the file again.
 
 A tweak missing from `tweaks` uses its own default.
 
+`plugins.turnOffAll: true` is written by the loader's recovery dialog (section 5, "Native
+recovery"). The core then turns off every plugin that registers in that session (late ones
+too) and removes the key when a start that loaded plugins reaches starting them; a safe-mode
+start leaves it for the next normal start.
+
 ## 4. Bridge (core → loader), version 1
 
 JS calls an existing React Native native module method that the loader hooks:
@@ -244,6 +249,33 @@ doesn't count (1 -> 0)`. Pure logic in `logic/SafeModePolicy.kt` (`isCrash`, `la
 screen and is then swiped away no longer counts; a hang that Android reports as an ANR still
 does. Idea from Valenced's recovery tweak (section in `docs/CREDITS.md`).
 
+### Native recovery (`loader/.../Recovery.kt`)
+
+Recovery that works when the core or Discord's JavaScript is broken. All of it is native and
+uses the safe mode above; every step logs one `Recovery:` line in `loader.log`.
+
+- **Launcher shortcut.** On Discord's first screen the loader publishes a dynamic shortcut
+  "Fushicho safe mode" (id `fushicho-safe-mode`, icon drawn in code) with
+  `ShortcutManager.addDynamicShortcuts`, so it never replaces Discord's own shortcuts. Its
+  intent targets Discord's launcher activity with the action `dev.fushicho.action.SAFE_MODE`.
+  The launcher activity's `onCreate` (hooked on `Activity`) and `onNewIntent` see that action,
+  replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. If this
+  process already injected Fushicho without safe mode, Discord reloads (React Native's reload,
+  or a restart when that isn't found); otherwise the start that is loading reads the flag. An
+  injection that read the config just before the flag was written reloads once
+  (`RecoveryLogic.SafeModeRequests`). When Discord's own shortcuts fill the launcher's slots,
+  the log says so and the two-finger hold remains.
+- **Two-finger hold.** For `HOLD_WINDOW_MS` (5 s) after Discord's first screen opens, the most
+  derived `dispatchTouchEvent` of that activity is hooked. Two fingers held for 3 s (a hint at
+  1.5 s; lifting a finger or a third finger cancels) open a native dialog: Reload, Start in
+  safe mode, Turn off all plugins (`plugins.turnOffAll`, then a reload), Cancel. The hook is
+  removed when the window closes and no hold runs. There is no shake gesture: React Native's
+  DevSupport is stripped from Discord's release builds.
+- **Safe-mode notice.** Each injection in safe mode shows a native dialog on Discord's screen
+  with the reason and a button: "Leave safe mode" (for `"user"` it clears `config.safeMode`;
+  for `"crash-loop"` the next start is normal anyway) or "Try again" for
+  `"config-unreadable"`. Both reload Discord.
+
 ## 6. Core public API (`globalThis.fushicho`)
 
 ```ts
@@ -302,7 +334,7 @@ Clarifications (v1, as implemented):
   Discord open, `restart()` ends its process; see "Reload and restart"); `app.info()` is a function
   that returns the loader and Discord versions and Fushicho's paths. Global `fushicho.storage`
   uses the `_shared` namespace.
-- Logs: `[Fushicho]` / `[Fushicho:<pluginId>]` prefix, logcat tag `ReactNativeJS` (JS) and `Fushicho` (loader). Also written to `home/logs/`: `loader.log` (+ `loader.previous.log`, 512 KB cap, no debug lines), `core.log` (last 400 core lines, rewritten 2 s after new lines while the bridge is up) and `crash-*.txt` (uncaught Java exceptions, newest 5).
+- Logs: `[Fushicho]` / `[Fushicho:<pluginId>]` prefix, logcat tag `ReactNativeJS` (JS) and `Fushicho` (loader). Also written to `home/logs/`: `loader.log` (+ `loader.previous.log`, 512 KB cap, no debug lines), `core.log` (last 400 core lines, rewritten 2 s after new lines while the bridge is up) and `crash-*.txt` (uncaught Java exceptions, newest 5). JavaScript crashes that `crashLog` sees are also kept in `home/crashes.json` (the newest 20, read once Discord is ready and written only after that read), shown on Settings › Fushicho › Logs › Crashes (`crashes.ts`).
 - Plugins and the core are written to ES2016 (Hermes); the core build checks this.
 - Hermes note: a later script's top-level `var` replaces a global accessor without calling its setter,
   so the core traps `__d`/`__r` rather than relying on `__METRO_GLOBAL_PREFIX__` being observed.
@@ -312,7 +344,7 @@ Clarifications (v1, as implemented):
 - Settings UI (`core/src/ui/`): `kit.ts` looks Discord's design components (TableRow, TableRowGroup,
   TableSwitchRow, TableRadioGroup, Stack, Text, TextInput), colour tokens, NavigationNative and the
   asset registry up once and falls back to plain React Native views with its own palette for anything
-  missing; `screens.ts` draws the main, Plugins, plugin, Tweaks, Logs and About pages; `pages.ts`
+  missing; `screens.ts` draws the main, Plugins, plugin, Tweaks, Logs, Crashes and About pages; `pages.ts`
   checks and draws plugin settings pages. Pages after the first are pushed on Discord's navigation
   stack as a second route (`FUSHICHO_SETTINGS_PAGE`, registered with `parent` set to the main route
   and `unsearchable`); without navigation, or when Discord's navigator doesn't list that route,
@@ -677,7 +709,7 @@ JS (core) – applied when the core loads, each can be switched off live:
 | `noTrack` | on | Answers analytics requests (`/api/v*/science`, `/metrics`, `/metrics/v2`, `/track`, `/beaker`) locally with 204; drops TRACK actions in Discord's analytics handler and calls their `resolve`, so code that awaits one doesn't hang; no-ops the metrics collector's `increment`/`distribution` and stops its flush timer (it stays stopped until a restart); no-ops `trackNetworkAction`. | `xhr` (required: React Native's `XMLHttpRequest` class by shape, then the global), `analyticsHandler` (`AnalyticsActionHandlers.handleTrack`), `metrics` (an object with `increment`, `distribution` and `_metrics` or `_intervalId`), `networkActions` (optional, `trackNetworkAction`) |
 | `sentryOff` | on | Sentry off in Discord's JavaScript: `initSentry` does nothing (so the JS and native SDKs don't start), the root component isn't wrapped in Sentry's React Profiler, breadcrumbs, tags and user do nothing, navigation spans aren't recorded, `submitLiveCrashReport` does nothing. Switched on after start it is `partial` (Sentry already started); switched off after a start where it was on, it is `restartNeeded` (Sentry stays off until a restart). | `initSentry` (prop, then path `modules/errors/native/SentryInitUtils.tsx`), `sentryUtils` (props `profiledRootComponent` + `addBreadcrumb`, then path `utils/SentryUtils.native.tsx`; a module at that path with another shape counts as missing and its keys (up to 20, with their `typeof`) are logged once, unless it or its default export has Sentry helpers by their usual names (`addBreadcrumb`, `captureException`, `captureMessage`, `captureEvent`, `setTag(s)`, `setUser`, `setExtra(s)`, `setContext`), which then do nothing), `navigation` (`getReactNavigationIntegration`), `liveCrashReport` (optional) |
 | `tweakGuard` | on | A tweak whose hooks, module callbacks or guarded callbacks throw 3 times within 60 s is turned off for this start (its scope undoes every patch), reported as `disabledByGuard`, logged (`tweak <id> turned off after 3 errors: …`) and toasted once. `config.tweaks` is not changed: the next start tries again, and switching it on by hand retries at once. A plugin's hook errors are only counted (`plugins.list()[i].hookErrors`, shown in its row). | none |
-| `crashLog` | on | Log only: when Discord's crash screen holds an error, logs its message, stack (15 lines), component stack (30 lines) and Discord's version once per error; logs Discord modules whose factory throws during init (at most 10 per start). Never swallows anything. | `ErrorBoundary` (a class named `ErrorBoundary` with `prototype.render`, every match), `moduleErrors` (Fushicho's module wrapper) |
+| `crashLog` | on | Log only: when Discord's crash screen holds an error, logs its message, stack (15 lines), component stack (30 lines) and Discord's version once per error; logs Discord modules whose factory throws during init (at most 10 per start). The crash-screen line also names the plugin file when a stack frame is in `home/plugins/`, and the number of a "Minified React error #N" with where its text is (react.dev/errors/N); the crash goes to the Crashes page. Never swallows anything. | `ErrorBoundary` (a class named `ErrorBoundary` with `prototype.render`, every match), `moduleErrors` (Fushicho's module wrapper) |
 | `crashRecover` | **off** | Fushicho's small screen in place of Discord's crash screen: Try again (closes action sheets and modals when `hideActionSheet`/`popAll` are found, then clears the error so the app remounts), Restart Discord, Show Discord's screen. A second crash within 1 s shows Discord's own screen. If Fushicho's screen can't be built, Discord's is shown. | `ErrorBoundary` (required, as above), `components` (React and React Native's `View`, `Text`, `Pressable`) |
 | `startupTimings` | on | Log only: one line per start, `startupTimings: loader +0 ms, core +… ms, bundle +… ms, main ran +… ms, ready +… ms, CONNECTION_OPEN +… ms; Fushicho module work … ms over … modules (… filter calls)`. The loader time comes from the payload's `startedAt` when present. Logged at the first `CONNECTION_OPEN`, else 30 s after ready. Adds a mark "Fushicho core loaded" to Discord's `AppStartPerformance` when found. | `moduleTimings` (Fushicho's module wrapper), `dispatcher` (an object with `dispatch`, `subscribe`, `unsubscribe` and `register`/`_actionHandlers`), `AppStartPerformance` (optional, props `mark` + `markAndLog`) |
 | `quietStartup` | **off** | GET requests for promotions, Quests (`quests/@me`, `quests/decision`), shop marketing (`users/@me/collectibles-marketing`), account-linking campaigns, the Orbs balance and the changelog (`cdn.discordapp.com/changelogs/…`) fail locally as a network error, as if offline. Exact paths, GET only, Discord's hosts only: messages, sign-in, the gateway, voice and media are never touched. Each group is a sub-switch on the tweak's page. Those sections may show as empty. | `xhr` (required) |

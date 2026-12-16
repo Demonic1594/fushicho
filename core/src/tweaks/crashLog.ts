@@ -1,3 +1,4 @@
+import { pluginFromStack, reactErrorCode, reactErrorNote } from "../crashes";
 import { errorMessage, type Cancel } from "../util";
 import { boundaryError, isErrorBoundary } from "./errorBoundary";
 import type { TweakDef } from "./index";
@@ -31,7 +32,12 @@ export function describeError(e: unknown): string {
   return errorMessage(e);
 }
 
-export function createCrashLog(deps: { onModuleError(fn: (id: unknown, error: unknown, forced: boolean) => void): Cancel; discordVersion: string | null }): TweakDef {
+export function createCrashLog(deps: {
+  onModuleError(fn: (id: unknown, error: unknown, forced: boolean) => void): Cancel;
+  discordVersion: string | null;
+  /** Keeps the crash for the Crashes page (crashes.ts). */
+  record?(message: string, stack: string): void;
+}): TweakDef {
   let screens = 0;
   let moduleErrors = 0;
   let forcedErrors = 0;
@@ -74,10 +80,27 @@ export function createCrashLog(deps: { onModuleError(fn: (id: unknown, error: un
           } catch (_) {
             info = undefined;
           }
-          const stack = lines(error && typeof error === "object" ? (error as Error).stack : "", STACK_LINES);
+          let rawStack: unknown;
+          try {
+            rawStack = error && typeof error === "object" ? (error as Error).stack : "";
+          } catch (_) {
+            rawStack = "";
+          }
+          const stack = lines(rawStack, STACK_LINES);
           const components = lines(info && info.componentStack, COMPONENT_LINES);
+          const message = describeError(error);
+          const plugin = pluginFromStack(rawStack);
+          const code = reactErrorCode(message);
           ctx.log.warn("crashLog: Discord showed its error screen" + (deps.discordVersion ? " (Discord " + deps.discordVersion + ")" : "") + ": " +
-            describeError(error) + (stack ? "\n" + stack : "") + (components ? "\ncomponent stack:\n" + components : ""));
+            message + (plugin ? "\nplugin file in the stack: " + plugin : "") + (code !== null ? "\n" + reactErrorNote(code) : "") +
+            (stack ? "\n" + stack : "") + (components ? "\ncomponent stack:\n" + components : ""));
+          if (deps.record) {
+            try {
+              deps.record(message, typeof rawStack === "string" ? rawStack : "");
+            } catch (e) {
+              ctx.log.warn("crashLog: could not keep the crash for the Crashes page:", e);
+            }
+          }
           return undefined;
         });
         ctx.found("ErrorBoundary", "class named ErrorBoundary");
