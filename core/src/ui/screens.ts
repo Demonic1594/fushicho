@@ -1,3 +1,4 @@
+import { reactErrorNote, type CrashEntry } from "../crashes";
 import type { Logger } from "../logger";
 import type { PluginInfo } from "../plugins";
 import type { Storage } from "../storage";
@@ -9,7 +10,7 @@ import { normalizePage, PAGE_ID_RE, renderPage, subPage, valueItems, type Page, 
 /**
  * The screens behind Settings > Fushicho.
  *
- * Every page has an id: "main", "plugins", "tweaks", "logs", "about",
+ * Every page has an id: "main", "plugins", "tweaks", "logs", "crashes", "about",
  * "tweak:<id>" (a tweak's report), "plugin:<id>" and "plugin:<id>:<page>/<sub page>/..." for a plugin's
  * settings. Opening a page pushes a new screen on Discord's navigation stack
  * (React Navigation's `navigation.push` with our second route), so Android's
@@ -51,6 +52,9 @@ export interface ScreenDeps {
   pluginStorage?(id: string): Storage;
   restartPlugin?(id: string): boolean;
   recentLog?(): string[];
+  /** Recent JavaScript crashes, newest first (crashes.ts). */
+  crashes?(): CrashEntry[];
+  clearCrashes?(): void;
   toast?(text: string): void;
   /** Extra pages and parts (the Vendetta compatibility layer, compat/screens.ts). */
   extensions?: ScreenExtensions;
@@ -72,7 +76,7 @@ export const TITLE = "Fushicho";
 const PLUGIN_PAGE_RE = /^plugin:([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?::(.+))?$/;
 const TWEAK_PAGE_RE = /^tweak:([A-Za-z][A-Za-z0-9_]{0,63})$/;
 const COMPAT_PAGE_RE = /^compat:([a-z][a-z0-9-]{0,40})$/;
-const FIXED_PAGES = ["main", "plugins", "tweaks", "logs", "about"];
+const FIXED_PAGES = ["main", "plugins", "tweaks", "logs", "crashes", "about"];
 const RECENT_LINES = 80;
 
 export interface PageRef {
@@ -110,6 +114,18 @@ function statusOf(p: PluginInfo, safeMode: boolean): { text: string; failed: boo
 
 function plural(n: number, word: string): string {
   return n + " " + word + (n === 1 ? "" : "s");
+}
+
+function crashCount(n: number): string {
+  return n === 0 ? "None recorded" : n + (n === 1 ? " crash" : " crashes") + " recorded";
+}
+
+/** "2026-12-16 14:03" in the phone's time zone. */
+export function crashTime(at: number): string {
+  const d = new Date(at);
+  if (isNaN(d.getTime())) return "Unknown time";
+  const two = function (n: number) { return (n < 10 ? "0" : "") + n; };
+  return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
 }
 
 export function pluginSummary(plugins: PluginInfo[]): string {
@@ -175,6 +191,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       case "plugins": return "Plugins";
       case "tweaks": return "Tweaks";
       case "logs": return "Logs";
+      case "crashes": return "Crashes";
       case "about": return "About";
       case "tweak": {
         const t = tweakInfo(ref.pluginId);
@@ -486,10 +503,37 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
           k.row({ key: "log-loader", label: "Share loader log", subLabel: "logs/loader.log: the loader's and the core's lines", icon: k.icon("FileIcon"), onPress: function () { share("loader"); } }),
           k.row({ key: "log-core", label: "Share core log", subLabel: "logs/core.log: the core's recent lines", icon: k.icon("FileIcon"), onPress: function () { share("core"); } }),
         ] : [k.row({ key: "none", label: "Sharing logs is not available" })]),
+        deps.crashes ? k.group("crashes", "Crashes", [k.row({
+          key: "crashes", label: "Crashes", subLabel: crashCount(deps.crashes().length),
+          icon: k.icon("CircleErrorIcon"), arrow: true, onPress: function () { nav.open("crashes"); },
+        })]) : null,
         k.group("recent", "Recent lines", [k.row({ key: "refresh", label: "Refresh", icon: k.icon("RetryIcon"), onPress: nav.rerender })],
           lines.length ? "The newest " + lines.length + " lines are below." : undefined),
         lines.length ? k.block("lines", [k.text(lines.join("\n"), "mono", "t")]) : k.block("lines", [k.text("No lines yet.", "muted", "t")]),
       ].filter(Boolean));
+    }
+
+    function CrashesPage(props: { nav: Nav }) {
+      const nav = props.nav;
+      const list = deps.crashes ? deps.crashes() : [];
+      const parts: any[] = [backRow(nav)];
+      if (!list.length) {
+        parts.push(k.group("none", undefined, [k.row({ key: "none", label: "No crashes recorded", subLabel: "Discord's \"Something went wrong\" screens are listed here." })]));
+        return k.page(parts.filter(Boolean));
+      }
+      parts.push(k.group("actions", undefined, [
+        k.row({ key: "clear", label: "Clear the list", icon: k.icon("TrashIcon"), onPress: function () { if (deps.clearCrashes) deps.clearCrashes(); nav.rerender(); } }),
+      ], crashCount(list.length) + ", newest first. Each was also written to core.log."));
+      list.forEach(function (c, i) {
+        const about = [c.message];
+        if (c.plugin) about.push("Plugin file in the stack: " + c.plugin);
+        if (c.reactError !== null) about.push(reactErrorNote(c.reactError));
+        parts.push(k.group("c" + i, crashTime(c.at) + (c.discord ? " · Discord " + c.discord : ""), [
+          k.row({ key: "crash", label: c.plugin ? "In plugin file " + c.plugin : "Discord's error screen", subLabel: about.join("\n"), icon: k.icon("CircleErrorIcon") }),
+        ]));
+        if (c.stack) parts.push(k.block("s" + i, [k.text(c.stack.split("\n").slice(0, 8).join("\n"), "mono", "t")]));
+      });
+      return k.page(parts.filter(Boolean));
     }
 
     function AboutPage(props: { nav: Nav }) {
@@ -522,7 +566,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       return k.page([backRow(nav)].concat(parts).filter(Boolean));
     }
 
-    return { ExtensionPage: ExtensionPage, MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, TweakPage: TweakPage, LogsPage: LogsPage, AboutPage: AboutPage };
+    return { ExtensionPage: ExtensionPage, MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, TweakPage: TweakPage, LogsPage: LogsPage, CrashesPage: CrashesPage, AboutPage: AboutPage };
   }
 
   // ------------------------------------------------------------ the screen
@@ -545,6 +589,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         case "tweaks": return { C: pages.TweaksPage, props: {} };
         case "tweak": return { C: pages.TweakPage, props: { tweakId: ref.pluginId } };
         case "logs": return { C: pages.LogsPage, props: {} };
+        case "crashes": return { C: pages.CrashesPage, props: {} };
         case "about": return { C: pages.AboutPage, props: {} };
         case "plugin": return { C: pages.PluginPage, props: { pluginId: ref.pluginId, path: ref.path } };
         case "compat": return { C: pages.ExtensionPage, props: { name: ref.pluginId } };

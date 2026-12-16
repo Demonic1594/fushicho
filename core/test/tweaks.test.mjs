@@ -450,6 +450,36 @@ test("crashLog: logs Discord's crash-screen error once, with the component stack
   assert.match(tweak(w, "crashLog").status, /Logged 1 crash screen, 1 module error this session/);
 });
 
+test("crashLog: names the plugin file and React error, keeps the crash for the Crashes page", async () => {
+  const w = present();
+  const EB = w.run("__r(306)");
+  const inst = new EB({ children: "app" });
+  const error = w.run("(function () { var e = new Error('Minified React error #185; visit https://react.dev/errors/185'); e.stack = 'Error: x\\n    at render (address at /data/user/0/com.discord/files/fushicho/plugins/vd-chat.js:1:20)'; return e; })()");
+  inst.state = { error, info: null };
+  inst.render();
+  const line = w.logs(2).find((t) => /crashLog: Discord showed its error screen/.test(t));
+  assert.match(line, /plugin file in the stack: vd-chat\.js/);
+  assert.match(line, /React error #185\b/);
+  w.tick(1000);
+  await w.settle();
+  w.tick(1000);
+  await w.settle();
+  const saved = JSON.parse(w.T.fs["crashes.json"]);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].plugin, "vd-chat.js");
+  assert.equal(saved[0].reactError, 185);
+  assert.equal(saved[0].discord, "300.0 (300000)");
+  // The Crashes page lists it.
+  const config = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`);
+  const Screen = config.FUSHICHO_SETTINGS.screen.getComponent();
+  const page = mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: "crashes" } } }), w.T);
+  const texts = collectElements(page.tree).map((e) => [e.props.label, e.props.subLabel, e.props.children]).flat().filter((t) => typeof t === "string");
+  assert.ok(texts.includes("In plugin file vd-chat.js"), texts.join(" | "));
+  assert.ok(texts.some((t) => /React error #185/.test(t)));
+  const logs = mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: "logs" } } }), w.T);
+  assert.ok(collectElements(logs.tree).some((e) => e.props.subLabel === "1 crash recorded"));
+});
+
 test("crashLog: without ErrorBoundary it is partial; off, it logs nothing", () => {
   const w = absent();
   w.tick(DEADLINE + 5);

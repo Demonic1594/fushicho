@@ -436,6 +436,11 @@ folders. The system picker the manager opens does. The files in `files/fushicho/
 - `core.log`: the Fushicho core and plugins.
 - `crash-*.txt`: a Java crash in Discord, with its stack trace (the newest five are kept).
 
+Discord's "Something went wrong" screens are also listed in Discord under **Settings ›
+Fushicho › Logs › Crashes** (the newest 20, kept in `files/fushicho/crashes.json`). Each entry
+names the plugin file when the error's stack runs through one, and shows the number of a
+"Minified React error" with the address of its full text.
+
 If `fushicho` has no `logs` folder after you open Discord, Fushicho didn't start.
 
 With a computer, you can also collect a log with adb:

@@ -554,3 +554,9 @@ test("settings.define through the api of a stopped run doesn't replace the page 
   w.fushicho.plugins.stop("gen");
   assert.ok(labelsOf(openPage(w, "plugin:gen").tree).includes("This plugin has no settings"));
 });
+
+test("crashes page: empty list says so; the logs page links to it", () => {
+  const w = createWorld().loadCore().boot();
+  assert.ok(labelsOf(openPage(w, "crashes").tree).includes("No crashes recorded"));
+  assert.ok(labelsOf(openPage(w, "logs").tree).includes("Crashes"));
+});

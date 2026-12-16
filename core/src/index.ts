@@ -10,6 +10,7 @@
  */
 import { createBridge } from "./bridge";
 import { createConfigStore } from "./config";
+import { createCrashHistory } from "./crashes";
 import { G, readNativePayload } from "./env";
 import { createLogger, logLineCount, logLinesAfter, onLogLine, recentLog } from "./logger";
 import { createMetro } from "./metro";
@@ -155,6 +156,7 @@ function main(): void {
   const configUnreadable = native.safeModeReason === CONFIG_UNREADABLE;
   const config = createConfigStore(native.config, bridgeInternals, log, !configUnreadable);
   startLogFile(bridgeInternals.api, native.discord.versionName);
+  const crashHistory = createCrashHistory(bridgeInternals.api, log);
 
   // ---------------------------------------------------------------- state
   let ready = false;
@@ -218,7 +220,11 @@ function main(): void {
   tweaks.register(createNoTrack());
   tweaks.register(createSentryOff());
   tweaks.register(createTweakGuard(tweaks.tripped));
-  tweaks.register(createCrashLog({ onModuleError: metroInternals.onModuleError, discordVersion: discordVersion }));
+  tweaks.register(createCrashLog({
+    onModuleError: metroInternals.onModuleError,
+    discordVersion: discordVersion,
+    record: function (message, stack) { crashHistory.record(message, stack, discordVersion); },
+  }));
   // A crash of Discord's JavaScript: a reload is enough when Discord can't reopen by itself.
   tweaks.register(createCrashRecover({ metro: metro, restart: function () { restart("js"); } }));
   tweaks.register(createStartupTimings({
@@ -482,6 +488,8 @@ function main(): void {
     pluginStorage: function (id) { return createStorage(config, id); },
     restartPlugin: plugins.restart,
     recentLog: recentLog,
+    crashes: crashHistory.list,
+    clearCrashes: crashHistory.clear,
     toast: toast,
     extensions: compat.screens,
     hiddenRoutes: compat.routes,
@@ -587,6 +595,7 @@ function main(): void {
       }
     }
     settings.reportLater();
+    crashHistory.load();
     later(function () {
       // A Vendetta plugin still starting (its finders may be loading modules)
       // is waited for, a bounded time, so a crash it causes counts towards

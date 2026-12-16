@@ -23,6 +23,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - **Turn off all plugins** (from the recovery dialog) switches every plugin
   off at the next start that loads plugins, Vendetta plugins included, and
   says how many in `core.log`.
+- A **Crashes** page under Settings › Fushicho › Logs lists the newest 20 of
+  Discord's "Something went wrong" crashes, also from earlier starts. Each
+  names the plugin file when the stack runs through one, and a "Minified
+  React error #N" shows its number and where its text is. The `crashLog`
+  line in `core.log` says the same.
 - On Android 12 and newer the loader passes the phone's Material You colours
   (the system accent and neutral palettes) to Discord's side as
   `__fushicho_native.syscolors`, for theme plugins that follow the wallpaper.
