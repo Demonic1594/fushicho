@@ -48,6 +48,12 @@ export interface CacheData {
   /** How many modules Metro had been given when this cache was started; another count means another bundle. */
   modules?: number;
   keys: Record<string, CacheEntry>;
+  /**
+   * Modules whose factory threw when a finder loaded them early (often a
+   * module for another platform whose native part this phone lacks): later
+   * starts don't load them again unless Discord does.
+   */
+  broken?: CacheId[];
 }
 
 type CacheId = number | string;
@@ -87,6 +93,10 @@ export const CACHE_FORMAT = 2;
 
 /** Above this many entries, a save keeps only the ones this session used. */
 export const CACHE_MAX_KEYS = 1500;
+/** At most this many module ids are remembered as failing to load early. */
+export const CACHE_MAX_BROKEN = 2000;
+/** Misses logged one by one each start, at most. */
+const MAX_MISS_LOGS = 25;
 
 // The cache file is saved (and the summary line logged) once a tick passes
 // with no find, or after SAVE_MAX_TICKS ticks of steady use.
@@ -262,6 +272,17 @@ function sameEntry(a: any, b: any): boolean {
   return true;
 }
 
+/** The start of a filter's source, for the log. */
+function shortSource(fn: unknown): string {
+  let src = "";
+  try {
+    src = String(fn).replace(/\s+/g, " ");
+  } catch (_) {
+    src = "?";
+  }
+  return src.length > 80 ? src.slice(0, 77) + "..." : src;
+}
+
 function round(ms: number): number {
   return Math.round(ms * 10) / 10;
 }
@@ -340,8 +361,13 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
    */
   function prepare(i: number, force: boolean): boolean {
     const st = state[i];
-    if (st === BROKEN) return false;
     const id = sorted[i];
+    if (st === BROKEN) {
+      // Failed to load early in an earlier start: usable if Discord loaded it since.
+      if (!defined.initialised(id)) return false;
+      classify(i, defined.exportsOf(id));
+      return true;
+    }
     if (st === SEEN) {
       // An initialised module stays initialised; only a replaced exports object needs a new look.
       const e = defined.exportsOf(id);
@@ -360,6 +386,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       state[i] = BROKEN;
       failedIds.add(id);
       stats.failed++;
+      noteBroken(id);
       return false;
     }
     stats.initialised++;
@@ -368,15 +395,17 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
   }
 
   /**
-   * Walks positions from `from`, calling `onHit(i, export)` for each match
-   * until it returns true. The loop is written out (no helper calls for
+   * Walks every position, calling `onHit(i, export)` for each match until it
+   * returns true; with `onlyUnseen`, only modules not looked at yet. The loop is written out (no helper calls for
    * modules already looked at): it runs over every module on a miss.
    */
-  function walk(filter: VdFilter, force: boolean, onHit: (i: number, value: any) => boolean): void {
+  function walk(filter: VdFilter, force: boolean, onHit: (i: number, value: any) => boolean, onlyUnseen?: boolean): void {
     const n = sorted.length;
     let tested = 0;
     for (let i = 0; i < n; i++) {
       if (state[i] === SEEN) {
+        // The second pass of a find: modules already looked at were tested in the first.
+        if (onlyUnseen) continue;
         const e = defined.exportsOf(sorted[i]);
         if (e !== seenExports[i]) classify(i, e);
       } else if (!prepare(i, force)) {
@@ -481,7 +510,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     if (keys.length > CACHE_MAX_KEYS) {
       const kept = Object.create(null);
       for (let i = 0; i < keys.length; i++) if (used.has(keys[i])) kept[keys[i]] = cache.keys[keys[i]];
-      cache = { v: CACHE_FORMAT, discord: discordVersion, modules: cache.modules, keys: kept };
+      cache = { v: CACHE_FORMAT, discord: discordVersion, modules: cache.modules, keys: kept, broken: cache.broken };
       log.info("vendetta: module cache had " + keys.length + " entries; kept the " + Object.keys(kept).length + " used this start");
     }
     return JSON.stringify(cache);
@@ -509,7 +538,8 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     return finds + (finds === 1 ? " find, " : " finds, ") + (stats.cacheHits - b.cacheHits) + " from the cache, " +
       walks + (walks === 1 ? " full search, " : " full searches, ") +
       inits + (inits === 1 ? " module" : " modules") + " initialised, " + round(msExact - b.ms) + " ms" +
-      (inits ? " (" + round(initMsExact - b.initMs) + " ms of it initialising)" : "");
+      (inits ? " (" + round(initMsExact - b.initMs) + " ms of it initialising)" : "") +
+      (stats.failed - b.failed ? ", " + (stats.failed - b.failed) + " failed to load early" : "");
   }
 
   function timed<T>(t0: number, value: T): T {
@@ -532,6 +562,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       if (typeof c.none === "number") {
         if (ids.length <= c.none) {
           stats.cacheHits++;
+          noteMiss(key, filter, "remembered from an earlier start");
           return timed(t0, undefined);
         }
       } else if (isId(c.id)) {
@@ -550,17 +581,67 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     stats.walks++;
     let found: any = NOTHING;
     let at = -1;
-    walk(filter, force, function (i, value) {
+    const hit = function (i: number, value: any): boolean {
       found = value;
       at = i;
       return true;
-    });
+    };
+    // First the modules Discord already loaded: what it uses now, found
+    // without loading anything. Only on a miss are the others loaded early.
+    walk(filter, false, hit);
+    let inits = 0;
+    if (found === NOTHING && force) {
+      const before = stats.initialised;
+      walk(filter, true, hit, true);
+      inits = stats.initialised - before;
+    }
     if (found !== NOTHING) {
       if (force) remember(key, { id: ids[at] as CacheId });
       return timed(t0, found);
     }
     if (force) remember(key, { none: ids.length });
+    noteMiss(key, filter, force ? "searched all " + ids.length + " modules, " + inits + " loaded early for it" : "searched the " + loadedCount() + " modules Discord has loaded");
     return timed(t0, undefined);
+  }
+
+  // ---- modules that failed to load early: not loaded again in later starts
+  function noteBroken(id: unknown): void {
+    if (!isId(id)) return;
+    const list = cache.broken || (cache.broken = []);
+    if (list.length >= CACHE_MAX_BROKEN || list.indexOf(id) !== -1) return;
+    list.push(id);
+    dirty = true;
+  }
+  function adoptBroken(raw: unknown): number {
+    if (!Array.isArray(raw)) return 0;
+    const out: CacheId[] = [];
+    for (let i = 0; i < raw.length && out.length < CACHE_MAX_BROKEN; i++) {
+      const id = raw[i];
+      if (!isId(id) || out.indexOf(id) !== -1) continue;
+      const at = position.get(id);
+      if (at === undefined) continue; // an id Metro wasn't given: never trusted
+      out.push(id);
+      failedIds.add(id);
+      if (state[at] === UNSEEN) state[at] = BROKEN;
+    }
+    const mine = cache.broken || [];
+    for (let i = 0; i < mine.length; i++) if (out.indexOf(mine[i]) === -1) out.push(mine[i]);
+    cache.broken = out.length ? out : undefined;
+    return out.length;
+  }
+
+  // ---- misses: a plugin that fails on "undefined" is explained by the line before it
+  const missLogged = new Set<string>();
+  function noteMiss(key: string | undefined, filter: VdFilter, how: string): void {
+    const k = key || "(a filter without a name: " + shortSource(filter) + ")";
+    if (missLogged.has(k) || missLogged.size >= MAX_MISS_LOGS) return;
+    missLogged.add(k);
+    log.info("vendetta: no module matches " + k + " (" + how + ")");
+  }
+  function loadedCount(): number {
+    let c = 0;
+    for (let i = 0; i < state.length; i++) if (state[i] === SEEN) c++;
+    return c;
   }
 
   function findAll(filter: VdFilter): any[] {
@@ -738,10 +819,13 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     // Anything found before the file was read is newer: it wins.
     const mine = Object.keys(cache.keys);
     for (let i = 0; i < mine.length; i++) keys[mine[i]] = cache.keys[mine[i]];
-    cache = { v: CACHE_FORMAT, discord: discordVersion, modules: count, keys: keys };
-    if (dropped || mine.length || typeof raw.modules !== "number") dirty = true;
+    const mineBroken = cache.broken;
+    cache = { v: CACHE_FORMAT, discord: discordVersion, modules: count, keys: keys, broken: mineBroken };
+    const broken = adoptBroken(raw.broken);
+    if (dropped || mine.length || (mineBroken && mineBroken.length) || typeof raw.modules !== "number") dirty = true;
     else lastText = JSON.stringify(cache);
-    log.info("vendetta: module cache loaded (" + Object.keys(keys).length + " entries" + (dropped ? ", " + dropped + " damaged ones dropped" : "") + ")");
+    log.info("vendetta: module cache loaded (" + Object.keys(keys).length + " entries" + (dropped ? ", " + dropped + " damaged ones dropped" : "") +
+      (broken ? "; " + broken + (broken === 1 ? " module" : " modules") + " that failed to load early are skipped" : "") + ")");
   }
 
   let loading: Promise<void> | null = null;

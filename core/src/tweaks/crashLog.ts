@@ -11,6 +11,7 @@ import type { TweakDef } from "./index";
 const STACK_LINES = 15;
 const COMPONENT_LINES = 30;
 const MAX_MODULE_ERRORS = 10;
+const MAX_FORCED_ERRORS = 3;
 
 function lines(text: unknown, max: number): string {
   if (typeof text !== "string" || !text) return "";
@@ -30,9 +31,10 @@ export function describeError(e: unknown): string {
   return errorMessage(e);
 }
 
-export function createCrashLog(deps: { onModuleError(fn: (id: unknown, error: unknown) => void): Cancel; discordVersion: string | null }): TweakDef {
+export function createCrashLog(deps: { onModuleError(fn: (id: unknown, error: unknown, forced: boolean) => void): Cancel; discordVersion: string | null }): TweakDef {
   let screens = 0;
   let moduleErrors = 0;
+  let forcedErrors = 0;
   return {
     id: "crashLog",
     name: "Log Discord's crashes",
@@ -44,6 +46,7 @@ export function createCrashLog(deps: { onModuleError(fn: (id: unknown, error: un
       const parts: string[] = [];
       if (screens) parts.push(screens + " crash screen" + (screens === 1 ? "" : "s"));
       if (moduleErrors) parts.push(moduleErrors + " module error" + (moduleErrors === 1 ? "" : "s"));
+      if (forcedErrors) parts.push(forcedErrors + " early load" + (forcedErrors === 1 ? "" : "s") + " for plugins failed");
       return parts.length ? "Logged " + parts.join(", ") + " this session" : "";
     },
     apply: function (ctx) {
@@ -80,7 +83,19 @@ export function createCrashLog(deps: { onModuleError(fn: (id: unknown, error: un
         ctx.found("ErrorBoundary", "class named ErrorBoundary");
       });
 
-      ctx.onDispose(deps.onModuleError(ctx.guard(function (id: unknown, error: unknown) {
+      ctx.onDispose(deps.onModuleError(ctx.guard(function (id: unknown, error: unknown, forced: boolean) {
+        if (forced) {
+          // A module a Vendetta plugin's finder loaded early (often one for iOS
+          // or another platform, whose native part this phone doesn't have):
+          // Discord itself never asked for it, so it isn't a crash.
+          forcedErrors++;
+          if (forcedErrors <= MAX_FORCED_ERRORS) {
+            ctx.log.info("crashLog: module " + String(id) + " couldn't load early for a plugin's lookup (not a Discord error): " + describeError(error));
+          } else if (forcedErrors === MAX_FORCED_ERRORS + 1) {
+            ctx.log.info("crashLog: more modules couldn't load early for plugin lookups; not logging more this start");
+          }
+          return;
+        }
         moduleErrors++;
         if (moduleErrors <= MAX_MODULE_ERRORS) {
           ctx.log.warn("crashLog: module " + String(id) + " threw during init: " + describeError(error));

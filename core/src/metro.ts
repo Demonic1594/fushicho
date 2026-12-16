@@ -202,10 +202,12 @@ export interface MetroInternals {
   defined: MetroDefined;
   stats(): MetroStats;
   /**
-   * Calls fn(id, error) when a module's factory throws during init. The error
-   * keeps propagating to Metro unchanged. Returns a function that stops it.
+   * Calls fn(id, error, forced) when a module's factory throws during init.
+   * `forced` is true when Fushicho loaded the module early (a Vendetta
+   * plugin's finder), not Discord. The error keeps propagating to Metro
+   * unchanged. Returns a function that stops it.
    */
-  onModuleError(fn: (id: unknown, error: unknown) => void): Cancel;
+  onModuleError(fn: (id: unknown, error: unknown, forced: boolean) => void): Cancel;
   /** True if Metro's globals existed before the core loaded. */
   bundleRanBefore: boolean;
   /** Called after the first call of the global `__r` returned (or threw). */
@@ -235,7 +237,8 @@ export function createMetro(log: Logger): MetroInternals {
   let initsSeen = 0;
   let firstDefineAt: number | null = null;
   let firstRequireDoneAt: number | null = null;
-  let moduleErrorListeners: Array<(id: unknown, error: unknown) => void> = [];
+  let moduleErrorListeners: Array<(id: unknown, error: unknown, forced: boolean) => void> = [];
+  let forcedDepth = 0; // > 0 while loadModule forces a module (and its dependencies)
   // Every defined module id (compat/eager.ts), and Metro's own require.
   const definedIds: unknown[] = [];
   const definedSeen = new Set<unknown>();
@@ -349,7 +352,7 @@ export function createMetro(log: Logger): MetroInternals {
     const list = moduleErrorListeners;
     for (let i = 0; i < list.length; i++) {
       try {
-        list[i](id, error);
+        list[i](id, error, forcedDepth > 0);
       } catch (_) {
         /* a listener never changes what Metro sees */
       }
@@ -739,6 +742,7 @@ export function createMetro(log: Logger): MetroInternals {
       muted = false;
     }
     let out: { ok: boolean; exports: any };
+    forcedDepth++;
     try {
       rawRequire(id);
       // Production Metro's outermost require is guarded: a factory that throws
@@ -750,6 +754,7 @@ export function createMetro(log: Logger): MetroInternals {
     } catch (_) {
       out = { ok: false, exports: undefined };
     } finally {
+      forcedDepth--;
       if (muted) {
         try {
           EU.setGlobalHandler(previous);

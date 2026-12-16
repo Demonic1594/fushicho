@@ -1114,3 +1114,17 @@ test("commands: a command that fails, now or later, is logged and shows a toast"
   assert.ok(w.hasLog(/command \/vdlater failed/));
   assert.equal(w.fushicho.plugins.list()[0].running, true, "one failed run doesn't stop the plugin");
 });
+
+test("a module that fails while a plugin's lookup loads it early is logged as that, not as a Discord error", async () => {
+  const code = `(function (exports, metro) {
+    exports.default = { onLoad: function () { exports.found = metro.findByProps("noSuchPropAnywhere"); }, onUnload: function () {} };
+    return exports;
+  })({}, vendetta.metro);`;
+  const { file, text } = await installCounter(code);
+  const iosOnly = { id: 430, code: `throw new Error("TurboModuleRegistry.getEnforcing(...): 'NativeThingIOS' could not be found");` };
+  const w = await startWith({ [file]: text }, {}, { extraModules: [CATCH_ALL, iosOnly], errorUtils: true });
+  assert.equal(w.fushicho.plugins.list()[0].running, true, w.fushicho.plugins.list()[0].error);
+  assert.ok(w.hasLog(/crashLog: module 430 couldn't load early for a plugin's lookup \(not a Discord error\): Error: TurboModuleRegistry/), w.logs().join("\n"));
+  assert.ok(!w.hasLog(/crashLog: module 430 threw during init/));
+  assert.ok(w.hasLog(/no module matches .*noSuchPropAnywhere.* \(searched all \d+ modules, \d+ loaded early for it\)/));
+});

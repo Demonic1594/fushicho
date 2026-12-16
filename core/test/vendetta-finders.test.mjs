@@ -326,11 +326,86 @@ test("stats and the summary: time, modules tried, and what initialising cost", a
   const s = eager.stats();
   assert.ok(s.tested > 0 && s.walks === 1);
   assert.ok(s.ms >= s.initMs && s.initMs >= 0);
-  assert.match(eager.describe(before), /^1 find, 0 from the cache, 1 full search, \d+ modules initialised, [\d.]+ ms \([\d.]+ ms of it initialising\)$/);
+  assert.match(eager.describe(before), /^1 find, 0 from the cache, 1 full search, \d+ modules initialised, [\d.]+ ms \([\d.]+ ms of it initialising\)(, \d+ failed to load early)?$/);
+  assert.ok(log.has(/^info vendetta: no module matches .*noModuleHasThis.* \(searched all \d+ modules, \d+ loaded early for it\)/));
   timers.advance(2000);
   assert.ok(log.has(/^info vendetta finders this start: 1 find/));
   // a later burst that only hits the cache logs nothing more
   eager.find(eager.filters.byProps("noModuleHasThis"));
   timers.advance(2000);
   assert.equal(log.lines.filter((l) => /vendetta finders/.test(l)).length, 1);
+  assert.equal(log.lines.filter((l) => /no module matches .*noModuleHasThis/.test(l)).length, 1, "a miss is logged once per start");
+});
+
+/** A five-module Metro: 1 (not loaded) and 3 (loaded) both have `shared`; 2 throws when loaded early. */
+function miniMetro() {
+  const loads = {};
+  const mods = new Map([[3, { shared: 1, tag: "loaded" }], [0, { other: 1 }]]);
+  const build = { 1: () => ({ shared: 1, tag: "early" }), 2: () => { throw new Error("TurboModuleRegistry: NativeThing not found"); }, 4: () => ({ last: 1 }) };
+  return {
+    loads,
+    discordLoads(id, exports) { mods.set(id, exports); },
+    defined: {
+      ids: () => [0, 1, 2, 3, 4],
+      initialised: (id) => mods.has(id),
+      exportsOf: (id) => mods.get(id),
+      load: (id) => {
+        loads[id] = (loads[id] || 0) + 1;
+        if (mods.has(id)) return { ok: true, exports: mods.get(id) };
+        try {
+          const e = build[id]();
+          mods.set(id, e);
+          return { ok: true, exports: e };
+        } catch (_) {
+          return { ok: false, exports: undefined };
+        }
+      },
+    },
+  };
+}
+
+test("a find looks at the modules Discord loaded first, and loads others only on a miss", async (t) => {
+  const timers = fakeTimers();
+  t.after(() => timers.restore());
+  const m = miniMetro();
+  const log = memLog();
+  const eager = createEager(m.defined, log, VERSION, memStore(), () => true);
+  await eager.ready();
+  assert.equal(eager.find(eager.filters.byProps("shared")).tag, "loaded", "the loaded module, though a lower id matches too");
+  assert.deepEqual(m.loads, {}, "nothing loaded early");
+  assert.equal(eager.find(eager.filters.byProps("last")).last, 1);
+  assert.deepEqual(m.loads, { 1: 1, 2: 1, 4: 1 }, "a miss among loaded modules loads the others, once each");
+  assert.equal(eager.stats().failed, 1);
+});
+
+test("modules that failed to load early are remembered and skipped next start, unless Discord loads them", async (t) => {
+  const timers = fakeTimers();
+  t.after(() => timers.restore());
+  const store = memStore();
+  const first = miniMetro();
+  const e1 = createEager(first.defined, memLog(), VERSION, store, () => true);
+  await e1.ready();
+  assert.equal(e1.find(e1.filters.byProps("nothingHasThis")), undefined);
+  e1.flushCache();
+  assert.deepEqual(JSON.parse(store.text).broken, [2]);
+
+  const second = miniMetro();
+  const log = memLog();
+  const e2 = createEager(second.defined, log, VERSION, store, () => true);
+  await e2.ready();
+  assert.ok(log.has(/module cache loaded \(.*1 module that failed to load early are skipped\)/), log.lines.join("\n"));
+  assert.equal(e2.find(e2.filters.byProps("alsoMissing")), undefined);
+  assert.equal(second.loads[2], undefined, "not loaded again");
+  assert.ok(log.has(/no module matches .*alsoMissing.* \(searched all 5 modules, 2 loaded early for it\)/), log.lines.join("\n"));
+  second.discordLoads(2, { fixedLater: 1 });
+  assert.equal(e2.find(e2.filters.byProps("fixedLater")).fixedLater, 1, "Discord loaded it: usable");
+
+  // a damaged or foreign list is ignored
+  const third = miniMetro();
+  const s3 = memStore(JSON.stringify({ ...JSON.parse(store.text), broken: [2, 99, "x", 2] }));
+  const e3 = createEager(third.defined, memLog(), VERSION, s3, () => true);
+  await e3.ready();
+  e3.find(e3.filters.byProps("nope"));
+  e3.flushCache();
+  assert.deepEqual(JSON.parse(s3.text).broken, [2], "unknown ids dropped, no duplicates");
 });
