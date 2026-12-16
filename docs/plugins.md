@@ -484,13 +484,26 @@ Vendetta's, written for Fushicho:
 | `storage`: `createProxy`, `useProxy`, `createStorage`, `wrapSync`, `awaitSyncWrapper`, `createMMKVBackend`, `createFileBackend`, `purgeStorage` | Works. Backends are JSON files under `vendetta/`. |
 | `plugin`: `id` (the source URL), `manifest`, `storage` | Works. `storage` is saved in `vendetta/storage/<name>.json`. |
 | Text styles: a module found with `TextStyleSheet` | A variant this Discord dropped (for example `text-xs/semibold`) gives the closest one of the same size, or a plain style of that size, so a plugin that reads it when it loads still starts. The log says once which variants Discord has and which one was used. |
-| `ui`: `components` (`Forms`, `General`, `Search`, `ErrorBoundary`, `Codeblock`, `Alert`, `Button`, `HelpMessage`, `SafeAreaView`, `Summary`), `toasts.showToast`, `alerts.showConfirmationAlert`, `alerts.showCustomAlert`, `assets`, `semanticColors`, `rawColors` | Works. When Discord has no `Forms` module, Fushicho draws its own form rows. A toast falls back to an Android toast. |
-| `utils`: `findInTree`, `findInReactTree`, `safeFetch`, `unfreeze`, `without`; `constants` (the URL patterns) | Works. |
+| `ui`: `components` (`Forms`, `General`, `Search`, `ErrorBoundary`, `Codeblock`, `Alert`, `Button`, `HelpMessage`, `SafeAreaView`, `Summary`, and Discord's newer parts by name: `TableRow`, `TableRowGroup`, `Stack`, `TextInput`, `ActionSheet`, `AlertModal` and others) | Works. `Forms` is Discord's when it has one; any form part it lacks (`FormRow.Icon`, `FormRow.Arrow`, `FormRow.Radio`, `FormCardSection`, `FormCTAButton`, `FormSelect`, `FormSliderRow`, `FormSwitchRow` and the rest) is drawn by Fushicho. `Button` keeps `Sizes`, `Colors` and `Looks`. |
+| `ui.toasts.showToast`, `metro.common.toasts` | Works with both the old `open({ content, source })` form and Discord's newer `open(key, { text, icon })` form, whichever the plugin uses; falls back to an Android toast. |
+| `ui.alerts`: `showConfirmationAlert`, `showCustomAlert`, `showInputAlert` | Works on Discord's current alerts (`openAlert` with `AlertModal`) and on the older alert module; without either, a confirmation uses React Native's alert. `showInputAlert` shows a text field; a rejected `onConfirm` keeps the alert open with the error. |
+| `ui.semanticColors`, `ui.rawColors` | Discord's colours. A colour name Discord renamed (for example `TEXT_NORMAL`, `HEADER_PRIMARY`, `BACKGROUND_PRIMARY`) gives the closest current one; the log says which. |
+| `utils`: `findInTree`, `findInReactTree`, `safeFetch`, `unfreeze`, `without`; `constants` (URL patterns, `ESCAPE_REGEX`, `PROXY_PREFIX`, `BUNNY_PROXY_PREFIX`, `GITHUB`, `DISCORD_SERVER`) | Works. |
+| `metro.common.i18n` | Discord's old `Messages` when it has them; otherwise `Messages.KEY` is read from Discord's newer intl messages, and an unknown key reads as the key itself (never throws). `getLocale()` gives Discord's locale. |
+| `metro.findByProps` for names Discord renamed | `ActionSheetTitleHeader` and the other old action sheet names give Discord's current action sheet parts under the old names; `KeyboardAwareScrollView` gives the module that has it with its keyboard helpers. |
 | `commands.registerCommand` | Works for simple commands added to Discord's built-in list; removed on stop. A returned `{ content }` is sent as a message in that channel; a private reply made with Discord's `sendBotMessage` is not sent again. |
-| `logger`, `debug.getDebugInfo`, `loader.identity`, `version` | Works (`loader.identity.type` is `"fushicho"`). |
+| `logger`, `debug.getDebugInfo`, `loader.identity`, `version` | Works (`loader.identity.type` is `"fushicho"`). `getDebugInfo()` has the fields plugins read: `vendetta`, `discord`, `react`, `hermes`, `os` and `device`. |
+| `settings`, `loader.config` | Have Vendetta's defaults (`debuggerUrl`, `developerSettings`, `safeMode`, `customLoadUrl` and so on). Changes last until Discord restarts and change nothing in Fushicho; the log says so once. |
+| `window.__vendetta_loader`, `window.__vendetta_theme`, `window.__vendetta_syscolors` | Set once a Vendetta plugin starts, and only when nothing else has set them. `__vendetta_syscolors` (Android's system colours, for Material You themes) exists only when Fushicho's loader passes them. `__vendetta_theme` is `null`. |
 | `settings` export of a plugin | Shown on the plugin's page in Fushicho's settings, inside an error boundary. |
-| `plugins.startPlugin`, `stopPlugin`, `getSettings`, `plugins` | Work on installed Vendetta plugins. |
-| `plugins.installPlugin`, `fetchPlugin`, `removePlugin`; `themes`; `alerts.showInputAlert`; `debug.connectToDebugger` | Not supported: they reject or throw with a message that says so. Install and remove plugins in Fushicho's settings. |
+| `plugins.startPlugin`, `stopPlugin`, `getSettings`, `plugins` | Work on installed Vendetta plugins. `plugins.plugins` is a read-only map of installed Vendetta plugins (source URL to `{ id, manifest, enabled, update, js }`; `js` is empty) whose storage emitter (`Symbol.for("vendetta.storage.emitter")`) sends `SET` and `DEL` when a plugin starts, stops or is removed. Writing to it changes nothing; the log says so. |
+| `themes.themes` | An empty read-only map: Fushicho has no Vendetta themes. |
+| `plugins.installPlugin`, `fetchPlugin`, `removePlugin`; `themes.installTheme` and the other theme actions; `debug.connectToDebugger` | Not supported: they reject or throw with a message that says so. Install and remove plugins in Fushicho's settings. |
+
+What each fallback chose is written to the log once, with a line that starts
+`vendetta:`. The checks above run against Fushicho's own test modules; Discord
+357's own module names are not verified on a device yet, so a fallback may be
+used where Discord's module would have been found.
 
 Plugins that reach into a particular mod's internals (Bunny's or Revenge's own
 APIs, `window.bunny`, their settings screens) won't work, and a plugin that
