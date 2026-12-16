@@ -291,7 +291,6 @@ export function createCompat(deps: CompatDeps) {
       const d = bySource(id);
       if (!d) return Promise.reject(new Error("No Vendetta plugin " + String(id)));
       later(function () { deps.plugins.setEnabled(d.meta.id, true); }, 0);
-      pluginChanged(d);
       return Promise.resolve();
     },
     stopPlugin: function (id: string, disable?: boolean) {
@@ -302,7 +301,6 @@ export function createCompat(deps: CompatDeps) {
         if (disable === false) deps.plugins.stop(d.meta.id);
         else deps.plugins.setEnabled(d.meta.id, false);
       }, 0);
-      pluginChanged(d);
     },
     getSettings: function (id: string) {
       const d = bySource(id);
@@ -321,12 +319,19 @@ export function createCompat(deps: CompatDeps) {
     return out;
   }
   const pluginsMap = makeReadOnlyMap(pluginEntries, "vendetta.plugins.plugins", log);
+  // Sent from the lifecycle (startPlugin, the onStop of a run, uninstall), so a
+  // plugin's switch in Fushicho's settings or a stop by the guard is heard too.
+  const lastSent: Record<string, string> = Object.create(null);
   function pluginChanged(d: Defined | undefined): void {
     if (!d) return;
     later(function () {
-      const e = pluginEntries()[d.meta.source];
-      if (e) pluginsMap.changed(d.meta.source, e);
-      else pluginsMap.removed(d.meta.source);
+      const source = d.meta.source;
+      const e = pluginEntries()[source];
+      const now = e ? (e.enabled ? "on" : "off") : "gone";
+      if (lastSent[source] === now) return; // nothing a listener can see changed
+      lastSent[source] = now;
+      if (e) pluginsMap.changed(source, e);
+      else pluginsMap.removed(source);
     }, 0);
   }
   pluginsApi.plugins = pluginsMap.proxy;
@@ -530,6 +535,43 @@ export function createCompat(deps: CompatDeps) {
       (h.errors ? "; " + plural(h.errors, "callback error") + " this run (last: " + h.lastError + ")" : ""));
   }
 
+  // Saves wait for a quiet moment (storage.ts), up to seconds for a big
+  // storage; when Discord goes to the background (it may be closed from
+  // there) every pending save and the module cache are written at once.
+  // Listened for from the first Vendetta plugin start on, never at boot.
+  let appStateHooked = false;
+  function flushAll(): void {
+    defs.forEach(function (d) {
+      const s = d.storage;
+      if (s && !d.removed) {
+        try {
+          s.flush();
+        } catch (e) {
+          log.warn("vendetta: saving " + d.meta.manifest.name + "'s storage failed:", e);
+        }
+      }
+    });
+    try {
+      eager.flushCache();
+    } catch (_) {
+      /* written at the next quiet moment */
+    }
+  }
+  function hookAppState(): void {
+    if (appStateHooked) return;
+    appStateHooked = true;
+    try {
+      const RN = commonParts.ReactNative();
+      const AppState = RN && RN.AppState;
+      if (!AppState || typeof AppState.addEventListener !== "function") return;
+      AppState.addEventListener("change", function (state: unknown) {
+        if (state === "background" || state === "inactive") flushAll();
+      });
+    } catch (e) {
+      log.warn("vendetta: can't save plugin storage when Discord goes to the background:", errorMessage(e));
+    }
+  }
+
   // Plugins' code runs one at a time, each written down by the start guard first.
   let turn: Promise<unknown> = Promise.resolve();
 
@@ -541,11 +583,13 @@ export function createCompat(deps: CompatDeps) {
     const since = Date.now();
     d.run = run;
     active.add(id);
+    pluginChanged(d);
     api.onStop(function () {
       stopped = true;
       active.delete(id);
       startGuard.end(id);
       finishRun(d, run, Date.now() - since);
+      pluginChanged(d);
     });
     const p = runPlugin(d, api, run, function () { return stopped; }).then(undefined, function (e: unknown) {
       active.delete(id);
@@ -599,6 +643,7 @@ export function createCompat(deps: CompatDeps) {
     const name = d.meta.manifest.name;
     const before = eager.stats();
     ensureGlobals();
+    hookAppState();
     const vendetta = vendettaFor(api, d, d.storage ? d.storage.proxy : {}, run);
     const t = run.timers;
     const startedAt = Date.now();

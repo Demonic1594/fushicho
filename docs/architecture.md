@@ -415,7 +415,9 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   schedule a save. A save waits until changes stop for 400 ms, at most 2 s from the first
   unsaved change; when the last save took long (`backend.set` time, mostly `JSON.stringify` of a
   big storage) the waits grow to 10x and 50x that time (10 s cap), so saving stays around 2% of
-  the JS thread. A file backend remembers the text it read or wrote and skips a write of the
+  the JS thread. From the first Vendetta plugin start on, compat/index.ts listens to React Native's
+  `AppState`: on `background` or `inactive` every plugin storage's pending save and the module cache
+  are written at once (Discord may be closed from the background). A file backend remembers the text it read or wrote and skips a write of the
   same text. Synthetic 1.8 MB storage on the Hermes 0.12 CLI: a set every 100 ms for 10 s wrote
   25 times (363 ms of saving) before and 5 times (84 ms) after; 20 sets of an unchanged value
   wrote 20 times before and never after.
@@ -450,7 +452,8 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   Vendetta's defaults that live only in memory (first write logged once). `plugins.plugins` and
   `themes.themes` are read-only maps (`makeReadOnlyMap`): reads come from a snapshot function, the
   storage emitter key (`Symbol.for("vendetta.storage.emitter")`) gives an emitter that sends `SET`/
-  `DEL` when a Vendetta plugin starts, stops or is uninstalled, writes are ignored with one warning.
+  `DEL` from the plugin lifecycle (start, the run's stop, uninstall) when the entry's `enabled` changed or
+  it was uninstalled, writes are ignored with one warning.
   `installLoaderGlobals` sets `__vendetta_loader` (identity and `features`), `__vendetta_theme`
   (`null`) and, when `globalThis.__fushicho_native.syscolors` holds five valid rows of 13 hex
   colours (`neutral1`, `neutral2`, `accent1`..`accent3`), `__vendetta_syscolors` with

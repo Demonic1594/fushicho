@@ -85,6 +85,8 @@ on Android 17; the core runs inside Discord (its start notice shows).
   synthetic benchmark on a PC, not on the phone: a full search over 5000 modules
   3.3 -> 1.9 ms, a storage changed every 100 ms for 10 s written 5 times instead
   of 25, a 1 MB hash 455 -> 223 ms on Hermes.)
+- A Vendetta plugin's settings are saved at once when Discord goes to the
+  background, so closing Discord right after changing one keeps the change.
 - `loader.log` has one line per start for the Vendetta finders (finds, cache
   hits, full searches, modules initialised, time), and each Vendetta plugin's
   start line says the same for that plugin.

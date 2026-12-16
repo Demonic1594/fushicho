@@ -65,6 +65,14 @@ const MODULES = {
       View: "View", Text: "Text", ScrollView: "ScrollView", Switch: "Switch", Pressable: "Pressable",
       Image: "Image", TextInput: "TextInput", Platform: { OS: "android" },
       Linking: { openURL: function (url) { (__test.opened || (__test.opened = [])).push(url); return Promise.resolve(true); } },
+      AppState: {
+        currentState: "active",
+        addEventListener: function (ev, fn) {
+          var list = __test.appStateHandlers || (__test.appStateHandlers = []);
+          list.push([ev, fn]);
+          return { remove: function () { for (var i = 0; i < list.length; i++) if (list[i][1] === fn) { list.splice(i, 1); return; } } };
+        },
+      },
       BackHandler: {
         addEventListener: function (ev, fn) {
           var list = __test.backHandlers || (__test.backHandlers = []);

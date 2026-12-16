@@ -75,10 +75,23 @@ test("plugins.plugins is a read-only storage map with the storage emitter; theme
   vd.plugins.stopPlugin(plugin.source);
   await pump(w, 2);
   assert.deepEqual(events, [["SET", plugin.source, false]]);
+  // also when the plugin is switched in Fushicho's own settings
+  w.fushicho.plugins.setEnabled(w.fushicho.plugins.list().find((p) => p.kind === "vendetta").id, true);
+  await pump(w, 2);
+  assert.deepEqual(events, [["SET", plugin.source, false], ["SET", plugin.source, true]]);
   em.off("SET", fn);
+  vd.plugins.stopPlugin(plugin.source);
+  await pump(w, 2);
+  assert.equal(events.length, 2, "off() stops the calls");
+  // uninstalling a running plugin sends one DEL
   vd.plugins.startPlugin(plugin.source);
   await pump(w, 2);
-  assert.equal(events.length, 1, "off() stops the calls");
+  const dels = [];
+  em.on("DEL", (ev, d) => dels.push(d.path[0]));
+  await w.fushicho.plugins.uninstallVendetta(w.fushicho.plugins.list().find((p) => p.kind === "vendetta").id);
+  await pump(w, 2);
+  assert.deepEqual(dels, [plugin.source]);
+  assert.deepEqual(Object.keys(map), []);
   // themes
   const t = vd.themes.themes;
   assert.deepEqual(Object.keys(t), []);
@@ -126,6 +139,7 @@ test("the loader globals are only set once a Vendetta plugin runs", async () => 
   assert.equal(w.context.__vendetta_loader, undefined);
   assert.equal(w.context.__vendetta_syscolors, undefined);
   assert.equal("__vendetta_theme" in w.context, false);
+  assert.equal(w.T.appStateHandlers, undefined, "no app state listener without a Vendetta plugin");
 });
 
 // ---------------------------------------------------------------- debug
@@ -428,4 +442,18 @@ test("alerts on Discord's legacy module: show() with body, openLazy for custom a
   confirm.props.onPress();
   assert.equal(value, "hello");
   assert.equal(w.T.closed, 1);
+});
+
+// ---------------------------------------------------------------- storage and the app going to the background
+
+test("plugin storage waiting for a quiet moment is written at once when Discord goes to the background", async () => {
+  const { w, vd } = await vdWorld();
+  assert.equal((w.T.appStateHandlers || []).length, 1, "listened for once a Vendetta plugin started");
+  vd.plugin.storage.picked = "blue";
+  await w.settle();
+  const storageFile = () => Object.keys(w.T.fs).find((k) => k.startsWith("vendetta/storage/"));
+  assert.equal(storageFile() && JSON.parse(w.T.fs[storageFile()]).picked, undefined, "not written yet: the save waits");
+  w.T.appStateHandlers[0][1]("background");
+  await w.settle();
+  assert.equal(JSON.parse(w.T.fs[storageFile()]).picked, "blue");
 });
