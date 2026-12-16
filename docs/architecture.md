@@ -474,6 +474,17 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `module.open` holds now; a function written through the view (a plugin's patch) goes to
   Discord's module and reads back as itself, and a converter written back (unpatch) puts the
   function behind it back, so a patch chain never calls itself.
+- **Pages plugins open** (`pages.ts`): `navigation.push("VendettaCustomPage", { title, render, ... })`.
+  `compat.routes` lists that route; `ui/settings.ts` adds it to `SETTING_RENDERER_CONFIG` like
+  `FUSHICHO_SETTINGS_PAGE` (`parent` Fushicho's route, `unsearchable`, in no section). Its screen
+  renders `params.render` in the kit's `Boundary` (and `React.Suspense` when present) and calls
+  `navigation.setOptions` with the params minus `render` and `noErrorBoundary`. Fallback: a
+  Vendetta plugin's settings component is wrapped in a host that provides a React context;
+  `metro.common.NavigationNative` is a copy of Discord's module whose `useNavigation` returns, inside
+  such a host, an object made with `Object.create(navigation)` whose `push`/`navigate` open the page
+  in the host (a stack, with a Back row and the hardware back button) when Settings didn't register
+  the route or the navigator's `getState().routeNames` lacks it. Settings logs the route as added,
+  or (30 s after start) that it isn't; the compat layer logs the first page opened in a host.
 - **ui** (`ui.ts`, `components.ts`, `alerts.ts`, `colors.ts`): components are looked up lazily and
   cached on first hit; Discord's design parts by name from the barrel with `TableRow` and
   `TableRowGroup`, then by props. A real `Forms` module is wrapped so members it lacks come from

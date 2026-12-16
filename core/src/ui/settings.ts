@@ -38,9 +38,18 @@ const OVERVIEW_PATH = "modules/user_settings/overview/native/SettingsOverviewScr
 
 export type { SettingsSnapshot };
 
+/** A route registered next to Fushicho's own, with no row of its own (compat/pages.ts: VendettaCustomPage). */
+export interface HiddenRoute {
+  route: string;
+  title: string;
+  /** The screen component, or null when it can't be made yet. */
+  getComponent(): any;
+}
+
 export interface SettingsDeps extends ScreenDeps {
   metro: Metro;
   scope: Scope;
+  hiddenRoutes?: HiddenRoute[];
 }
 
 export function createSettingsUi(deps: SettingsDeps) {
@@ -109,6 +118,19 @@ export function createSettingsUi(deps: SettingsDeps) {
     useTitle: function () { return TITLE; },
     screen: { route: PAGE_ROUTE, getComponent: function () { return getScreen(); } },
   };
+  // Other hidden routes, built the same way as pageRow.
+  const hidden = (deps.hiddenRoutes || []).filter(function (r) { return r && typeof r.route === "string" && r.route !== ROUTE && r.route !== PAGE_ROUTE; });
+  const hiddenRows = hidden.map(function (r) {
+    const title = function () { return r.title; };
+    return {
+      type: "route",
+      parent: ROUTE,
+      unsearchable: true,
+      title: title,
+      useTitle: title,
+      screen: { route: r.route, getComponent: function () { return r.getComponent(); } },
+    };
+  });
 
   function installRow(mod: any): void {
     let desc: PropertyDescriptor | undefined;
@@ -128,6 +150,7 @@ export function createSettingsUi(deps: SettingsDeps) {
       Object.keys(base).forEach(function (k) { out[k] = base[k]; });
       out[ROUTE] = row;
       out[PAGE_ROUTE] = pageRow;
+      for (let i = 0; i < hidden.length; i++) if (out[hidden[i].route] === undefined) out[hidden[i].route] = hiddenRows[i];
       return out;
     };
     if (!original.configurable) {
@@ -137,6 +160,7 @@ export function createSettingsUi(deps: SettingsDeps) {
         scope.onDispose(function () { if (mod[RENDERER_KEY] && mod[RENDERER_KEY][ROUTE] === row) mod[RENDERER_KEY] = before; });
         rowInstalled = true;
         log.info("settings: row added (static copy)");
+        noteHidden();
       } else {
         log.warn("settings: " + RENDERER_KEY + " can't be changed; entry not added");
       }
@@ -167,6 +191,11 @@ export function createSettingsUi(deps: SettingsDeps) {
     });
     rowInstalled = true;
     log.info("settings: row added");
+    noteHidden();
+  }
+
+  function noteHidden(): void {
+    if (hidden.length) log.info("settings: hidden " + (hidden.length === 1 ? "route" : "routes") + " added: " + hidden.map(function (r) { return r.route; }).join(", "));
   }
 
   // ------------------------------------------------------------ the section
@@ -391,6 +420,9 @@ export function createSettingsUi(deps: SettingsDeps) {
         "; " + metro.moduleCount + " modules seen, " + metro.pathCount + " with paths");
       if (!rowInstalled) {
         log.warn("settings: Discord's settings modules not seen yet (" + RENDERER_KEY + "); the Fushicho entry appears only if this Discord version matches. fushicho.ui.openSettings() still works.");
+        if (hidden.length) {
+          log.warn("settings: " + hidden.map(function (r) { return r.route; }).join(", ") + " not registered either; Vendetta plugin pages open inside the plugin's settings page instead");
+        }
       }
     }, 30000);
   }
@@ -446,6 +478,13 @@ export function createSettingsUi(deps: SettingsDeps) {
     reportLater: reportLater,
     openSettings: openSettings,
     get rowInstalled() { return rowInstalled; },
+    /** True when `route` is one of the routes Settings registered (its own and the hidden ones). */
+    hasRoute: function (route: string): boolean {
+      if (!rowInstalled) return false;
+      if (route === ROUTE || route === PAGE_ROUTE) return true;
+      for (let i = 0; i < hidden.length; i++) if (hidden[i].route === route) return true;
+      return false;
+    },
     get sectionShown() { return sectionShown; },
   };
 }

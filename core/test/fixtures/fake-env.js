@@ -358,5 +358,13 @@
       });
     },
     memo: function (c) { return { $$typeof: "react.memo", type: c }; },
+    // The test renderer gives a Provider's value to everything rendered inside it.
+    createContext: function (initial) {
+      var c = { _value: initial };
+      c.Provider = function Provider(p) { return p.children; };
+      c.Provider._context = c;
+      return c;
+    },
+    useContext: function (c) { return c._value; },
   };
 })();
