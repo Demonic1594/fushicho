@@ -53,8 +53,20 @@ function cut(text: unknown): string {
   return text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + "…" : text;
 }
 
-function validEntry(e: any): e is CrashEntry {
+function validEntry(e: any): boolean {
   return !!e && typeof e === "object" && typeof e.at === "number" && typeof e.message === "string";
+}
+
+/** An entry from the file with every field of the right type (the Crashes page reads them as such). */
+function fromFile(e: any): CrashEntry {
+  return {
+    at: e.at,
+    message: cut(e.message),
+    stack: cut(e.stack),
+    plugin: typeof e.plugin === "string" ? e.plugin : null,
+    reactError: typeof e.reactError === "number" && isFinite(e.reactError) ? e.reactError : null,
+    discord: typeof e.discord === "string" ? e.discord : null,
+  };
 }
 
 export interface CrashHistory {
@@ -80,6 +92,9 @@ export function createCrashHistory(bridge: FsBridge, log: Logger): CrashHistory 
   // The file is written only after it was read, so earlier crashes aren't overwritten.
   let state: "unread" | "reading" | "read" = "unread";
   let savePending = false;
+  // False after a read that failed (not a missing file): this start's crashes then stay in
+  // memory, so the earlier ones in the file aren't overwritten. Clearing still writes.
+  let writable = true;
 
   function doneReading(): void {
     state = "read";
@@ -96,11 +111,17 @@ export function createCrashHistory(bridge: FsBridge, log: Logger): CrashHistory 
     if (timer) timer();
     timer = later(function () {
       timer = null;
-      if (!bridge.available) return;
+      if (!bridge.available || (!writable && !cleared)) return;
       bridge.call("fs.write", CRASHES_FILE, JSON.stringify(entries)).then(undefined, function (e: unknown) {
         log.warn("crashes: could not save " + CRASHES_FILE + ":", e);
       });
     }, SAVE_DELAY_MS);
+  }
+
+  function unreadable(e: unknown): void {
+    writable = false;
+    log.warn("crashes: could not read " + CRASHES_FILE + "; this start's crashes are kept in memory only, so the file isn't overwritten:", e);
+    doneReading();
   }
 
   /** Reads earlier starts' crashes; ones seen before the file was read are kept after them. */
@@ -121,16 +142,15 @@ export function createCrashHistory(bridge: FsBridge, log: Logger): CrashHistory 
             log.warn("crashes: " + CRASHES_FILE + " is not valid JSON; starting a new list");
             old = null;
           }
-          if (Array.isArray(old)) entries = old.filter(validEntry).concat(entries).slice(-MAX_CRASHES);
+          if (Array.isArray(old)) entries = old.filter(validEntry).map(fromFile).concat(entries).slice(-MAX_CRASHES);
         }
         doneReading();
-      }, function () {
-        // No file yet.
-        doneReading();
+      }, function (e: unknown) {
+        // A missing file reads as null; this is a failed read.
+        unreadable(e);
       });
     } catch (e) {
-      log.warn("crashes: could not read " + CRASHES_FILE + ":", e);
-      doneReading();
+      unreadable(e);
     }
   }
 

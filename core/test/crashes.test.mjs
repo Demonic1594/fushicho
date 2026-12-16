@@ -96,3 +96,37 @@ test("history: a broken file starts a new list; no bridge keeps crashes in memor
     timers.restore();
   }
 });
+
+test("history: a read that fails (not a missing file) never overwrites the file; clearing still does", async () => {
+  const { createCrashHistory, CRASHES_FILE } = await loadSrc("src/crashes.ts");
+  const timers = fakeTimers();
+  try {
+    const log = memLog();
+    const bridge = fakeBridge({ [CRASHES_FILE]: JSON.stringify([{ at: 1, message: "earlier", stack: "", plugin: null, reactError: null, discord: null }]) });
+    const realCall = bridge.call;
+    bridge.call = (method, ...rest) => (method === "fs.read" ? Promise.reject(new Error("bridge call timed out")) : realCall(method, ...rest));
+    const h = createCrashHistory(bridge, log);
+    h.record("Error: now", "", null);
+    await settle();
+    timers.advance(1000);
+    await settle();
+    assert.equal(bridge.writes.length, 0, "the earlier crash in the file is kept");
+    assert.equal(h.list().length, 1);
+    assert.ok(log.lines.some((l) => /could not read crashes\.json; this start's crashes are kept in memory only/.test(l)));
+    h.clear();
+    timers.advance(1000);
+    await settle();
+    assert.deepEqual(JSON.parse(bridge.files[CRASHES_FILE]), []);
+  } finally {
+    timers.restore();
+  }
+});
+
+test("history: entries from the file get fields of the right type (the Crashes page reads them as such)", async () => {
+  const { createCrashHistory, CRASHES_FILE } = await loadSrc("src/crashes.ts");
+  const bridge = fakeBridge({ [CRASHES_FILE]: JSON.stringify([{ at: 5, message: "odd", stack: 12, plugin: 3, discord: {} }]) });
+  const h = createCrashHistory(bridge, memLog());
+  h.load();
+  await settle();
+  assert.deepEqual({ ...h.list()[0] }, { at: 5, message: "odd", stack: "", plugin: null, reactError: null, discord: null });
+});
