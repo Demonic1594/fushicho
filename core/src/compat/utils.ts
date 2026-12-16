@@ -136,8 +136,13 @@ export function without(obj: any, ...keys: any[]): any {
   return out;
 }
 
-// Written for Fushicho: an http(s) URL with a dotted host, then anything up to whitespace or a closing bracket/quote.
-const URL_BODY = "https?:\\/\\/[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::\\d{1,5})?(?:[/?#][^\\s<>\"'`]*)?";
+// Written for Fushicho: an http(s) URL with a dotted host and an optional
+// port, then a path made only of letters, digits and -()@:%_+.~#?&/= (the
+// characters Vendetta's pattern allows). Quotes, brackets other than ( ),
+// `|`, `*`, `<`, `>` and commas end the URL, so a link in `||spoiler||`,
+// `<no embed>`, quotes or [brackets] comes out without them.
+const URL_PATH = "[-A-Za-z0-9()@:%_+.~#?&/=]";
+const URL_BODY = "https?:\\/\\/[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::\\d{1,5})?(?:[/?#]" + URL_PATH + "*)?";
 
 /**
  * The public prefixes of the Vendetta and Bunny plugin mirrors. Plugins (plugin

@@ -168,6 +168,10 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Vendetta plugins that find links in text (Clean URLs, Song Spotlight, Monet
+  Theme) no longer take the `||` of a spoiler, a quote, a bracket or a `*`
+  after a link as part of it: `HTTP_REGEX_MULTI` allows only the characters
+  Vendetta's pattern allows.
 - Patches: a hook added or removed while a patched function runs no longer
   affects the hooks of that call (no hook skipped or run twice), and patched
   functions no longer copy their hook lists on every call. A plugin's patches

@@ -28,6 +28,31 @@ test("constants: links, mirror prefixes and regexes plugins read", async () => {
   assert.equal([c.PROXY_PREFIX, c.BUNNY_PROXY_PREFIX].some((p) => "https://vd-plugins.github.io/proxy/x.github.io/p/".startsWith(p)), true);
 });
 
+test("HTTP_REGEX_MULTI: path characters only, so spoilers, quotes, brackets and <no embed> stay out of the URL", async () => {
+  const { vd } = await vdWorld();
+  const all = (text) => plain(text.match(vd.constants.HTTP_REGEX_MULTI) || []);
+  // how real plugins use it: find links in a message, a pasted link, a theme link in text
+  assert.deepEqual(all("look ||https://x.org/a?utm_source=1&b=2|| ok"), ["https://x.org/a?utm_source=1&b=2"]);
+  assert.deepEqual(all("<https://x.org/p> and \"https://y.org/q\" and 'https://z.org/r'"), ["https://x.org/p", "https://y.org/q", "https://z.org/r"]);
+  assert.deepEqual(all("[https://x.org/a],{https://y.org/b}"), ["https://x.org/a", "https://y.org/b"]);
+  assert.deepEqual(all("**https://x.org/bold** `https://x.org/code`"), ["https://x.org/bold", "https://x.org/code"]);
+  assert.deepEqual(all("https://open.spotify.com/track/ABC?si=x-y_z https://spotify.link/ABC"), ["https://open.spotify.com/track/ABC?si=x-y_z", "https://spotify.link/ABC"]);
+  assert.deepEqual(all("theme: https://repainter.app/themes/abc123, enjoy"), ["https://repainter.app/themes/abc123"]);
+  // what Vendetta's pattern allows stays in: parentheses, @ : % + ~ # = and a port
+  assert.deepEqual(all("https://en.wikipedia.org/wiki/Foo_(bar) https://h.org:8080/~u/a@b:c%20+d#top=1"), ["https://en.wikipedia.org/wiki/Foo_(bar)", "https://h.org:8080/~u/a@b:c%20+d#top=1"]);
+  assert.deepEqual(all("see https://x.org."), ["https://x.org"]);
+  // clean-urls style: replace every link in a message, the text around it untouched
+  const cleaned = "a ||https://x.org/p?utm_source=s&k=1|| b".replace(vd.constants.HTTP_REGEX_MULTI, (u) => { const x = new URL(u); x.searchParams.delete("utm_source"); return x.toString(); });
+  assert.equal(cleaned, "a ||https://x.org/p?k=1|| b");
+  // the anchored pattern uses the same characters
+  assert.ok(vd.constants.HTTP_REGEX.test("https://x.org/a?b=1"));
+  assert.equal(vd.constants.HTTP_REGEX.test("https://x.org/a\"b"), false);
+  // a long run of characters that end a URL is quick (no backtracking blow-up)
+  const t0 = Date.now();
+  all("https://x.org/" + "a".repeat(5000) + "\"".repeat(5000));
+  assert.ok(Date.now() - t0 < 200);
+});
+
 test("settings and loader.config have the family's defaults; writes stay in memory and change nothing", async () => {
   const { w, vd } = await vdWorld();
   assert.equal(vd.settings.debuggerUrl, "");
