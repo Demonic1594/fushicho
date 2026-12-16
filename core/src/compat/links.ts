@@ -7,11 +7,13 @@ import type { Eager } from "./eager";
  *
  * Discord's own link handler (the module with `openURL` and `openDeeplink`)
  * is looked up under several shapes, since newer Discord builds renamed it.
- * When none is found, Fushicho's own fallback opens Discord message and
- * channel links (discord.com, discordapp.com, ptb. and canary.
- * `/channels/<guild or @me>/<channel>[/<message>]`) inside Discord with its
- * navigation functions; only other links go to React Native's Linking, which
- * hands them to Android (a browser or another app).
+ * Whatever is found, Discord message and channel links (discord.com,
+ * discordapp.com, ptb. and canary. `/channels/<guild or @me>/<channel>[/<message>]`)
+ * open inside Discord first with its navigation functions (open the
+ * channel, then jump to the message), then through Discord's content-link
+ * handler, then Discord's own handler; other links go to Discord's handler,
+ * or to React Native's Linking (a browser or another app) when there is none.
+ * Every Discord link opened is logged with what was tried.
  */
 
 export interface ChannelLink {
@@ -55,6 +57,23 @@ function firstFn(m: any, names: string[]): string | null {
   return null;
 }
 
+const CONTENT_LINKING_PATH = "modules/links/native/handleContentLinking.tsx";
+
+function errorText(e: unknown): string {
+  try {
+    return e && typeof e === "object" && "message" in (e as any) ? String((e as any).message) : String(e);
+  } catch (_) {
+    return "?";
+  }
+}
+
+/** A link for the log: no query or fragment (they can carry tokens). */
+function shorten(u: string): string {
+  const cut = u.search(/[?#]/);
+  const s = cut === -1 ? u : u.slice(0, cut);
+  return s.length > 120 ? s.slice(0, 117) + "..." : s;
+}
+
 function keysOf(m: any): string {
   try {
     return Object.keys(m).slice(0, 25).join(", ");
@@ -78,7 +97,6 @@ export function createLinks(deps: LinksDeps) {
   let adapted: any = null;
   let fallback: any = null;
   let missingLogged = false;
-  const navUsed: Record<string, true> = Object.create(null);
 
   /** Discord's link handler, by shape (first match wins); null if none. */
   function findReal(): any {
@@ -135,112 +153,184 @@ export function createLinks(deps: LinksDeps) {
     return L && typeof L.openURL === "function" ? L : null;
   }
 
+
+
+  /**
+   * A module with these props: first among the modules Discord already
+   * loaded (no forced loading while the user waits on a tap), then through
+   * the Vendetta finders.
+   */
+  function look(props: string[]): any {
+    try {
+      const m = deps.metro.find(deps.metro.filters.byProps.apply(null, props));
+      if (m != null) return m;
+    } catch (_) {
+      /* try the finders */
+    }
+    try {
+      return eager.find(f.byProps.apply(null, props));
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  /** Discord's own "open this content link" function (modules/links/native/handleContentLinking.tsx), if it loaded. */
+  function contentLinking(): ((...a: any[]) => any) | null {
+    let m: any;
+    try {
+      m = deps.metro.findByPath(CONTENT_LINKING_PATH);
+    } catch (_) {
+      m = undefined;
+    }
+    if (typeof m === "function") return m;
+    if (m != null && typeof m.default === "function") return m.default;
+    return null;
+  }
+
+  /**
+   * Opens a channel, then the message, inside Discord; false if no
+   * navigation function was there. Every attempt is logged: a link that
+   * "does nothing" on a phone is otherwise impossible to tell apart.
+   */
+  function navigate(link: ChannelLink): boolean {
+    const guild = link.guildId;
+    const tried: string[] = [];
+    let opened = false;
+    const router = look(["transitionToGuild"]);
+    const pathRouter = look(["transitionTo", "transitionToGuild"]) || look(["transitionTo"]) || router;
+    const viaGuild = function (): boolean {
+      const t = fn(router, "transitionToGuild");
+      if (!t) return false;
+      t.call(router, guild, link.channelId);
+      return true;
+    };
+    const viaPath = function (): boolean {
+      const t = fn(pathRouter, "transitionTo");
+      if (!t) return false;
+      // The channel's path: the message is opened with jumpToMessage below when there is one.
+      t.call(pathRouter, "/channels/" + guild + "/" + link.channelId);
+      return true;
+    };
+    const order: Array<[string, () => boolean]> = guild === "@me"
+      ? [["transitionTo(path)", viaPath], ["transitionToGuild(guild, channel)", viaGuild]]
+      : [["transitionToGuild(guild, channel)", viaGuild], ["transitionTo(path)", viaPath]];
+    for (let i = 0; i < order.length && !opened; i++) {
+      try {
+        if (order[i][1]()) {
+          opened = true;
+          tried.push(order[i][0] + " ok");
+        } else {
+          tried.push(order[i][0] + " not found");
+        }
+      } catch (e) {
+        tried.push(order[i][0] + " threw " + errorText(e));
+      }
+    }
+    if (link.messageId) {
+      const jumper = look(["jumpToMessage"]);
+      const t = fn(jumper, "jumpToMessage");
+      if (!t) {
+        tried.push("jumpToMessage not found");
+      } else {
+        try {
+          t.call(jumper, { channelId: link.channelId, messageId: link.messageId, flash: true, jumpType: "ANIMATED" });
+          opened = true;
+          tried.push("jumpToMessage ok");
+        } catch (e) {
+          tried.push("jumpToMessage threw " + errorText(e));
+        }
+      }
+    }
+    log.info("vendetta: link " + link.path + ": " + tried.join(", "));
+    return opened;
+  }
+
+  /** The real handler's function `name` (or React Native's Linking), called with `args`; never throws. */
+  function viaReal(name: string | null, u: string, args: IArguments | any[]): any {
+    if (real && name && fn(real, name)) {
+      try {
+        log.info("vendetta: link " + shorten(u) + ": handing to Discord's " + name);
+        return real[name].apply(real, args);
+      } catch (e) {
+        log.warn("vendetta: Discord's " + name + " failed for " + shorten(u) + ":", e);
+      }
+    }
+    return external(u);
+  }
+
+  /**
+   * Discord channel and message links open inside Discord first: a patched
+   * Discord can't claim discord.com links from Android (its signature no
+   * longer matches the site's app-link record), so handing them to Android
+   * opens the browser. Then Discord's content-link handler, then Discord's
+   * own handler, then Android.
+   */
+  function open(u: unknown, viaName: string | null, args: IArguments | any[]): any {
+    const s = typeof u === "string" ? u : String(u);
+    const link = parseChannelLink(s);
+    if (!link) return viaReal(viaName, s, args);
+    if (navigate(link)) return Promise.resolve(true);
+    const handle = contentLinking();
+    if (handle) {
+      try {
+        handle(s);
+        log.info("vendetta: link " + link.path + ": handed to Discord's content-link handler");
+        return Promise.resolve(true);
+      } catch (e) {
+        log.warn("vendetta: Discord's content-link handler failed for " + link.path + ":", e);
+      }
+    }
+    return viaReal(viaName, s, args);
+  }
+
   function external(u: string): any {
     const L = Linking();
     if (!L) {
-      log.warn("vendetta: no way to open " + u + " (React Native's Linking wasn't found)");
+      log.warn("vendetta: no way to open " + shorten(u) + " (React Native's Linking wasn't found)");
       return Promise.resolve(false);
     }
+    log.info("vendetta: link " + shorten(u) + ": handing to Android");
     return L.openURL(u);
   }
 
-  function used(what: string, link: ChannelLink): void {
-    if (navUsed[what]) return;
-    navUsed[what] = true;
-    log.info("vendetta: opened a Discord link inside Discord with " + what + " (" + link.path + ")");
-  }
-
-  /** Opens a channel or message inside Discord; false if no navigation function worked. */
-  function navigate(link: ChannelLink): boolean {
-    const guild = link.guildId;
-    const router = eager.find(f.byProps("transitionToGuild"));
-    const routerWithPath = eager.find(f.byProps("transitionTo", "transitionToGuild")) || router;
-    const tries: Array<[string, () => boolean]> = [];
-    const viaGuild: [string, () => boolean] = ["transitionToGuild(guild, channel, message)", function () {
-      const t = fn(router, "transitionToGuild");
-      if (!t) return false;
-      t.call(router, guild, link.channelId, link.messageId || undefined);
-      return true;
-    }];
-    const viaPath: [string, () => boolean] = ["transitionTo(path)", function () {
-      const t = fn(routerWithPath, "transitionTo");
-      if (!t) return false;
-      t.call(routerWithPath, link.path);
-      return true;
-    }];
-    // A guild link: transitionToGuild(guild, channel) is the call plugins use on mobile.
-    if (guild === "@me") tries.push(viaPath, viaGuild);
-    else tries.push(viaGuild, viaPath);
-    if (link.messageId) {
-      tries.push(["jumpToMessage({ channelId, messageId })", function () {
-        const m = eager.find(f.byProps("jumpToMessage"));
-        const t = fn(m, "jumpToMessage");
-        if (!t) return false;
-        t.call(m, { channelId: link.channelId, messageId: link.messageId, flash: true });
-        return true;
-      }]);
+  function makeView(): any {
+    const target = real;
+    const deeplink = target ? firstFn(target, DEEPLINK_NAMES) : null;
+    const urlName = target ? firstFn(target, URL_NAMES) : null;
+    const openDeeplink = function (u: unknown) { return open(u, deeplink, arguments); };
+    // No openURL of Discord's: other links go to Android, as Discord's openURL would send them.
+    const openURL = function (u: unknown) { return open(u, urlName, arguments); };
+    if (!target) {
+      return Object.freeze({
+        openURL: openURL,
+        openDeeplink: openDeeplink,
+        openDeepLink: openDeeplink,
+        handleSupportedURL: openURL,
+        handleMessageLinking: openURL,
+        fushichoFallback: true,
+      });
     }
-    for (let i = 0; i < tries.length; i++) {
-      try {
-        if (tries[i][1]()) {
-          used(tries[i][0], link);
-          return true;
-        }
-      } catch (e) {
-        log.warn("vendetta: " + tries[i][0] + " failed for " + link.path + ":", e);
-      }
-    }
-    log.warn("vendetta: no navigation function found to open " + link.path + " inside Discord (looked for transitionToGuild, transitionTo, jumpToMessage)");
-    return false;
-  }
-
-  function open(u: unknown): any {
-    const s = typeof u === "string" ? u : String(u);
-    const link = parseChannelLink(s);
-    if (link && navigate(link)) return Promise.resolve(true);
-    return external(s);
-  }
-
-  function makeFallback(): any {
-    if (fallback) return fallback;
-    fallback = Object.freeze({
-      openURL: open,
-      openDeeplink: open,
-      openDeepLink: open,
-      handleSupportedURL: open,
-      fushichoFallback: true,
+    return new Proxy(target, {
+      get: function (t, p) {
+        if (p === "openDeeplink" || p === "openDeepLink") return openDeeplink;
+        if (p === "openURL" || p === "handleSupportedURL") return openURL;
+        if (p === "handleMessageLinking" && !fn(t, "handleMessageLinking")) return openURL;
+        return Reflect.get(t, p);
+      },
     });
-    return fallback;
   }
 
-  /** Discord's handler (with openURL and openDeeplink where it named them otherwise), else the fallback. */
+  /** Discord's handler, with openURL and openDeeplink opening Discord links inside Discord; a fallback when it isn't found. */
   function url(): any {
     if (real === undefined || real === null) {
       // Not found yet: Discord's handler may load later, so look again next time.
       real = findReal();
-      if (!real) return makeFallback();
-    }
-    if (fn(real, "openURL") && fn(real, "openDeeplink")) return real;
-    if (adapted) return adapted;
-    const target = real;
-    const deeplink = firstFn(target, DEEPLINK_NAMES)!;
-    const urlName = firstFn(target, URL_NAMES);
-    const openDeeplink = function (u: unknown) {
-      try {
-        return target[deeplink].apply(target, arguments);
-      } catch (e) {
-        log.warn("vendetta: Discord's " + deeplink + " failed; using Fushicho's fallback:", e);
-        return open(u);
+      if (!real) {
+        if (!fallback) fallback = makeView();
+        return fallback;
       }
-    };
-    const openURL = urlName ? function () { return target[urlName].apply(target, arguments); } : open;
-    adapted = new Proxy(target, {
-      get: function (t, p) {
-        if (p === "openDeeplink") return openDeeplink;
-        if (p === "openURL") return openURL;
-        return Reflect.get(t, p);
-      },
-    });
+    }
+    if (!adapted) adapted = makeView();
     return adapted;
   }
 

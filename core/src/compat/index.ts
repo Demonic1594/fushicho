@@ -412,7 +412,7 @@ export function createCompat(deps: CompatDeps) {
     const o: any = {};
     Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
     o.patcher = Object.freeze(createVdPatcher(api.patcher, run));
-    o.commands = Object.freeze(guardedCommands(createCommands(eager, api.patcher, plog), run));
+    o.commands = Object.freeze(guardedCommands(createCommands(eager, api.patcher, plog, uiParts.showToast), run));
     o.plugin = Object.freeze({ id: d.meta.source, manifest: d.meta.manifest, storage: storage });
     o.logger = Object.freeze({
       log: plog.info, info: plog.info, warn: plog.warn, error: plog.error,
@@ -436,6 +436,11 @@ export function createCompat(deps: CompatDeps) {
             } catch (e) {
               run.failed(e, "command /" + String(command.name), !logged);
               logged = true;
+              try {
+                uiParts.showToast("/" + String(command.name) + " failed: " + errorMessage(e));
+              } catch (_) {
+                /* no toast */
+              }
               return undefined;
             }
           };

@@ -949,20 +949,28 @@ const ROUTER = { id: 410, code: `module.exports = {
 };` };
 const JUMP = { id: 411, code: `module.exports = { jumpToMessage: function (o) { (__test.nav = __test.nav || []).push(["jump", o.channelId, o.messageId, o.flash]); } };` };
 
-test("links: without Discord's link handler, Discord message links open inside Discord and other links go to Android", async () => {
-  const { w, m } = await sharedMetro({ extraModules: [CATCH_ALL, ROUTER] });
+test("links: without Discord's link handler, Discord message links open the channel and jump to the message; other links go to Android", async () => {
+  const { w, m } = await sharedMetro({ extraModules: [CATCH_ALL, ROUTER, JUMP] });
   const url = m.common.url;
   assert.equal(url.fushichoFallback, true);
   await url.openDeeplink("https://discord.com/channels/111/222/333");
   await url.openURL("https://canary.discordapp.com/channels/@me/5/6");
   await url.openDeeplink("https://ptb.discord.com/channels/111/222");
-  await url.openURL("https://example.org/page");
+  await url.handleMessageLinking("https://discord.com/channels/111/223");
+  await url.openURL("https://example.org/page?token=secret");
   await url.openDeeplink("https://discord.com.evil.example/channels/1/2/3");
-  assert.deepEqual(plain(w.T.nav), [["guild", "111", "222", "333"], ["path", "/channels/@me/5/6"], ["guild", "111", "222", null]]);
-  assert.deepEqual(plain(w.T.opened), ["https://example.org/page", "https://discord.com.evil.example/channels/1/2/3"]);
+  assert.deepEqual(plain(w.T.nav), [
+    ["guild", "111", "222", null], ["jump", "222", "333", true],
+    ["path", "/channels/@me/5"], ["jump", "5", "6", true],
+    ["guild", "111", "222", null],
+    ["guild", "111", "223", null],
+  ]);
+  assert.deepEqual(plain(w.T.opened), ["https://example.org/page?token=secret", "https://discord.com.evil.example/channels/1/2/3"]);
   assert.equal(w.logs().filter((l) => /Discord's link handler was not found/.test(l)).length, 1, "said once");
-  assert.ok(w.hasLog(/opened a Discord link inside Discord with transitionToGuild\(guild, channel, message\) \(\/channels\/111\/222\/333\)/));
-  assert.ok(w.hasLog(/opened a Discord link inside Discord with transitionTo\(path\)/));
+  assert.ok(w.hasLog(/link \/channels\/111\/222\/333: transitionToGuild\(guild, channel\) ok, jumpToMessage ok/));
+  assert.ok(w.hasLog(/link \/channels\/@me\/5\/6: transitionTo\(path\) ok, jumpToMessage ok/));
+  assert.ok(w.hasLog(/link https:\/\/example\.org\/page: handing to Android/));
+  assert.ok(!w.hasLog(/secret/), "no query in the log");
 });
 
 test("links: with only jumpToMessage, a message link jumps to the message; with nothing, the link goes to Android", async () => {
@@ -974,26 +982,45 @@ test("links: with only jumpToMessage, a message link jumps to the message; with 
   const none = await sharedMetro();
   await none.m.common.url.openDeeplink("https://discord.com/channels/1/2/3");
   assert.deepEqual(plain(none.w.T.opened), ["https://discord.com/channels/1/2/3"]);
-  assert.ok(none.w.hasLog(/no navigation function found to open \/channels\/1\/2\/3/));
+  assert.ok(none.w.hasLog(/link \/channels\/1\/2\/3: transitionToGuild\(guild, channel\) not found, transitionTo\(path\) not found, jumpToMessage not found/));
+  assert.ok(none.w.hasLog(/link https:\/\/discord\.com\/channels\/1\/2\/3: handing to Android/));
 });
 
-test("links: Discord's own handler is used when found, also under a newer name", async () => {
-  const classic = { id: 412, code: `module.exports = { openURL: function (u) { (__test.real = __test.real || []).push(["url", u]); }, openDeeplink: function (u) { (__test.real = __test.real || []).push(["deep", u]); } };` };
-  const a = await sharedMetro({ extraModules: [CATCH_ALL, classic, ROUTER] });
-  assert.equal(a.m.common.url, a.w.run(`__r(412)`), "Discord's module itself");
-  a.m.common.url.openDeeplink("https://discord.com/channels/1/2/3");
-  assert.deepEqual(plain(a.w.T.real), [["deep", "https://discord.com/channels/1/2/3"]]);
-  assert.equal(a.w.T.nav, undefined);
+test("links: a navigation function that throws is logged and the next one is tried", async () => {
+  const broken = { id: 414, code: `module.exports = { transitionToGuild: function () { throw new Error("no route"); } };` };
+  const pathOnly = { id: 415, code: `module.exports = { transitionTo: function (p) { (__test.nav = __test.nav || []).push(["path", p]); } };` };
+  const { w, m } = await sharedMetro({ extraModules: [broken, pathOnly] });
+  await m.common.url.openDeeplink("https://discord.com/channels/1/2");
+  assert.deepEqual(plain(w.T.nav), [["path", "/channels/1/2"]]);
+  assert.ok(w.hasLog(/link \/channels\/1\/2: transitionToGuild\(guild, channel\) threw no route, transitionTo\(path\) ok/));
+});
+
+test("links: Discord's own handler opens other links, and Discord links when nothing inside Discord can", async () => {
+  const classic = { id: 412, code: `module.exports = { openURL: function (u) { (__test.real = __test.real || []).push(["url", u]); }, openDeeplink: function (u) { (__test.real = __test.real || []).push(["deep", u]); }, other: 1 };` };
+  const a = await sharedMetro({ extraModules: [CATCH_ALL, classic, ROUTER, JUMP] });
+  const url = a.m.common.url;
+  assert.equal(url.other, 1, "Discord's module's other parts");
+  assert.equal(url, a.m.common.url, "the same view each time");
+  url.openDeeplink("https://discord.com/channels/1/2/3");
+  url.openURL("https://example.org/");
+  url.openDeeplink("discord://app/settings");
+  assert.deepEqual(plain(a.w.T.nav), [["guild", "1", "2", null], ["jump", "2", "3", true]], "inside Discord first");
+  assert.deepEqual(plain(a.w.T.real), [["url", "https://example.org/"], ["deep", "discord://app/settings"]]);
   assert.ok(a.w.hasLog(/common.url uses Discord's link handler \(props openURL\+openDeeplink/));
+  assert.ok(a.w.hasLog(/link https:\/\/example\.org\/: handing to Discord's openURL/));
+
+  const alone = await sharedMetro({ extraModules: [classic] });
+  alone.m.common.url.openDeeplink("https://discord.com/channels/1/2/3");
+  assert.deepEqual(plain(alone.w.T.real), [["deep", "https://discord.com/channels/1/2/3"]], "no navigation functions: Discord's handler");
 
   const renamed = { id: 413, code: `module.exports = { handleDeepLink: function (u) { (__test.real = __test.real || []).push(["handle", u]); return true; } };` };
-  const b = await sharedMetro({ extraModules: [renamed, ROUTER] });
-  const url = b.m.common.url;
-  url.openDeeplink("https://discord.com/channels/1/2/3");
-  await url.openURL("https://example.org/");
+  const b = await sharedMetro({ extraModules: [renamed] });
+  const u2 = b.m.common.url;
+  u2.openDeeplink("https://discord.com/channels/1/2/3");
+  await u2.openURL("https://example.org/");
   assert.deepEqual(plain(b.w.T.real), [["handle", "https://discord.com/channels/1/2/3"]]);
-  assert.deepEqual(plain(b.w.T.opened), ["https://example.org/"]);
-  assert.equal(url.handleDeepLink, b.w.run(`__r(413)`).handleDeepLink, "its other parts are Discord's");
+  assert.deepEqual(plain(b.w.T.opened), ["https://example.org/"], "no openURL of Discord's: Android");
+  assert.equal(u2.handleDeepLink, b.w.run(`__r(413)`).handleDeepLink, "its other parts are Discord's");
   assert.ok(b.w.hasLog(/common.url uses Discord's link handler \(props handleDeepLink/));
 });
 
@@ -1033,7 +1060,7 @@ test("commands: a jump-to-message command finds Discord's HTTP client, opens the
     getAPIBaseURL: function () { return "https://discord.com/api/v9"; },
     get: function (o) { (__test.http = __test.http || []).push(o.url); return Promise.resolve({ body: { messages: [[{ id: "999", channel_id: "222" }]] } }); },
   };` };
-  const w = await startWith({ [file]: text }, {}, { extraModules: [CATCH_ALL, cmds, send, bot, http, ROUTER] });
+  const w = await startWith({ [file]: text }, {}, { extraModules: [CATCH_ALL, cmds, send, bot, http, ROUTER, JUMP] });
   assert.equal(w.fushicho.plugins.list()[0].running, true, w.fushicho.plugins.list()[0].error);
   const cmd = w.run(`__r(300)`).getBuiltInCommands([1], true, false).find((c) => c.name === "vdfirst");
   assert.ok(cmd);
@@ -1041,7 +1068,9 @@ test("commands: a jump-to-message command finds Discord's HTTP client, opens the
   cmd.execute([], { guild: { id: "111" }, channel: { id: "222", type: 0 } });
   await pump(w, 2);
   assert.deepEqual(plain(w.T.http), ["/guilds/111/messages/search"]);
-  assert.deepEqual(plain(w.T.nav), [["guild", "111", "222", "999"]], "opened inside Discord");
+  assert.deepEqual(plain(w.T.nav), [["guild", "111", "222", null], ["jump", "222", "999", true]], "opened inside Discord");
+  assert.ok(w.hasLog(/command \/vdfirst ran in channel 222/));
+  assert.ok(w.hasLog(/command \/vdfirst finished \(returned a boolean\)/));
   assert.equal(w.T.opened, undefined, "not handed to Android");
   assert.equal(w.T.sent, undefined);
 
@@ -1053,4 +1082,35 @@ test("commands: a jump-to-message command finds Discord's HTTP client, opens the
   await pump(w, 2);
   assert.deepEqual(plain(w.T.bot), [["5", "This only works in servers"]]);
   assert.equal(w.T.sent.length, 1, "the private reply Discord made is not sent again as a message");
+  assert.ok(w.hasLog(/command \/vdfirst finished \(returned a message Discord already showed\)/));
+  assert.ok(w.hasLog(/command \/vdfirst finished; sending its message \(40 characters\)/));
+});
+
+test("commands: a command that fails, now or later, is logged and shows a toast", async () => {
+  const code = `(function (exports, commands) {
+    var off;
+    exports.default = {
+      onLoad: function () {
+        off = commands.registerCommand({ name: "vdnow", description: "x", execute: function () { throw new Error("boom now"); } });
+        var off2 = commands.registerCommand({ name: "vdlater", description: "x", execute: function () { return Promise.resolve().then(function () { return [][0][0]; }); } });
+        var o = off; off = function () { o(); off2(); };
+      },
+      onUnload: function () { off(); },
+    };
+    return exports;
+  })({}, vendetta.commands);`;
+  const { file, text } = await installCounter(code);
+  const cmds = { id: 300, code: `module.exports = { getBuiltInCommands: function () { return []; } };` };
+  const w = await startWith({ [file]: text }, {}, { extraModules: [CATCH_ALL, cmds] });
+  assert.equal(w.fushicho.plugins.list()[0].running, true, w.fushicho.plugins.list()[0].error);
+  const list = w.run(`__r(300)`).getBuiltInCommands([1], true, false);
+  const now = list.find((c) => c.name === "vdnow");
+  const later = list.find((c) => c.name === "vdlater");
+  assert.equal(now.execute([], { channel: { id: "9" } }), undefined, "a throw stays inside the command");
+  later.execute([], { channel: { id: "9" } });
+  await pump(w, 2);
+  assert.ok(w.T.toasts.some((t) => /^\/vdnow failed: boom now$/.test(t)), JSON.stringify(w.T.toasts));
+  assert.ok(w.T.toasts.some((t) => /^\/vdlater failed: .*undefined/.test(t)), JSON.stringify(w.T.toasts));
+  assert.ok(w.hasLog(/command \/vdlater failed/));
+  assert.equal(w.fushicho.plugins.list()[0].running, true, "one failed run doesn't stop the plugin");
 });
