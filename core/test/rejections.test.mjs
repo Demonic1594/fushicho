@@ -240,3 +240,29 @@ test("a tracker callback never throws into the engine, even when the log fails",
   assert.doesNotThrow(() => w.T.rejectionTracker.onUnhandled(9, new Error("x")));
   assert.doesNotThrow(() => w.T.rejectionTracker.onHandled(9));
 });
+
+test("turned on again while another tracker holds the hooks, the tweak leaves that tracker in place", () => {
+  const w = world().loadCore();
+  w.boot({ mainExtra: "HermesInternal.enablePromiseRejectionTracker({ allRejections: true, onUnhandled: function () {} });" });
+  const theirs = w.T.rejectionTracker;
+  const hook = w.run("Promise.__fakeOnReject");
+  w.fushicho.tweaks.setEnabled("rejections", false);
+  w.fushicho.tweaks.setEnabled("rejections", true);
+  assert.equal(w.T.trackerCalls, 2, "Fushicho's first call and the other tracker's; none after");
+  assert.equal(w.T.rejectionTracker, theirs);
+  assert.equal(w.run("Promise.__fakeOnReject"), hook);
+  const t = tweak(w);
+  assert.equal(t.state, "notFound");
+  assert.ok(w.hasLog(/rejection tracker not found.*another promise rejection tracker is on/), w.logs().join("\n"));
+});
+
+test("ids kept for 'handled after all' are bounded during a long flood", async () => {
+  const { createRejectionLog } = await loadSrc("src/tweaks/rejections.ts");
+  const m = memLog();
+  const r = createRejectionLog({ log: m.log, now: () => 0, sourceOf: () => ({ plugin: null, file: null }) });
+  for (let i = 0; i < 5000; i++) r.unhandled(i, new Error("e"));
+  // The newest ids are still known; the oldest were let go (no line for them).
+  r.handled(4999);
+  r.handled(0);
+  assert.equal(r.stats().handledLater, 1);
+});
