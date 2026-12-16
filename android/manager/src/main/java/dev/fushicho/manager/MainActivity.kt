@@ -266,7 +266,10 @@ class MainActivity : ScreenActivity() {
             else ->
                 "This Discord was patched with a different key (or by another mod). The original APKs inside " +
                     "it are re-patched, but the installed app must be uninstalled first, which logs you out and " +
-                    "deletes its local data."
+                    "deletes its local data." + if (state == DiscordState.FUSHICHO_OTHER_KEY) {
+                        "\n\nIf you have a backup of the key it was signed with, cancel and use Settings › Restore " +
+                            "signing key first: Discord is then updated in place instead."
+                    } else ""
         }
         confirm(if (beside) "Install beside Discord" else "Install Fushicho", message + TOS_NOTE, icon = Icon.DOWNLOAD) {
             runJob("Discord installed on this phone", RunPlans.fromInstalled) { job, opts -> job.fromInstalled(opts) }

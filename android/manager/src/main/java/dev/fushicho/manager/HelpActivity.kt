@@ -70,7 +70,8 @@ class HelpActivity : ScreenActivity() {
                 "Android only replaces an app with one signed by the same key. The manager uninstalls the old Discord " +
                 "first when it has to, and asks before it does. If you said no, tap Install on the home screen's \"Patched " +
                 "Discord is ready\" card to try again. Uninstalling the manager (or clearing its data) loses its key: the patched Discord " +
-                "then has to be uninstalled before the next install.",
+                "then has to be uninstalled before the next install, unless you saved the key with Settings › Back up " +
+                "signing key and restore it with Settings › Restore signing key.",
             "Play Protect blocks or warns about Discord" to
                 "Play Protect hasn't seen an app signed on your phone before. Tap \"More details\", then \"Install anyway\". " +
                 "The manager doesn't turn Play Protect off.",

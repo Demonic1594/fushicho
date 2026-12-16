@@ -18,6 +18,9 @@ object ConfigJson {
     /** The top-level members, in file order. Throws [Invalid] unless [text] is a single JSON object. */
     fun members(text: String): List<Member> = Scanner(text).document()
 
+    /** The text of one JSON string literal (with its quotes), unescaped. Throws [Invalid] otherwise. */
+    fun stringValue(literal: String): String = Scanner(literal).stringOnly()
+
     /**
      * The value of `safeMode`, or null when the key is missing or not a boolean. With a key given
      * twice, the last one counts (as in JSON.parse).
@@ -68,6 +71,14 @@ object ConfigJson {
             ws()
             if (i != s.length) fail("unexpected text after the object")
             return members
+        }
+
+        fun stringOnly(): String {
+            ws()
+            val value = string()
+            ws()
+            if (i != s.length) fail("unexpected text after the string")
+            return value
         }
 
         private fun obj(depth: Int, top: Boolean): List<Member> {

@@ -148,9 +148,10 @@ The bar at the bottom switches between **Home**, **Plugins**, **Logs** and **Set
 - **Settings**: **Theme** (system, light or dark), **Colours** (Android 12 and newer: Fushicho's
   own orange, or colours from your wallpaper), **Keep patched APKs**, **Export patched APKs**
   (copies them into a folder you pick), **Delete kept APKs**, **Clear work files and cache** (with
-  their size), the installer, **Show the Play Protect hint again**, **Permissions**, **Install
-  logs**, **Share a Fushicho log from Discord**, **Help and troubleshooting** and **About and
-  license**.
+  their size), the installer, **Show the Play Protect hint again**, **Permissions**, **Back up
+  signing key** and **Restore signing key** (see [The manager's signing key](#the-managers-signing-key)),
+  **Export manager settings** and **Import manager settings**, **Install logs**, **Share a
+  Fushicho log from Discord**, **Help and troubleshooting** and **About and license**.
 - **Permissions** (from Settings): installing apps (required, unless you use the root installer),
   notifications (Android 13+, recommended: they show progress while the manager is in the
   background) and battery optimisation (optional: it opens Android's list, where you can set the
@@ -288,9 +289,40 @@ same key and updated in place, so you stay signed in.
 **Scripts.** Run the script again with the same keystore and install with `--install`
 (or `adb install-multiple -r fushicho-patched/*.apk`).
 
-The manager's signing key lives only inside the manager. If you uninstall the manager or clear
-its data, it creates a new key, and the next install needs the patched Discord uninstalled
-first (losing its data again). Update the manager by installing over it instead.
+### The manager's signing key
+
+The manager signs the patched Discord with its own key. It makes the key the first time it
+patches and keeps it in its private storage (`keys/signing.keystore`, with the keystore's own
+random password next to it). Android's backup doesn't copy it. Android only installs an update
+over an app signed with the same key, so this key is what lets the manager update your patched
+Discord in place.
+
+If you uninstall the manager or clear its data, the key is gone. The manager makes a new one,
+and the next install needs the patched Discord uninstalled first (losing its data again). Update
+the manager by installing over it instead, and keep a backup of the key:
+
+- **Settings › Back up signing key** saves the key to a file you choose (it ends in
+  `.fushichokey`). You type a password of at least 8 characters, and the key is encrypted with
+  it (AES-256-GCM with a key derived from the password by PBKDF2-HMAC-SHA256, 600,000 rounds,
+  random salt). The key is never written to the file unencrypted. Nobody can open the file
+  without the password, and the password can't be recovered.
+- **Settings › Restore signing key** opens such a file after you reinstall the manager or on a
+  new phone. It asks for the password, shows the key's SHA-256 fingerprint and, for each patched
+  Discord on the phone, whether it is signed with that key. Nothing changes until you tap
+  **Replace key**.
+
+Keep the backup private. Anyone with the file and its password can sign "updates" that Android
+installs over your patched Discord.
+
+Replacing the key is the same as getting a new key for a Discord signed with the old one: a
+patched Discord signed with the key the manager had before has to be uninstalled before the
+next install (you sign in again). A patched Discord signed with the restored key can be updated
+in place again. If you might need the current key later, back it up before you restore another.
+
+**Settings › Export manager settings** and **Import manager settings** save and load the
+manager's own choices as a JSON file: theme, colours, installer, the Play Protect hint and the
+patch options. The file never holds the signing key, and the folder access you gave for
+plugins stays on each phone.
 
 ## Uninstall and restore
 

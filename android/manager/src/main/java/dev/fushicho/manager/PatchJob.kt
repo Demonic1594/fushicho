@@ -371,7 +371,7 @@ class PatchJob(
         return dest
     }
 
-    fun signingKey(): SigningKey = SigningKey.loadOrCreate(File(work.keys, "signing.keystore"))
+    fun signingKey(): SigningKey = SigningKey.loadOrCreate(work.signingKeystore)
 
     private fun stage(set: ApkSet, move: Boolean): List<File> {
         work.reset(work.input)
@@ -469,7 +469,7 @@ class PatchJob(
 
         /** SHA-256 of this manager's signing certificate, or null before the first patch created the key. */
         fun existingKeySha(work: Workspace): String? = runCatching {
-            val file = File(work.keys, "signing.keystore")
+            val file = work.signingKeystore
             if (file.isFile) SigningKey.loadOrCreate(file).certificateSha256() else null
         }.getOrNull()
     }
@@ -500,6 +500,8 @@ class PatchJob(
 class Workspace(context: Context) {
     val root = File(context.noBackupFilesDir, "work").apply { mkdirs() }
     val keys = File(context.noBackupFilesDir, "keys").apply { mkdirs() }
+    /** The manager's signing key ([SigningKey]); its password file sits next to it. */
+    val signingKeystore get() = File(keys, "signing.keystore")
     /** Patched APKs kept after an install ([PatchJob.keptApks]); not part of the work files. */
     val kept = File(context.noBackupFilesDir, "kept-apks")
     val input = File(root, "input")
