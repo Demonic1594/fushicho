@@ -476,8 +476,12 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   cached view of Discord's module with `ActionSheetRow`/`BottomSheetTitleHeader`, adding the old
   names (close button and content container are Fushicho's own when Discord has none);
   `KeyboardAwareScrollView` prefers the module that also has `listenToKeyboardEvents`.
-- **common** (`common.ts`, `toasts.ts`): `i18n` is Discord's legacy module with `Messages` when
-  found, else a stand-in whose `Messages.KEY` reads Discord's intl messages (`intl.string(t[hash])`,
+- **Stores** (`eager.ts`): `filters.byStoreName(name)` needs `getName()` (no parameters) to give the
+  name and `_dispatchToken` to be present (the Flux store shape). `eager.findStore(name)`, behind
+  `findByStoreName`, `findByStoreNameLazy` and `common.ThemeStore`, falls back to `getName()` alone
+  (cache key `storeByName:`) and logs one warning per name when no module has the store shape.
+- **common** (`common.ts`, `toasts.ts`): `i18n` is Discord's legacy module with `Messages` and a
+  `getLocale` function when found, else a stand-in whose `Messages.KEY` reads Discord's intl messages (`intl.string(t[hash])`,
   hash from the module with `runtimeHashMessageKey`), cached per key, falling back to the key.
   `toasts` is a view of Discord's toast module whose `open` takes both forms: `open.length` tells
   which one Discord has (`(key, { text, icon })` versus `({ key, content, source })`) and the other
