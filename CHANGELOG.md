@@ -168,6 +168,10 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Vendetta plugins: a confirmation alert's extra element (`children`, which
+  Message Preview uses for its preview) now shows on Discord's current alerts
+  instead of being dropped. Where only Android's plain alert is available,
+  the log says once that it can't be shown.
 - Char Counter and other Vendetta plugins that read a text style when they
   load (such as `text-xs/semibold`) no longer fail to start on Discord 357:
   a text style or font name this Discord dropped now gives the closest one it

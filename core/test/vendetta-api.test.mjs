@@ -427,6 +427,44 @@ test("alerts on Discord's current system: confirmation as an AlertModal with act
   assert.equal(w.T.opened_alerts[2][1].props.a, 1);
 });
 
+test("showConfirmationAlert passes a plugin's children on: AlertModal extraContent, the legacy module as is, one log line on React Native's Alert", async () => {
+  const { w, vd } = await vdWorld({ extraModules: MODERN_ALERTS });
+  const h = w.T.React.createElement;
+  // text content with children: content stays text, children become extraContent
+  vd.ui.alerts.showConfirmationAlert({ title: "Preview", content: "Below", children: h("Preview", null), onConfirm() {} });
+  let props = w.T.opened_alerts[0][1].props;
+  assert.equal(props.content, "Below");
+  assert.equal(props.extraContent.type, "Preview");
+  // only children, as a real message-preview plugin passes it
+  vd.ui.alerts.showConfirmationAlert({ title: "Preview", children: h("Preview", null), onConfirm() {} });
+  props = w.T.opened_alerts[1][1].props;
+  assert.equal(props.content, undefined);
+  assert.equal(props.extraContent.type, "Preview");
+  // element content and children: both, in order
+  vd.ui.alerts.showConfirmationAlert({ title: "Both", content: h("Body", null), children: h("Extra", null), onConfirm() {} });
+  const both = collectElements(render(w.T.opened_alerts[2][1].props.extraContent, w.T)).map((e) => e.type);
+  assert.ok(both.indexOf("Body") >= 0 && both.indexOf("Body") < both.indexOf("Extra"), both.join(","));
+  // no children: unchanged
+  vd.ui.alerts.showConfirmationAlert({ title: "Plain", content: "Text", onConfirm() {} });
+  assert.equal(w.T.opened_alerts[3][1].props.extraContent, undefined);
+
+  const legacy = { id: 432, code: `module.exports = { show: function (o) { (__test.shown = __test.shown || []).push(o); }, openLazy: function () {}, close: function () {} };` };
+  const L = await vdWorld({ extraModules: [legacy] });
+  const child = L.w.T.React.createElement("Preview", null);
+  L.vd.ui.alerts.showConfirmationAlert({ title: "P", children: child, onConfirm() {} });
+  assert.equal(L.w.T.shown[0].children.type, "Preview");
+
+  // no Discord alert system: React Native's Alert shows the text and Fushicho says once what it left out
+  const R = await vdWorld();
+  const count = () => R.w.logs().filter((l) => /extra content .* can't be shown/.test(l)).length;
+  R.vd.ui.alerts.showConfirmationAlert({ title: "P", content: "Text", onConfirm() {} });
+  assert.equal(count(), 0, "plain text: nothing to say");
+  R.vd.ui.alerts.showConfirmationAlert({ title: "P", content: "Text", children: R.w.T.React.createElement("Preview", null), onConfirm() {} });
+  R.vd.ui.alerts.showConfirmationAlert({ title: "P", content: R.w.T.React.createElement("X", null), onConfirm() {} });
+  assert.equal(R.w.T.alerts[R.w.T.alerts.length - 2].message, "Text");
+  assert.equal(count(), 1, "logged once");
+});
+
 test("showInputAlert: a text field; onConfirm gets the text, a rejection keeps the alert open with the error", async () => {
   const { w, vd } = await vdWorld({ extraModules: MODERN_ALERTS });
   const got = [];

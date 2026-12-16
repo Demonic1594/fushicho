@@ -17,6 +17,11 @@ import type { Eager } from "./eager";
  *     alert when pressed).
  *  3. For a confirmation only: React Native's `Alert.alert` (plain text).
  *
+ * A confirmation's `children` (an element some plugins pass besides
+ * `content`, which the legacy module drew under the body) goes to the legacy
+ * module as is, and to AlertModal as `extraContent`. React Native's plain
+ * Alert can't show it; that is logged once.
+ *
  * showInputAlert draws its own text field and buttons inside whichever host
  * is there, and keeps the alert open with an error line when `onConfirm`
  * throws or rejects.
@@ -43,6 +48,13 @@ function plainText(content: any): string {
   return "";
 }
 
+/** True when `content` holds something other than text (an element). */
+function hasElements(content: any): boolean {
+  if (content == null || typeof content !== "object") return false;
+  if (Array.isArray(content)) return content.some(function (c) { return c != null && typeof c === "object"; });
+  return true;
+}
+
 function fn(m: any, name: string): boolean {
   try {
     return m != null && typeof m[name] === "function";
@@ -56,6 +68,7 @@ export function createAlerts(deps: AlertDeps) {
   const log = deps.log;
   let count = 0;
   let routeLogged = "";
+  let extraLogged = false;
 
   function route(r: string): void {
     if (routeLogged === r) return;
@@ -116,8 +129,17 @@ export function createAlerts(deps: AlertDeps) {
       if (o.secondaryConfirmText) buttons.push(h(parts.AlertActionButton, { key: "secondary", text: o.secondaryConfirmText, variant: "secondary", onPress: o.onConfirmSecondary }));
       buttons.push(h(parts.AlertActionButton, { key: "cancel", text: o.cancelText || "Cancel", variant: "secondary", onPress: o.onCancel }));
       const props: any = { title: o.title, actions: actionsBox(buttons) };
+      // Content that isn't plain text, and any `children` (the legacy module
+      // drew those under the body), go in AlertModal's extraContent.
+      const extra: any[] = [];
       if (textOnly) props.content = String(content);
-      else if (content != null) props.extraContent = content;
+      else if (content != null) extra.push(content);
+      if (o.children != null) extra.push(o.children);
+      if (extra.length === 1) props.extraContent = extra[0];
+      else if (extra.length > 1) {
+        const RN = deps.ReactNative();
+        props.extraContent = React.createElement.apply(null, [RN.View, null].concat(extra));
+      }
       M.openAlert(key, h(parts.AlertModal, props));
       return key;
     }
@@ -125,6 +147,10 @@ export function createAlerts(deps: AlertDeps) {
     const Alert = RN && RN.Alert;
     if (!Alert || typeof Alert.alert !== "function") throw new Error("showConfirmationAlert: no way to show an alert in this Discord version");
     route("React Native's Alert (plain text)");
+    if (!extraLogged && (o.children != null || hasElements(o.content))) {
+      extraLogged = true;
+      log.warn("vendetta: a confirmation alert's extra content (children or a non-text body) can't be shown with React Native's plain Alert; only its text is shown");
+    }
     const out: any[] = [{ text: o.cancelText || "Cancel", style: "cancel", onPress: typeof o.onCancel === "function" ? o.onCancel : undefined }];
     if (o.secondaryConfirmText) out.push({ text: o.secondaryConfirmText, onPress: o.onConfirmSecondary });
     out.push({ text: o.confirmText || "Confirm", onPress: o.onConfirm });
