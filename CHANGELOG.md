@@ -19,6 +19,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
   setting file exists and says otherwise. `loader.log` gets one `phoenix:` line
   saying what the file held and what was changed. Not yet tested on a phone with
   Phoenix.
+- Closing Discord before it has finished starting no longer counts toward
+  crash-loop safe mode on Android 11 and newer. The next start asks Android how
+  the last one ended, and only a crash, a native crash or a freeze ("app not
+  responding") counts. `loader.log` gets one `boot guard:` line with Android's
+  answer. Older Android keeps the old rule.
 
 - On Android 12 and newer the loader passes the phone's Material You colours
   (the system accent and neutral palettes) to Discord's side as

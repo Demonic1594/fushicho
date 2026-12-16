@@ -377,7 +377,9 @@ Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core sti
   third start is in safe mode. This lasts for that one start only and doesn't change
   `config.json`. Discord shows a short message when it happens. Fix or remove the plugin that
   caused it. Starts are not counted when the Fushicho core or its bridge to the loader is
-  missing, since no good start could be recorded then.
+  missing, since no good start could be recorded then. On Android 11 and newer, a start you
+  closed yourself (or that Android stopped) doesn't count: Fushicho asks Android how the last
+  start ended, and only a crash or a freeze counts (`boot guard:` line in `loader.log`).
 - **Config file unreadable.** If `files/fushicho/config.json` exists but can't be read (for
   example a storage error), that start is in safe mode, Discord shows a message saying the
   config file couldn't be read, and Fushicho doesn't save settings until a restart, so the file

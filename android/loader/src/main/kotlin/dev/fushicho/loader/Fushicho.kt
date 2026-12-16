@@ -8,6 +8,7 @@ import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.CounterFile
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
+import dev.fushicho.loader.io.ExitReasons
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.io.NativeStartGuard
 import android.os.Build
@@ -48,7 +49,7 @@ class Fushicho(
     private val devCoreFile = File(home, "dev/fushicho.js")
 
     private val configStore = ConfigStore(File(home, "config.json"))
-    private val bootGuard = BootGuard(File(home, "boot-count"))
+    private val bootGuard = BootGuard(File(home, "boot-count"), ExitReasons)
 
     /** `System.currentTimeMillis()` when the loader started in this process (the payload's `startedAt`). */
     private val startedAt = System.currentTimeMillis()

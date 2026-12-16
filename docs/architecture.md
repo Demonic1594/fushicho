@@ -202,9 +202,30 @@ Reasons in `safeModeReason`:
   read and to restart Discord. Like `"user"` it resets the crash-loop counter; the next start
   that can read the file is normal.
 
-Closing Discord within about 10 seconds also counts as a start without `boot.ok`.
 Starts are not counted when the bridge or the core isn't present, because no `boot.ok`
 could arrive then.
+
+How the last counted start ended (Android 11 and newer). When the loader counts a start it also
+writes `home/boot-start` (`<pid> <ms>`). The next process, the first time it reads the count
+(at its start, or when Discord's bundle loads if Android can't be asked that early), asks Android
+how that process ended (`ActivityManager.getHistoricalProcessExitReasons` for that pid, this app's
+own processes only) and removes the file:
+
+- a crash (`REASON_CRASH`, `REASON_CRASH_NATIVE`, `REASON_ANR`, `REASON_INITIALIZATION_FAILURE`, a
+  crash signal such as SIGSEGV or SIGABRT, or `System.exit` with a status other than 0): it
+  counts, as before;
+- anything else (the user closed Discord, Android stopped it in the background, it was updated):
+  it is taken off the count (`count - 1`), so closing Discord before it finishes starting never
+  leads to crash-loop safe mode;
+- no answer (Android 10 or older, no record for that pid, `REASON_UNKNOWN`, a record older than
+  the start, or the call failed): it counts, as before.
+
+One `boot guard:` line in `loader.log` says what Android answered, for example `boot guard: the
+last start (pid 1234) didn't confirm it booted; it ended with: user requested, not a crash, so it
+doesn't count (1 -> 0)`. Pure logic in `logic/SafeModePolicy.kt` (`isCrash`, `lastStart`,
+`settle`), the Android part in `io/ExitReasons.kt`. Trade-off: a start that hangs on a blank
+screen and is then swiped away no longer counts; a hang that Android reports as an ANR still
+does. Idea from Valenced's recovery tweak (section in `docs/CREDITS.md`).
 
 ## 6. Core public API (`globalThis.fushicho`)
 
