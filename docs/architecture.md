@@ -561,7 +561,13 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   through it are never undone; its finders force modules only while a Vendetta plugin runs),
   `stats()`, `forceLoading` and `setForceLoading(on)`. The same install calls are on `fushicho.plugins` as `installVendetta`,
   `checkVendetta`, `listVendetta`, `checkVendettaUpdate`, `updateVendetta`, `uninstallVendetta`.
-  `plugins.list()` entries carry `kind`.
+  `plugins.list()` entries carry `kind`. A checked candidate carries `uses` (`compat/uses.ts`): plain
+  lines from a text search of the code (never run) for the login token (`getToken`,
+  `AuthenticationStore`, `UserAuthTokenStore`), network calls (`fetch(`, `safeFetch`,
+  `XMLHttpRequest`, `WebSocket`) and named web hosts (up to 8), native modules (`NativeModules`,
+  `TurboModuleRegistry`, `__turboModuleProxy`, `nativeModuleProxy`, the file manager modules,
+  Fushicho's bridge) and `eval(` / `new Function(`; the last line says it was a text search and
+  can't show a plugin is safe. The add page shows it under "What the code uses".
 - **Settings.** `ui/screens.ts` takes `extensions` (pages `compat:<name>`, extra groups on the
   Plugins page and on a plugin's page); `compat/screens.ts` provides the add page
   (`compat:vendetta-add`) and the Vendetta rows. Extension failures are drawn as an error line.

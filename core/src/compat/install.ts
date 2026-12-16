@@ -1,6 +1,7 @@
 import { G } from "../env";
 import { errorMessage } from "../util";
 import { sha256Hex, utf8Length } from "./sha256";
+import { scanUses } from "./uses";
 
 /**
  * Installing a Vendetta-format plugin as an ordinary Fushicho plugin file.
@@ -54,6 +55,8 @@ export interface Candidate extends VdMeta {
   /** Shown as the version: the manifest's `version`, else the first 8 characters of the hash. */
   version: string;
   warnings: string[];
+  /** What a search of the code's text found (uses.ts), as lines for the preview. */
+  uses: string[];
 }
 
 function fail(message: string): never {
@@ -324,6 +327,7 @@ export function fetchCandidate(input: unknown, fetchText: FetchText, now?: () =>
       wrapper: buildWrapper(meta, code, version),
       version: version,
       warnings: warnings,
+      uses: scanUses(code),
     };
   });
 }

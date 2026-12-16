@@ -186,6 +186,12 @@ on Android 17; the core runs inside Discord (its start notice shows).
   tokens, passwords, email addresses, user names and queries in links, and
   user or channel IDs are removed from it first.
 
+- Installing a Vendetta plugin now shows **What the code uses**: whether its
+  code reads your login token, makes its own network requests (and to which
+  web hosts), uses Android native modules or builds code at run time. It is a
+  search of the code's text, so it says what was found, not that a plugin is
+  safe.
+
 ### Changed
 
 - The core file is about 30% smaller (469 KB to 328 KB): it is now built
