@@ -195,7 +195,9 @@ export function createCompat(deps: CompatDeps) {
     React: commonParts.React,
     ReactNative: commonParts.ReactNative,
     tokens: commonParts.tokens,
-    toastsModule: function () { return commonParts.common.toasts; },
+    toastsModule: commonParts.discordToasts,
+    toasts: commonParts.toastAdapter,
+    constants: function () { return commonParts.common.constants; },
     getKit: deps.getKit,
     androidToast: deps.toast,
   });

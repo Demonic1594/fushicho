@@ -4,7 +4,7 @@
 // fixture.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_NATIVE } from "./helpers/harness.mjs";
+import { collectElements, DEFAULT_NATIVE, labelsOf, mount, render, textsOf } from "./helpers/harness.mjs";
 import { plain, pump, vdWorld } from "./helpers/vendetta.mjs";
 
 const SYS = (() => {
@@ -177,4 +177,255 @@ test("findByProps(\"KeyboardAwareScrollView\") prefers the module that also has 
   const { vd } = await vdWorld({ extraModules: [a, b] });
   assert.equal(vd.metro.findByProps("KeyboardAwareScrollView").KeyboardAwareScrollView, "right");
   assert.equal(vd.metro.findByPropsAll("KeyboardAwareScrollView").length, 2);
+});
+
+// ---------------------------------------------------------------- metro.common
+
+const INTL = [
+  { id: 410, code: `module.exports = { intl: { currentLocale: "fr", string: function (m) { if (m.bad) throw new Error("bad"); return "STR:" + m.id; } }, t: { h_DELETE_MESSAGE: { id: "del" }, h_BROKEN: { bad: true } } };` },
+  { id: 411, code: `module.exports = { runtimeHashMessageKey: function (k) { return "h_" + k; } };` },
+];
+
+test("common.i18n: Messages.KEY comes from Discord's intl messages; unknown keys read as the key; never throws", async () => {
+  const { w, vd } = await vdWorld({ extraModules: INTL });
+  const i18n = vd.metro.common.i18n;
+  assert.equal(i18n.Messages.DELETE_MESSAGE, "STR:del");
+  assert.equal(i18n.Messages.DELETE_MESSAGE, "STR:del", "cached");
+  assert.equal(i18n.Messages.NO_SUCH_KEY, "NO_SUCH_KEY");
+  assert.equal(i18n.Messages.BROKEN, "BROKEN", "a message that fails to format reads as its key");
+  assert.equal(i18n.getLocale(), "fr");
+  assert.ok(w.hasLog(/common\.i18n reads Discord's intl messages/));
+  // without the intl modules: the keys themselves
+  const { w: w2, vd: vd2 } = await vdWorld();
+  assert.equal(vd2.metro.common.i18n.Messages.DELETE_MESSAGE, "DELETE_MESSAGE");
+  assert.equal(vd2.metro.common.i18n.getLocale(), "en-US");
+  assert.ok(w2.hasLog(/neither Discord's old i18n nor its intl messages/));
+});
+
+const NEW_TOASTS = { id: 412, code: `module.exports = { open: function (key, options) { (__test.dtoasts = __test.dtoasts || []).push([key, options]); }, close: function () {} };` };
+const OLD_TOASTS = { id: 412, code: `module.exports = { open: function (options) { (__test.dtoasts = __test.dtoasts || []).push([options]); }, close: function () {} };` };
+
+test("toasts: both open() forms work on a Discord whose open takes (key, options)", async () => {
+  const { w, vd } = await vdWorld({ extraModules: [NEW_TOASTS] });
+  const icon = vd.ui.assets.getAssetIDByName("WrenchIcon");
+  vd.ui.toasts.showToast("Saved", icon);
+  vd.metro.common.toasts.open({ key: "mine", content: "Old style", source: icon });
+  vd.metro.common.toasts.open("k2", { text: "New style" });
+  const got = w.T.dtoasts;
+  assert.equal(got.length, 3);
+  assert.match(got[0][0], /^fushicho-vd-toast-/);
+  assert.equal(got[0][1].text, "Saved");
+  assert.equal(typeof got[0][1].icon, "function", "an asset id becomes an icon component");
+  assert.equal(got[0][1].icon({ color: "red" }).props.source, icon);
+  assert.deepEqual([got[1][0], got[1][1].text, typeof got[1][1].icon], ["mine", "Old style", "function"]);
+  assert.deepEqual([got[2][0], got[2][1].text], ["k2", "New style"]);
+  assert.equal(typeof vd.metro.common.toasts.close, "function", "the rest of Discord's module is there");
+  assert.equal(w.T.toasts.length, 0, "no Android toast");
+  vd.ui.toasts.showToast.showCopyToClipboard();
+  assert.equal(w.T.dtoasts[3][1].text, "Copied to clipboard");
+});
+
+test("toasts: on a Discord whose open takes one options object, both forms work too", async () => {
+  const { w, vd } = await vdWorld({ extraModules: [OLD_TOASTS] });
+  vd.ui.toasts.showToast("Saved", 7);
+  vd.metro.common.toasts.open("k", { text: "New style", icon: 3 });
+  const got = w.T.dtoasts;
+  assert.equal(got[0][0].content, "Saved");
+  assert.equal(got[0][0].source, 7);
+  assert.deepEqual(plain(got[1][0]), { key: "k", content: "New style", source: 3, icon: 3 });
+});
+
+test("stylesheet: semantic colour tokens resolve for the theme, also inside a list of styles", async () => {
+  const { w, vd } = await vdWorld();
+  const tok = vd.ui.semanticColors.TEXT_DEFAULT;
+  const sheet = vd.metro.common.stylesheet.createThemedStyleSheet({ a: { color: tok, margin: 4 }, b: [{ color: tok }, { padding: 2 }], c: { color: "#fff" } });
+  assert.deepEqual(plain(sheet.a), { color: "dark:TEXT_DEFAULT", margin: 4 });
+  assert.deepEqual(plain(sheet.b), { color: "dark:TEXT_DEFAULT", padding: 2 });
+  assert.equal(sheet.c.color, "#fff");
+  void w;
+});
+
+test("semanticColors: old token names read as the closest token this Discord has; Discord's own names win", async () => {
+  const { w, vd } = await vdWorld();
+  const c = vd.ui.semanticColors;
+  assert.equal(c.TEXT_NORMAL.token, "TEXT_DEFAULT");
+  assert.equal(c.HEADER_SECONDARY.token, "TEXT_MUTED");
+  assert.equal(c.INTERACTIVE_NORMAL.token, "INTERACTIVE_ICON_DEFAULT");
+  assert.equal(c.TEXT_DANGER.token, "TEXT_FEEDBACK_CRITICAL");
+  assert.equal(c.BACKGROUND_PRIMARY.token, "BACKGROUND_BASE_LOWER");
+  assert.equal(c.CARD_PRIMARY_BG.token, "CARD_BACKGROUND_DEFAULT");
+  assert.equal(c.TEXT_MUTED.token, "TEXT_MUTED", "a name Discord has is Discord's");
+  assert.equal(c.NOT_A_COLOR, undefined);
+  assert.ok("TEXT_NORMAL" in c);
+  assert.ok(Object.keys(c).includes("TEXT_DEFAULT"));
+  assert.ok(w.hasLog(/semanticColors\.TEXT_NORMAL isn't in this Discord; using TEXT_DEFAULT/));
+});
+
+test("rawColors and semanticColors fall back to Discord's constants on a build without the tokens module", async () => {
+  const constants = { id: 413, code: `module.exports = { Fonts: { PRIMARY_BOLD: "x" }, Permissions: { VIEW_CHANNEL: 1 }, Colors: { BRAND_500: "#5865f2" }, ThemeColorMap: { TEXT_NORMAL: "tn" } };` };
+  const { vd } = await vdWorld({ extraModules: [constants], options: { noTokens: true } });
+  assert.equal(vd.ui.rawColors.BRAND_500, "#5865f2");
+  assert.equal(vd.ui.semanticColors.TEXT_NORMAL, "tn");
+  assert.equal(vd.metro.common.constants.Fonts.PRIMARY_BOLD, "x");
+});
+
+// ---------------------------------------------------------------- ui.components
+
+const FORM_NAMES = ["Form", "FormRow", "FormIcon", "FormArrow", "FormSwitchRow", "FormSwitch", "FormSection", "FormCardSection", "FormInput",
+  "FormDivider", "FormText", "FormLabel", "FormSubLabel", "FormHint", "FormTitle", "FormCheckboxRow", "FormCheckbox", "FormCheckmark",
+  "FormRadioRow", "FormRadio", "FormRadioGroup", "FormSelect", "FormSliderRow", "FormCTA", "FormCTAButton", "FormTernaryCheckBox"];
+
+function pressables(tree) {
+  return collectElements(tree).filter((e) => typeof e.props.onPress === "function");
+}
+
+test("Forms stand-ins: every legacy Forms member, FormRow statics, and working selects, sliders and buttons", async () => {
+  const { w, vd } = await vdWorld();
+  const F = vd.ui.components.Forms;
+  assert.equal(F.fushichoPolyfill, true);
+  for (const n of FORM_NAMES) assert.equal(typeof F[n], "function", n);
+  for (const n of ["Icon", "Arrow", "Radio", "Checkbox"]) assert.equal(typeof F.FormRow[n], "function", "FormRow." + n);
+  // each renders without throwing
+  for (const n of FORM_NAMES) render(w.T.React.createElement(F[n], { label: "L", title: "T", value: n === "FormSliderRow" ? 0.5 : undefined, items: [] }, "child"), w.T);
+
+  const picked = [];
+  const select = render(w.T.React.createElement(F.FormSelect, { title: "Mode", value: "a", items: [{ label: "A", value: "a" }, { label: "B", value: "b" }], onChange: (v) => picked.push(v) }), w.T);
+  assert.ok(labelsOf(select).includes("A"), labelsOf(select).join("|"));
+  pressables(select)[0].props.onPress();
+  assert.deepEqual(picked, ["b"]);
+
+  const slid = [];
+  const slider = render(w.T.React.createElement(F.FormSliderRow, { label: "Size", value: 5, minimumValue: 0, maximumValue: 10, step: 1, onValueChange: (v) => slid.push(v) }), w.T);
+  pressables(slider).forEach((p) => p.props.onPress());
+  assert.deepEqual(slid, [4, 6]);
+
+  let cta = 0;
+  const button = render(w.T.React.createElement(F.FormCTAButton, { label: "Go", onPress: () => cta++ }), w.T);
+  pressables(button)[0].props.onPress();
+  assert.equal(cta, 1);
+});
+
+test("Forms: Discord's module is used when found, with stand-ins only for the members it lacks", async () => {
+  const forms = { id: 420, code: `function FormRow() { return null; } module.exports = { Form: function Form() {}, FormSection: function DiscordSection() {}, FormRow: FormRow };` };
+  const { w, vd } = await vdWorld({ extraModules: [forms] });
+  const F = vd.ui.components.Forms;
+  assert.equal(F.FormSection.name, "DiscordSection");
+  assert.equal(typeof F.FormCardSection, "function");
+  assert.notEqual(F.FormCardSection.name, "DiscordSection");
+  assert.ok("FormSliderRow" in F);
+  assert.ok(w.hasLog(/Forms are Discord's \(Fushicho's stand-ins for .*FormCardSection/));
+});
+
+test("Button: Fushicho's has the legacy Sizes, Colors and Looks; Discord's legacy Button wins when found", async () => {
+  const { w, vd } = await vdWorld();
+  const B = vd.ui.components.Button;
+  for (const k of ["SMALL", "MEDIUM", "LARGE"]) assert.ok(B.Sizes[k] !== undefined, k);
+  for (const k of ["BRAND", "RED", "GREEN", "TRANSPARENT", "PRIMARY"]) assert.ok(B.Colors[k] !== undefined, k);
+  for (const k of ["FILLED", "OUTLINED", "LINK"]) assert.ok(B.Looks[k] !== undefined, k);
+  let pressed = 0;
+  const tree = render(w.T.React.createElement(B, { text: "Do", color: B.Colors.RED, size: B.Sizes.SMALL, look: B.Looks.OUTLINED, onPress: () => pressed++ }), w.T);
+  assert.ok(labelsOf(tree).includes("Do"));
+  pressables(tree)[0].props.onPress();
+  assert.equal(pressed, 1);
+  const real = { id: 421, code: `function LegacyButton() { return null; } LegacyButton.Looks = {}; LegacyButton.Colors = {}; LegacyButton.Sizes = {}; module.exports = LegacyButton;` };
+  const { vd: vd2 } = await vdWorld({ extraModules: [real] });
+  assert.equal(vd2.ui.components.Button.name, "LegacyButton");
+});
+
+test("components: General is React Native, Discord's design components are offered by name, the Vendetta ones render", async () => {
+  const { w, vd } = await vdWorld();
+  const c = vd.ui.components;
+  assert.equal(c.General.View, "View");
+  assert.equal(c.TableRow.displayName, "TableRow", "Discord's design barrel");
+  assert.equal(c.Stack.displayName, "Stack");
+  assert.equal(c.ActionSheet, undefined, "not in this fake Discord");
+  assert.deepEqual(Object.keys(c).sort(), ["Alert", "Button", "Codeblock", "ErrorBoundary", "Forms", "General", "HelpMessage", "SafeAreaView", "Search", "Summary"]);
+  const h = w.T.React.createElement;
+  assert.ok(textsOf(render(h(c.Codeblock, null, "x = 1"), w.T)).includes("x = 1"));
+  const summary = mount(h(c.Summary, { label: "More" }, h("Inner", null)), w.T);
+  assert.equal(collectElements(summary.tree).some((e) => e.type === "Inner"), false);
+  pressables(summary.tree)[0].props.onPress();
+  summary.rerender();
+  assert.equal(collectElements(summary.tree).some((e) => e.type === "Inner"), true);
+  assert.equal(render(h(c.Search, { placeholder: "Find" }), w.T).type, "TextInput");
+});
+
+// ---------------------------------------------------------------- alerts
+
+const MODERN_ALERTS = [
+  { id: 430, code: `module.exports = { openAlert: function (key, el) { (__test.opened_alerts = __test.opened_alerts || []).push([key, el]); }, dismissAlert: function (key) { (__test.dismissed = __test.dismissed || []).push(key); } };` },
+  { id: 431, code: `var React = require(6);
+    function AlertModal(p) { return React.createElement("AlertModal", p, p.extraContent, p.actions); }
+    function AlertActionButton(p) { return React.createElement("AlertActionButton", p); }
+    module.exports = { AlertModal: AlertModal, AlertActionButton: AlertActionButton, AlertActions: function () {} };` },
+];
+
+test("alerts on Discord's current system: confirmation as an AlertModal with action buttons; custom alerts open by key", async () => {
+  const { w, vd } = await vdWorld({ extraModules: MODERN_ALERTS });
+  let confirmed = 0;
+  let cancelled = 0;
+  vd.ui.alerts.showConfirmationAlert({ title: "Delete?", content: "Really", confirmText: "Delete", confirmColor: "red", onConfirm: () => confirmed++, onCancel: () => cancelled++ });
+  const [key, el] = w.T.opened_alerts[0];
+  assert.match(key, /^fushicho-vd-alert-/);
+  assert.equal(el.props.title, "Delete?");
+  assert.equal(el.props.content, "Really");
+  const tree = render(el, w.T);
+  const buttons = collectElements(tree).filter((e) => e.type === "AlertActionButton");
+  assert.deepEqual(buttons.map((b) => [b.props.text, b.props.variant]), [["Delete", "destructive"], ["Cancel", "secondary"]]);
+  buttons[0].props.onPress();
+  buttons[1].props.onPress();
+  assert.deepEqual([confirmed, cancelled], [1, 1]);
+  // non-text content goes to extraContent
+  vd.ui.alerts.showConfirmationAlert({ title: "X", content: w.T.React.createElement("Custom", null), onConfirm() {} });
+  assert.equal(w.T.opened_alerts[1][1].props.extraContent.type, "Custom");
+  // a custom alert
+  vd.ui.alerts.showCustomAlert(function Mine(p) { return w.T.React.createElement("Mine", p); }, { a: 1 });
+  assert.equal(w.T.opened_alerts[2][1].props.a, 1);
+});
+
+test("showInputAlert: a text field; onConfirm gets the text, a rejection keeps the alert open with the error", async () => {
+  const { w, vd } = await vdWorld({ extraModules: MODERN_ALERTS });
+  const got = [];
+  let fail = true;
+  vd.ui.alerts.showInputAlert({ title: "Name", initialValue: "abc", confirmText: "Save", onConfirm: (v) => { got.push(v); return fail ? Promise.reject(new Error("taken")) : Promise.resolve(); } });
+  const [key, el] = w.T.opened_alerts[0];
+  const m = mount(el, w.T);
+  const field = collectElements(m.tree).find((e) => e.type === "DTextInput");
+  assert.equal(field.props.value, "abc");
+  field.props.onChange("xyz");
+  m.rerender();
+  const save = () => collectElements(m.tree).find((e) => e.type === "Button" && e.props.text === "Save");
+  save().props.onPress();
+  await w.settle();
+  m.rerender();
+  assert.deepEqual(got, ["xyz"]);
+  assert.equal(collectElements(m.tree).find((e) => e.type === "DTextInput").props.errorMessage, "taken");
+  assert.equal(w.T.dismissed, undefined, "still open");
+  fail = false;
+  save().props.onPress();
+  await w.settle();
+  assert.deepEqual(plain(w.T.dismissed), [key]);
+});
+
+test("alerts on Discord's legacy module: show() with body, openLazy for custom and input alerts", async () => {
+  const legacy = { id: 432, code: `module.exports = {
+    show: function (o) { (__test.shown = __test.shown || []).push(o); },
+    openLazy: function (o) { (__test.lazy = __test.lazy || []).push(o); },
+    close: function () { __test.closed = (__test.closed || 0) + 1; } };` };
+  const { w, vd } = await vdWorld({ extraModules: [legacy] });
+  vd.ui.alerts.showConfirmationAlert({ title: "T", content: "Body", onConfirm() {} });
+  assert.equal(w.T.shown[0].body, "Body");
+  assert.equal(w.T.shown[0].isDismissable, true);
+  let value;
+  vd.ui.alerts.showInputAlert({ title: "Name", onConfirm: (v) => { value = v; } });
+  const C = await w.T.lazy[0].importer();
+  const m = mount(w.T.React.createElement(C, null), w.T);
+  // the fake env has Discord's design TextInput, so the alert uses it
+  const field = collectElements(m.tree).find((e) => e.type === "DTextInput");
+  field.props.onChange("hello");
+  m.rerender();
+  const confirm = pressables(m.tree).find((e) => labelsOf(e).includes("Confirm"));
+  confirm.props.onPress();
+  assert.equal(value, "hello");
+  assert.equal(w.T.closed, 1);
 });
