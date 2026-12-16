@@ -469,7 +469,11 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   hash from the module with `runtimeHashMessageKey`), cached per key, falling back to the key.
   `toasts` is a view of Discord's toast module whose `open` takes both forms: `open.length` tells
   which one Discord has (`(key, { text, icon })` versus `({ key, content, source })`) and the other
-  is converted, an asset id becoming an icon component.
+  is converted, an asset id becoming an icon component. The view is a Proxy over an empty
+  object (a frozen module breaks no invariant). Reading `open` gives a converter for whatever
+  `module.open` holds now; a function written through the view (a plugin's patch) goes to
+  Discord's module and reads back as itself, and a converter written back (unpatch) puts the
+  function behind it back, so a patch chain never calls itself.
 - **ui** (`ui.ts`, `components.ts`, `alerts.ts`, `colors.ts`): components are looked up lazily and
   cached on first hit; Discord's design parts by name from the barrel with `TableRow` and
   `TableRowGroup`, then by props. A real `Forms` module is wrapped so members it lacks come from

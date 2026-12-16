@@ -239,6 +239,36 @@ test("toasts: both open() forms work on a Discord whose open takes (key, options
   assert.equal(w.T.dtoasts[3][1].text, "Copied to clipboard");
 });
 
+test("toasts: a patch on common.toasts.open reaches Discord's own calls, stacks, and unpatches cleanly", async () => {
+  const { w, vd } = await vdWorld({ extraModules: [NEW_TOASTS] });
+  const t = vd.metro.common.toasts;
+  const discord = w.run(`__r(412)`);
+  const realOpen = discord.open;
+  const seen = [];
+  const u1 = vd.patcher.before("open", t, (args) => { seen.push("one"); });
+  const u2 = vd.patcher.after("open", t, () => { seen.push("two"); });
+  discord.open("k", { text: "Discord's own" });
+  t.open({ key: "p", content: "Plugin's" });
+  assert.deepEqual(seen, ["one", "two", "one", "two"]);
+  assert.deepEqual(plain(w.T.dtoasts.map((x) => [x[0], x[1].text])), [["k", "Discord's own"], ["p", "Plugin's"]]);
+  u1();
+  u2();
+  assert.equal(discord.open, realOpen, "Discord's function is back");
+  t.open({ key: "q", content: "after" });
+  assert.equal(w.T.dtoasts[2][1].text, "after");
+  assert.equal(seen.length, 4);
+});
+
+test("toasts: a frozen toast module still gets the plugin view (no Proxy invariant error)", async () => {
+  const frozen = { id: 412, code: `module.exports = Object.freeze({ open: function (key, options) { (__test.dtoasts = __test.dtoasts || []).push([key, options]); }, close: function () {} });` };
+  const { w, vd } = await vdWorld({ extraModules: [frozen] });
+  const t = vd.metro.common.toasts;
+  t.open({ key: "mine", content: "Old style" });
+  assert.deepEqual([w.T.dtoasts[0][0], w.T.dtoasts[0][1].text], ["mine", "Old style"]);
+  assert.equal(typeof t.close, "function");
+  assert.equal(vd.metro.common.toasts, t, "the same view each time");
+});
+
 test("toasts: on a Discord whose open takes one options object, both forms work too", async () => {
   const { w, vd } = await vdWorld({ extraModules: [OLD_TOASTS] });
   vd.ui.toasts.showToast("Saved", 7);

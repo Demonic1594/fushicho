@@ -95,21 +95,77 @@ export function createToastAdapter(deps: ToastDeps) {
     return open.apply(mod, args);
   }
 
-  /** A view of Discord's toast module whose open() takes both forms. */
+  /**
+   * A view of Discord's toast module whose open() takes both forms.
+   *
+   * Reading `open` gives a function that converts the plugin's arguments and
+   * calls whatever function `module.open` holds now (Discord's, or a patch on
+   * it). Writing `open` through the view (a plugin patching
+   * `common.toasts.open`) writes Discord's module, so Discord's own toasts
+   * see the patch too; reading it back then gives that patch itself, whose
+   * chain already ends in the converting function, and writing a converting
+   * function back (unpatch) puts Discord's function back. The view's target
+   * is an empty object, so a frozen module breaks no Proxy rule.
+   */
   function adapt(mod: any): any {
     if (mod == null || (typeof mod !== "object" && typeof mod !== "function")) return mod;
     const known = views.get(mod);
     if (known) return known;
-    const open = function (this: any) {
+    const converters = new WeakMap<object, any>(); // function at mod.open -> its converting function
+    const behind = new WeakMap<object, any>(); // converting function -> the function it calls
+    const written = new WeakMap<object, true>(); // functions a plugin wrote through the view
+    function converterFor(real: any): any {
+      let c = converters.get(real);
+      if (!c) {
+        c = function (this: any) { return callOpen(mod, real, Array.prototype.slice.call(arguments)); };
+        converters.set(real, c);
+        behind.set(c, real);
+      }
+      return c;
+    }
+    function openNow(): any {
       const real = mod.open;
-      if (typeof real !== "function") throw new Error("Discord's toast module has no open()");
-      return callOpen(mod, real, Array.prototype.slice.call(arguments));
-    };
-    const view = new Proxy(mod, {
-      get: function (t, p) {
-        if (p === "open") return open;
-        return Reflect.get(t, p);
+      if (typeof real !== "function") {
+        return function () { throw new Error("Discord's toast module has no open()"); };
+      }
+      return written.has(real) ? real : converterFor(real);
+    }
+    function incoming(v: any): any {
+      if (typeof v !== "function") return v;
+      const real = behind.get(v);
+      if (real) return real;
+      written.set(v, true);
+      return v;
+    }
+    const view = new Proxy({}, {
+      get: function (_t, p) {
+        if (p === "open") return openNow();
+        return Reflect.get(mod, p);
       },
+      set: function (_t, p, v) {
+        return Reflect.set(mod, p, p === "open" ? incoming(v) : v);
+      },
+      has: function (_t, p) { return Reflect.has(mod, p); },
+      ownKeys: function () { return Reflect.ownKeys(mod); },
+      getOwnPropertyDescriptor: function (_t, p) {
+        const d = Reflect.getOwnPropertyDescriptor(mod, p);
+        if (!d) return undefined;
+        const isData = "value" in d;
+        return {
+          value: p === "open" ? openNow() : isData ? d.value : Reflect.get(mod, p),
+          writable: isData ? !!d.writable : typeof d.set === "function",
+          enumerable: !!d.enumerable,
+          configurable: true,
+        };
+      },
+      defineProperty: function (_t, p, d) {
+        const copy: any = {};
+        Object.keys(d).forEach(function (k) { copy[k] = (d as any)[k]; });
+        if (p === "open" && "value" in copy) copy.value = incoming(copy.value);
+        return Reflect.defineProperty(mod, p, copy);
+      },
+      deleteProperty: function (_t, p) { return Reflect.deleteProperty(mod, p); },
+      getPrototypeOf: function () { return Reflect.getPrototypeOf(mod); },
     });
     views.set(mod, view);
     return view;
