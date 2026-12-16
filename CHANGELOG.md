@@ -177,6 +177,16 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- Vendetta plugins: Discord message and channel links (FirstMessage and the
+  like) open the channel and jump to the message inside Discord, instead of
+  going to the browser; every link opened is logged with what was tried.
+- Vendetta plugins: each slash command run is logged (channel and result), and
+  a command that fails shows a toast with the reason.
+- Vendetta plugins: module lookups look through what Discord already loaded
+  before loading anything early; modules that fail to load early (often iOS-only
+  ones) are remembered and skipped next start, a lookup that finds nothing is
+  logged once, and those early-load failures no longer show as Discord errors.
+
 - Vendetta finders: `findByStoreName` no longer returns a module that only
   has a `getName()` when a real Flux store has that name, and
   `metro.common.i18n` is no longer some other module that happens to have a
