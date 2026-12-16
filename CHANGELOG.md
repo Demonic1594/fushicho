@@ -148,6 +148,15 @@ on Android 17; the core runs inside Discord (its start notice shows).
   scoping, storage, logging and toasts.
 - JavaScript tweak `noTrack`: drops Discord analytics requests locally.
 - Manager app for phones without root, which patches Discord with LSPatch.
+- Manager: **Settings › Back up signing key** saves the key your patched Discord
+  is signed with to a file you pick, encrypted with a password you type
+  (AES-256-GCM, PBKDF2 with 600,000 rounds). **Restore signing key** checks the
+  password, shows the key's fingerprint and which installed Discord it matches,
+  and asks before it replaces the current key. After reinstalling the manager or
+  on a new phone, Discord can then be updated in place instead of reinstalled.
+- Manager: **Export manager settings** and **Import manager settings** save and
+  load the theme, colours, installer and patch options as a JSON file (never the
+  signing key).
 - Desktop patch scripts (`scripts/patch-discord.sh` for Linux and macOS,
   `scripts/patch-discord.ps1` for Windows) that patch Discord with the same
   pinned LSPatch release and can install it with adb.

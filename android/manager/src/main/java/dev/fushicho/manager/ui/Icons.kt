@@ -51,6 +51,7 @@ enum class Icon(val path: String, val circles: FloatArray = FloatArray(0)) {
     BATTERY("M8 5 H16 V21 H8 Z M10 3 H14 M12.5 9 L10.5 13 H13.5 L11.5 17"),
     FILE("M6 3 H14 L18 7 V21 H6 Z M14 3 V7 H18"),
     CODE("M9 8 L5 12 L9 16 M15 8 L19 12 L15 16"),
+    KEY("M12 12 H20.5 M17.5 12 V15.5 M20.5 12 V14.5", floatArrayOf(8f, 12f, 4f)),
     ;
 
     /** Parsed once. */

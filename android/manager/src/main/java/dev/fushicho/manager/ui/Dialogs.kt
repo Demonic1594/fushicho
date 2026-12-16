@@ -27,7 +27,9 @@ class DesignDialog(private val activity: Activity, private val ui: Design) {
     private var items: List<Pair<String, String?>>? = null
     private var onItem: ((Int) -> Unit)? = null
     private var selected = -1
-    private val buttons = ArrayList<Triple<String, ButtonStyle, () -> Unit>>()
+    private class DialogButton(val label: String, val style: ButtonStyle, val keepOpenUnless: (() -> Boolean)?, val action: () -> Unit)
+
+    private val buttons = ArrayList<DialogButton>()
     private var cancel: (() -> Unit)? = null
     private var dismiss: (() -> Unit)? = null
 
@@ -51,7 +53,15 @@ class DesignDialog(private val activity: Activity, private val ui: Design) {
 
     /** Buttons appear in the order added; put the main one last (it ends up at the end of the row). */
     fun button(label: String, style: ButtonStyle = ButtonStyle.TEXT, action: () -> Unit = {}) = apply {
-        buttons += Triple(label, style, action)
+        buttons += DialogButton(label, style, null, action)
+    }
+
+    /**
+     * A button that runs [check] first and closes the dialog only when it returns true, for input
+     * that has to be valid before the dialog may close (it shows its own error otherwise).
+     */
+    fun checkedButton(label: String, style: ButtonStyle = ButtonStyle.PRIMARY, check: () -> Boolean) = apply {
+        buttons += DialogButton(label, style, check) {}
     }
 
     fun onCancel(action: () -> Unit) = apply { cancel = action }
@@ -108,10 +118,15 @@ class DesignDialog(private val activity: Activity, private val ui: Design) {
             val row = FlowLayout(activity, ui.dp(Space.S), alignEnd = true).apply {
                 setPadding(side - ui.dp(Space.S), ui.dp(Space.M), side - ui.dp(Space.S), 0)
             }
-            for ((label, style, action) in buttons) {
-                row.addView(ui.button(label, style) {
-                    dialog.dismiss()
-                    action()
+            for (b in buttons) {
+                row.addView(ui.button(b.label, b.style) {
+                    val check = b.keepOpenUnless
+                    if (check != null) {
+                        if (check()) dialog.dismiss()
+                    } else {
+                        dialog.dismiss()
+                        b.action()
+                    }
                 })
             }
             root.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

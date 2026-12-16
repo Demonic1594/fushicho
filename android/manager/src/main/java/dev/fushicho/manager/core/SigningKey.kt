@@ -52,6 +52,52 @@ class SigningKey(val keystore: File, val password: String, val alias: String) {
     companion object {
         private const val PASSWORD_SUFFIX = ".password"
 
+        /** The key in [keystore], or null when the manager has none yet (it never creates one here). */
+        fun loadExisting(keystore: File, alias: String = Fushicho.KEY_ALIAS): SigningKey? {
+            if (!keystore.exists()) return null
+            return loadOrCreate(keystore, alias)
+        }
+
+        /**
+         * Puts [key] (from a backup, [KeyBackup]) in place of the manager's key, or installs it when
+         * there is none yet. The keystore file is rewritten in the phone's own keystore type and
+         * moved over the old one in one rename, keeping the existing keystore password, so an
+         * interrupted restore leaves either the old key or the new one, never a mix.
+         */
+        fun replace(keystore: File, key: ApkSigningKey, alias: String = Fushicho.KEY_ALIAS, random: SecureRandom = SecureRandom()): SigningKey {
+            require(key.certificates.isNotEmpty()) { "no certificate" }
+            val passwordFile = File(keystore.path + PASSWORD_SUFFIX)
+            if (keystore.exists() && !passwordFile.isFile) {
+                throw IOException(
+                    "The signing key ${keystore.name} exists but its password file ${passwordFile.name} is missing. " +
+                        "Refusing to replace it."
+                )
+            }
+            keystore.parentFile?.mkdirs()
+            val password = if (passwordFile.isFile) passwordFile.readText().trim()
+            else ByteArray(18).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+            val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
+            ks.setKeyEntry(alias, key.privateKey, password.toCharArray(), key.certificates.toTypedArray())
+            val tmp = File(keystore.path + ".tmp")
+            tmp.outputStream().use { ks.store(it, password.toCharArray()) }
+            if (!passwordFile.isFile) {
+                val tmpPassword = File(passwordFile.path + ".tmp").apply { writeText(password) }
+                if (!tmpPassword.renameTo(passwordFile)) {
+                    tmp.delete()
+                    throw IOException("Could not save the signing key")
+                }
+            }
+            if (!tmp.renameTo(keystore)) {
+                tmp.delete()
+                throw IOException("Could not save the signing key")
+            }
+            val saved = SigningKey(keystore, password, alias)
+            if (!saved.certificate().encoded.contentEquals(key.certificates.first().encoded)) {
+                throw IOException("The restored signing key could not be read back")
+            }
+            return saved
+        }
+
         /**
          * Loads the key from [keystore], or creates both files if the keystore doesn't exist. The
          * password sits next to the keystore in app-private storage: it only satisfies the keystore
