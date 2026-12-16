@@ -326,7 +326,9 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `plugins.setEnabled(id, false)` and `setError`. Flux: the guard patches the real dispatcher's
   `subscribe`/`unsubscribe` (before-hooks; the plugin's handler is swapped for a containing wrapper,
   which `unsubscribe` maps back) and `addInterceptor` (after-hook), owner `vendetta guard`, never
-  undone; a call counts for the current run unless a module factory is running
+  undone. The dispatcher is looked up only among started modules (Fushicho's own finder, never
+  forcing); when it isn't there yet, a `metro.waitFor` installs the hooks once Discord (or a
+  plugin's finder) starts it. A call counts for the current run unless a module factory is running
   (`MetroDefined.busy()`). Timers: the per-run `setTimeout`/`setInterval`/`clear*` passed as the
   wrapper's extra parameters, tracked in sets, callbacks contained. Globals: own data properties
   of the global object are snapshotted before the factory and compared after `onLoad`'s

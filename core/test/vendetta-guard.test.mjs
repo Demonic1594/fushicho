@@ -94,7 +94,7 @@ async function startWith(files, fs = {}, options = {}) {
   Object.assign(w.T.fs, fs);
   if (options.before) options.before(w);
   for (const [name, text] of Object.entries(files)) w.run(text, name);
-  w.boot({ extraModules: MODULES });
+  w.boot({ extraModules: options.modules || MODULES });
   await pump(w);
   return w;
 }
@@ -331,6 +331,31 @@ test("leaks: Flux subscriptions and interceptors, timers and replaced globals ar
   assert.equal(w.context.vdExisting, "orig", "the global it replaced is put back");
   assert.ok(w.hasLog(/Leaky stopped after \d+ s; Fushicho undid what it left: 1 patch, 3 Flux subscriptions, 2 timers, 1 global; 2 callback errors/),
     w.logs().filter((l) => /Leaky stopped/.test(l)).join("\n"));
+});
+
+test("a FluxDispatcher Discord starts only after the plugin started is still followed", async () => {
+  const dispatcher = MODULES.find((m) => m.id === 210);
+  const modules = MODULES.filter((m) => m.id !== 210 && m.id !== 211).concat([{ id: 900, code: dispatcher.code }]);
+  // Finders don't start modules here, so the dispatcher isn't there when the plugin starts.
+  const config = { ...DEFAULT_NATIVE.config, plugins: { disabled: [], settings: { _vendetta: { forceModuleLoading: false } } } };
+  const code = `({ onLoad: function () {
+    setTimeout(function () {
+      vendetta.metro.findByProps("dispatch", "subscribe").subscribe("VD_EVT", function () { __test.lateHeard = (__test.lateHeard || 0) + 1; });
+    }, 1000);
+  } })`;
+  const { file, text } = await install(code, "Late", "late");
+  const w = await startWith({ [file]: text }, {}, { modules, native: { ...DEFAULT_NATIVE, config } });
+  assert.equal(one(w).running, true, one(w).error);
+  assert.ok(w.hasLog(/FluxDispatcher not started yet; Flux subscriptions are followed once it is/));
+  w.run(`__r(900)`); // Discord starts it
+  w.tick(1000);
+  await w.settle();
+  w.run(`__r(900).dispatch({ type: "VD_EVT" })`);
+  assert.equal(w.T.lateHeard, 1);
+  w.fushicho.plugins.setEnabled(one(w).id, false);
+  await pump(w, 2);
+  w.run(`__r(900).dispatch({ type: "VD_EVT" })`);
+  assert.equal(w.T.lateHeard, 1, "its subscription was removed");
 });
 
 test("a plugin that unsubscribes itself with its own handler leaves nothing to clean up", async () => {

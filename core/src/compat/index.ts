@@ -431,7 +431,14 @@ export function createCompat(deps: CompatDeps) {
     log: log,
     initialising: function () { return typeof deps.defined.busy === "function" ? deps.defined.busy() : false; },
     moduleCount: function () { return deps.metro.moduleCount; },
-    flux: function () { return commonParts.common.FluxDispatcher; },
+    // Only among modules Discord already started: the guard never forces modules to load.
+    flux: function () {
+      const m = deps.metro;
+      return m.find(m.filters.byProps("_interceptors", "dispatch")) || m.find(m.filters.byProps("dispatch", "subscribe", "unsubscribe", "register")) || null;
+    },
+    onFlux: function (callback) {
+      deps.metro.waitFor(deps.metro.filters.byProps("dispatch", "subscribe", "unsubscribe", "register"), callback);
+    },
     patcher: deps.guardPatcher || { before: noTrack, after: noTrack, instead: noTrack },
     trip: function (id, message) { turnOff(id, message); },
     noteError: deps.noteHookError,

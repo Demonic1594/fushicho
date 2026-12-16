@@ -52,8 +52,10 @@ export interface GuardHost {
   initialising(): boolean;
   /** How many Discord modules have been initialised so far. */
   moduleCount(): number;
-  /** Discord's FluxDispatcher, or null. */
+  /** Discord's FluxDispatcher among the modules Discord started, or null. */
   flux(): any;
+  /** Calls back once Discord's FluxDispatcher starts (when flux() found none). */
+  onFlux?(callback: (flux: any) => void): void;
   /** Fushicho's patcher for the guard's own patches (never undone). */
   patcher: Patcher;
   /** Stops the plugin, turns it off and shows `message` on its page. */
@@ -147,20 +149,33 @@ export function createGuard(host: GuardHost) {
   // Flux tracking: patched on the real dispatcher once, so patches other
   // plugins make on its methods still reach Discord's own object.
   let fluxState: "unknown" | "on" | "missing" = "unknown";
+  let fluxMissingLogged = false;
   let fluxObj: any = null;
   const fluxOwners = new Set<Run>();
 
-  function installFlux(): void {
+  function installFlux(given?: any): void {
     if (fluxState !== "unknown") return;
-    let flux: any;
-    try {
-      flux = host.flux();
-    } catch (_) {
-      flux = null;
+    let flux: any = given;
+    if (!flux) {
+      try {
+        flux = host.flux();
+      } catch (_) {
+        flux = null;
+      }
     }
     if (!flux || typeof flux.subscribe !== "function" || typeof flux.unsubscribe !== "function") {
-      fluxState = "missing";
-      log.info("vendetta: FluxDispatcher not found; Flux subscriptions a plugin leaves behind can't be removed when it stops");
+      // Discord may not have started it yet: follow it from the moment it does (a plugin's finder may start it).
+      if (!fluxMissingLogged) {
+        log.info("vendetta: FluxDispatcher not started yet; Flux subscriptions are followed once it is");
+        if (host.onFlux) {
+          try {
+            host.onFlux(function (f: any) { installFlux(f); });
+          } catch (_) {
+            /* looked for again at the next start */
+          }
+        }
+      }
+      fluxMissingLogged = true;
       return;
     }
     fluxObj = flux;
