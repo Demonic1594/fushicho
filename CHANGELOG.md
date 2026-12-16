@@ -180,6 +180,9 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - Vendetta plugins: Discord message and channel links (FirstMessage and the
   like) open the channel and jump to the message inside Discord, instead of
   going to the browser; every link opened is logged with what was tried.
+- Vendetta plugins that patch `common.url.openURL` or `openDeeplink` no longer
+  make every link open loop until Discord's stack runs out, and a Discord
+  build whose link module is frozen no longer throws when a plugin opens a link.
 - Vendetta plugins: each slash command run is logged (channel and result), and
   a command that fails shows a toast with the reason.
 - Vendetta plugins: module lookups look through what Discord already loaded

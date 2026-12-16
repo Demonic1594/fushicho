@@ -245,12 +245,12 @@ export function createLinks(deps: LinksDeps) {
     return opened;
   }
 
-  /** The real handler's function `name` (or React Native's Linking), called with `args`; never throws. */
-  function viaReal(name: string | null, u: string, args: IArguments | any[]): any {
-    if (real && name && fn(real, name)) {
+  /** Discord's function `f` (or React Native's Linking when there is none), called with `args`; never throws. */
+  function viaReal(name: string, f: ((...a: any[]) => any) | null, u: string, args: IArguments | any[]): any {
+    if (f) {
       try {
         log.info("vendetta: link " + shorten(u) + ": handing to Discord's " + name);
-        return real[name].apply(real, args);
+        return f.apply(real, args as any);
       } catch (e) {
         log.warn("vendetta: Discord's " + name + " failed for " + shorten(u) + ":", e);
       }
@@ -263,12 +263,12 @@ export function createLinks(deps: LinksDeps) {
    * Discord can't claim discord.com links from Android (its signature no
    * longer matches the site's app-link record), so handing them to Android
    * opens the browser. Then Discord's content-link handler, then Discord's
-   * own handler, then Android.
+   * own function `f` (named `name`), then Android.
    */
-  function open(u: unknown, viaName: string | null, args: IArguments | any[]): any {
+  function open(u: unknown, name: string, f: ((...a: any[]) => any) | null, args: IArguments | any[]): any {
     const s = typeof u === "string" ? u : String(u);
     const link = parseChannelLink(s);
-    if (!link) return viaReal(viaName, s, args);
+    if (!link) return viaReal(name, f, s, args);
     if (navigate(link)) return Promise.resolve(true);
     const handle = contentLinking();
     if (handle) {
@@ -280,7 +280,7 @@ export function createLinks(deps: LinksDeps) {
         log.warn("vendetta: Discord's content-link handler failed for " + link.path + ":", e);
       }
     }
-    return viaReal(viaName, s, args);
+    return viaReal(name, f, s, args);
   }
 
   function external(u: string): any {
@@ -293,30 +293,108 @@ export function createLinks(deps: LinksDeps) {
     return L.openURL(u);
   }
 
+  /** Fushicho's own functions, for when Discord's handler isn't found. */
+  function makeFallback(): any {
+    const openDeeplink = function (u: unknown) { return open(u, "openDeeplink", null, arguments); };
+    const openURL = function (u: unknown) { return open(u, "openURL", null, arguments); };
+    return Object.freeze({
+      openURL: openURL,
+      openDeeplink: openDeeplink,
+      openDeepLink: openDeeplink,
+      handleSupportedURL: openURL,
+      handleMessageLinking: openURL,
+      fushichoFallback: true,
+    });
+  }
+
+  /**
+   * A view of Discord's handler whose openURL and openDeeplink (and the other
+   * names plugins call) open Discord links inside Discord first.
+   *
+   * Reading one of those gives a router over the function Discord's module
+   * holds there now (or over the function it named otherwise). A plugin that
+   * patches it through the view writes Discord's module, so Discord's own
+   * calls see the patch; the patch's original is that router, which calls
+   * the function that was there before the patch, never the patch again.
+   * Reading it back gives the patch itself, and writing a router back
+   * (unpatch) puts Discord's function back. The view's target is an empty
+   * object, so a frozen module breaks no Proxy rule.
+   */
   function makeView(): any {
     const target = real;
-    const deeplink = target ? firstFn(target, DEEPLINK_NAMES) : null;
-    const urlName = target ? firstFn(target, URL_NAMES) : null;
-    const openDeeplink = function (u: unknown) { return open(u, deeplink, arguments); };
-    // No openURL of Discord's: other links go to Android, as Discord's openURL would send them.
-    const openURL = function (u: unknown) { return open(u, urlName, arguments); };
-    if (!target) {
-      return Object.freeze({
-        openURL: openURL,
-        openDeeplink: openDeeplink,
-        openDeepLink: openDeeplink,
-        handleSupportedURL: openURL,
-        handleMessageLinking: openURL,
-        fushichoFallback: true,
-      });
+    const deeplinkName = firstFn(target, DEEPLINK_NAMES);
+    const urlName = firstFn(target, URL_NAMES);
+    const routers = new WeakMap<object, any>(); // Discord's function -> its router
+    const behind = new WeakMap<object, any>(); // router -> Discord's function
+    const written = new WeakMap<object, true>(); // functions a plugin wrote through the view
+    let noneRouter: any = null; // for a name with no function of Discord's: Android
+    function routerFor(name: string, f: any): any {
+      if (typeof f !== "function") {
+        if (!noneRouter) noneRouter = function (u: unknown) { return open(u, name, null, arguments); };
+        return noneRouter;
+      }
+      let r = routers.get(f);
+      if (!r) {
+        r = function (u: unknown) { return open(u, name, f, arguments); };
+        routers.set(f, r);
+        behind.set(r, f);
+      }
+      return r;
     }
-    return new Proxy(target, {
-      get: function (t, p) {
-        if (p === "openDeeplink" || p === "openDeepLink") return openDeeplink;
-        if (p === "openURL" || p === "handleSupportedURL") return openURL;
-        if (p === "handleMessageLinking" && !fn(t, "handleMessageLinking")) return openURL;
-        return Reflect.get(t, p);
+    // The name of Discord's function a property of the view stands for; null for one it passes through.
+    function standsFor(p: PropertyKey): string | null {
+      if (p === "openDeeplink" || p === "openDeepLink") return fn(target, p) ? p : deeplinkName || p;
+      // No openURL of Discord's: a router with no function behind it sends other links to Android.
+      if (p === "openURL") return fn(target, p) ? p : urlName || p;
+      if (p === "handleSupportedURL" || p === "handleMessageLinking") return fn(target, p) ? null : urlName || "openURL";
+      return null;
+    }
+    function read(p: PropertyKey): any {
+      const name = standsFor(p);
+      if (name === null) return Reflect.get(target, p);
+      let cur: any;
+      try {
+        cur = target[p as any];
+      } catch (_) {
+        cur = undefined;
+      }
+      if (typeof cur === "function" && (written.has(cur) || behind.has(cur))) return cur;
+      const f = typeof cur === "function" ? cur : name !== p ? fn(target, name) : null;
+      return routerFor(typeof cur === "function" ? String(p) : name, f);
+    }
+    function incoming(p: PropertyKey, v: any): any {
+      if (typeof v !== "function" || standsFor(p) === null) return v;
+      const f = behind.get(v);
+      if (f) return f;
+      if (v !== noneRouter) written.set(v, true);
+      return v;
+    }
+    return new Proxy({}, {
+      get: function (_t, p) { return read(p); },
+      set: function (_t, p, v) { return Reflect.set(target, p, incoming(p, v)); },
+      has: function (_t, p) { return Reflect.has(target, p) || standsFor(p) !== null; },
+      // Names the view adds (openDeeplink over a handleDeepLink, say) aren't own keys: a patch
+      // on one is written to Discord's module and its unpatch deletes it again.
+      ownKeys: function () { return Reflect.ownKeys(target); },
+      getOwnPropertyDescriptor: function (_t, p) {
+        const d = Reflect.getOwnPropertyDescriptor(target, p);
+        if (!d) return undefined;
+        const isData = "value" in d;
+        return {
+          value: standsFor(p) !== null ? read(p) : isData ? d.value : Reflect.get(target, p),
+          writable: isData ? !!d.writable : typeof d.set === "function",
+          enumerable: !!d.enumerable,
+          configurable: true,
+        };
       },
+      defineProperty: function (_t, p, d) {
+        const copy: any = {};
+        Object.keys(d).forEach(function (k) { copy[k] = (d as any)[k]; });
+        if ("value" in copy) copy.value = incoming(p, copy.value);
+        return Reflect.defineProperty(target, p, copy);
+      },
+      deleteProperty: function (_t, p) { return Reflect.deleteProperty(target, p); },
+      getPrototypeOf: function () { return Reflect.getPrototypeOf(target); },
     });
   }
 
@@ -326,7 +404,7 @@ export function createLinks(deps: LinksDeps) {
       // Not found yet: Discord's handler may load later, so look again next time.
       real = findReal();
       if (!real) {
-        if (!fallback) fallback = makeView();
+        if (!fallback) fallback = makeFallback();
         return fallback;
       }
     }

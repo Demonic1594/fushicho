@@ -1024,6 +1024,44 @@ test("links: Discord's own handler opens other links, and Discord links when not
   assert.ok(b.w.hasLog(/common.url uses Discord's link handler \(props handleDeepLink/));
 });
 
+test("links: a plugin patch on common.url.openURL reaches Discord's own calls without recursing, and unpatches cleanly", async () => {
+  const classic = { id: 412, code: `module.exports = { openURL: function (u) { (__test.real = __test.real || []).push(["url", u]); }, openDeeplink: function (u) { (__test.real = __test.real || []).push(["deep", u]); } };` };
+  const { w, m } = await sharedMetro({ extraModules: [CATCH_ALL, classic, ROUTER, JUMP] });
+  const url = m.common.url;
+  const discord = w.run(`__r(412)`);
+  const realURL = discord.openURL;
+  const vdp = w.context.__vd.patcher;
+  const seen = [];
+  const u1 = vdp.before("openURL", url, (args) => { seen.push(args[0]); });
+  const u2 = vdp.after("openDeeplink", url, () => { seen.push("deep after"); });
+  assert.equal(url.openURL, discord.openURL, "the patch reads back through the view");
+  discord.openURL("https://example.org/a");
+  url.openURL("https://example.org/b");
+  url.openURL("https://discord.com/channels/1/2/3");
+  url.openDeeplink("discord://app/settings");
+  assert.deepEqual(seen, ["https://example.org/a", "https://example.org/b", "https://discord.com/channels/1/2/3", "deep after"]);
+  assert.deepEqual(plain(w.T.real), [["url", "https://example.org/a"], ["url", "https://example.org/b"], ["deep", "discord://app/settings"]]);
+  assert.deepEqual(plain(w.T.nav), [["guild", "1", "2", null], ["jump", "2", "3", true]], "Discord links still open inside Discord");
+  u1();
+  u2();
+  assert.equal(discord.openURL, realURL, "Discord's function is back");
+  url.openURL("https://example.org/c");
+  assert.equal(seen.length, 4);
+  assert.deepEqual(plain(w.T.real).slice(-1), [["url", "https://example.org/c"]]);
+});
+
+test("links: a frozen link handler module still gets the plugin view (no Proxy invariant error)", async () => {
+  const frozen = { id: 412, code: `module.exports = Object.freeze({ openURL: function (u) { (__test.real = __test.real || []).push(["url", u]); }, openDeeplink: function (u) { (__test.real = __test.real || []).push(["deep", u]); }, other: 1 });` };
+  const { w, m } = await sharedMetro({ extraModules: [frozen, ROUTER] });
+  const url = m.common.url;
+  url.openURL("https://example.org/");
+  url.openDeeplink("https://discord.com/channels/1/2");
+  assert.deepEqual(plain(w.T.real), [["url", "https://example.org/"]]);
+  assert.deepEqual(plain(w.T.nav), [["guild", "1", "2", null]]);
+  assert.equal(url.other, 1);
+  assert.ok(Object.keys(url).indexOf("openURL") !== -1);
+});
+
 // A plugin shaped like a "jump to the first message" command: Discord's HTTP client, a private
 // bot reply in DMs, a link sent as a message, or the link opened inside Discord.
 const FIRST_MESSAGE = `(function (exports, commands, metro, common) {

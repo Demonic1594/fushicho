@@ -456,6 +456,12 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   channel, message)` first for a server link, `transitionTo(path)` first for a DM link, then
   `jumpToMessage({ channelId, messageId, flash })` (the one used is logged once); every other link,
   and a Discord link when none of them is found, goes to React Native's `Linking.openURL`.
+  When Discord's handler is found, plugins get a view of it (a Proxy over an empty object, so a
+  frozen module breaks no Proxy rule): reading `openURL`/`openDeeplink` gives a router over the
+  function Discord's module holds there (Discord links inside Discord first, then that function). A
+  patch written through the view lands on Discord's module and reads back as itself; its original is
+  the router over the function it replaced, and writing a router back (unpatch) restores Discord's
+  function, so a plugin patch never calls itself again (the same scheme as the toast view).
 - **Commands** (`commands.ts`): what `execute` returns is sent with Discord's `sendMessage` only
   when it has text `content` (or embeds), with `tts`, `invalidEmojis` and
   `validNonShortcutEmojis` filled in; a message Discord already made (what `sendBotMessage` returns
