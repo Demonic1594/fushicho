@@ -581,7 +581,8 @@ Vendetta's, written for Fushicho:
 | `utils`: `findInTree`, `findInReactTree`, `safeFetch`, `unfreeze`, `without`; `constants` (URL patterns, `ESCAPE_REGEX`, `PROXY_PREFIX`, `BUNNY_PROXY_PREFIX`, `GITHUB`, `DISCORD_SERVER`) | Works. `HTTP_REGEX` and `HTTP_REGEX_MULTI` take, after the host, only letters, digits and `-()@:%_+.~#?&/=`, as Vendetta's do: a link inside `\|\|spoilers\|\|`, `<no embed>`, quotes or `[brackets]` is found without them. |
 | `metro.common.i18n` | Discord's old i18n module when it has one (a module with `Messages` and `getLocale`; another module that only has a `Messages` object isn't taken for it); otherwise `Messages.KEY` is read from Discord's newer intl messages, and an unknown key reads as the key itself (never throws). `getLocale()` gives Discord's locale. |
 | `metro.findByProps` for names Discord renamed | `ActionSheetTitleHeader` and the other old action sheet names give Discord's current action sheet parts under the old names; `KeyboardAwareScrollView` gives the module that has it with its keyboard helpers. |
-| `commands.registerCommand` | Works for simple commands added to Discord's built-in list; removed on stop. A returned `{ content }` is sent as a message in that channel; a private reply made with Discord's `sendBotMessage` is not sent again. |
+| `commands.registerCommand` | Works for simple commands added to Discord's built-in list; removed on stop. A returned `{ content }` is sent as a message in that channel; a private reply made with Discord's `sendBotMessage` is not sent again. When Discord's command list can't be found, the log says so and the rest of the plugin still runs. |
+| The global `bunny` (also `window.bunny`): `metro` (the finders above, `findByFilePath`, `findByFilePathLazy`, `factories.createFilterDefinition`, `factories.createSimpleFilter`, `lazy.createLazyModule`, `common.components`), `api.patcher` (with `.await`), `api.react.jsx.onJsxCreate` and `deleteJsxCreate`, `api.commands`, `api.assets`, `ui`, `utils` (with `lazy.proxyLazy` and `lazy.lazyDestructure`) | Works: the parts of Bunny's library that published plugins use, on top of Fushicho's own. Read it while your code runs (at the top, in `onLoad` or in a patch), so your patches are undone when the plugin stops. `fonts` and `themes` are there but empty, and `selectTheme` says themes aren't supported. Any other member is `undefined`, and the log names it once. |
 | `logger`, `debug.getDebugInfo`, `loader.identity`, `version` | Works (`loader.identity.type` is `"fushicho"`). `getDebugInfo()` has the fields plugins read: `vendetta`, `discord`, `react`, `hermes`, `os` and `device`. |
 | `settings`, `loader.config` | Have Vendetta's defaults (`debuggerUrl`, `developerSettings`, `safeMode`, `customLoadUrl` and so on). Changes last until Discord restarts and change nothing in Fushicho; the log says so once. |
 | `window.__vendetta_loader`, `window.__vendetta_theme`, `window.__vendetta_syscolors` | Set once a Vendetta plugin starts, and only when nothing else has set them. `__vendetta_syscolors` (Android's system colours, for Material You themes) exists only when Fushicho's loader passes them. `__vendetta_theme` is `null`. |
@@ -597,10 +598,11 @@ What each fallback chose is written to the log once, with a line that starts
 357's own module names are not verified on a device yet, so a fallback may be
 used where Discord's module would have been found.
 
-Plugins that reach into a particular mod's internals (Bunny's or Revenge's own
-APIs, `window.bunny`, their settings screens) won't work, and a plugin that
-needs a Discord module that moved in your Discord version fails like it would
-in any mod. Its error shows on its page and in the log; Discord keeps running.
+Plugins that reach into a particular mod's internals (its settings screens, its
+theme or font engine, parts of `bunny` not listed above) won't work, and a
+plugin that needs a Discord module that moved in your Discord version fails like
+it would in any mod. Its error shows on its page, and in the log with the
+plugin's own call stack; Discord keeps running.
 
 ### Safety model
 

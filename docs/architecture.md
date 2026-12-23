@@ -582,6 +582,10 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   patch written through the view lands on Discord's module and reads back as itself; its original is
   the router over the function it replaced, and writing a router back (unpatch) restores Discord's
   function, so a plugin patch never calls itself again (the same scheme as the toast view).
+- **`bunny`** (`bunny.ts`): a getter on the global, set at the first Vendetta plugin start unless one is there. It gives
+  the running plugin's own object (`currentRun()`), built from that plugin's `vendetta` when first read, so patches made
+  through it are the plugin's; outside any plugin's code it gives one built from the shared `vendetta`. Finding by file
+  path is an ordinary (cached) find whose filter compares a module with the exports `metro.ts` has for that path.
 - **Commands** (`commands.ts`): what `execute` returns is sent with Discord's `sendMessage` only
   when it has text `content` (or embeds), with `tts`, `invalidEmojis` and
   `validNonShortcutEmojis` filled in; a message Discord already made (what `sendBotMessage` returns

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { IDS } from "./helpers/bundle.mjs";
 import { createWorld, DEFAULT_NATIVE, labelsOf, mount, textsOf } from "./helpers/harness.mjs";
+import { installed, pump as pumpWorld } from "./helpers/vendetta.mjs";
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const sha = (s) => createHash("sha256").update(s).digest("hex");
@@ -629,4 +630,23 @@ test("the shared vendetta.patcher (no plugin) contains failures too, and never s
   p.after("f", obj, () => { throw new Error("console boom"); });
   for (let i = 0; i < 10; i++) assert.equal(obj.f(2), 4);
   assert.equal(countLogs(w, /shared vendetta\.patcher failed/), 1);
+});
+
+test("a plugin that fails to start is logged with its own call stack, not only Fushicho's", async () => {
+  const cases = {
+    "its code": `(function () { function brokenHelper() { return undefined.boom; } brokenHelper(); return {}; })()`,
+    "onLoad": `(function () { function brokenHelper() { return undefined.boom; } return { onLoad: function () { brokenHelper(); } }; })()`,
+    "async onLoad": `(function () { function brokenHelper() { return undefined.boom; } return { onLoad: function () { return Promise.resolve().then(brokenHelper); } }; })()`,
+  };
+  for (const [where, code] of Object.entries(cases)) {
+    const plugin = await installed(code);
+    const w = createWorld().loadCore();
+    w.run(plugin.text, plugin.file);
+    w.boot({});
+    await pumpWorld(w);
+    const line = w.T.logs.map((l) => l.text).find((t) => /failed to start/.test(t));
+    assert.ok(line, where);
+    assert.match(line, /failed to start: Error: (the plugin's code failed to run|onLoad failed): /, where);
+    assert.match(line, /brokenHelper/, where + ": " + line);
+  }
 });

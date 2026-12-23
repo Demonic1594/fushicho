@@ -74,7 +74,16 @@ export function createCommands(eager: Eager, patcher: Patcher, log: Logger, noti
     if (typeof command.name !== "string" || !command.name) throw new TypeError("registerCommand: the command needs a name");
     if (typeof command.execute !== "function") throw new TypeError("registerCommand: command " + command.name + " needs an execute function");
     const mod = commandsModule();
-    if (!mod || typeof mod.getBuiltInCommands !== "function") throw new Error("registerCommand: Discord's command list was not found in this version");
+    if (!mod || typeof mod.getBuiltInCommands !== "function") {
+      // Not an error for the plugin: most do more than their command.
+      log.warn("vendetta: command /" + command.name + " isn't available: Discord's command list was not found in this version");
+      let undone = false;
+      return function () {
+        if (undone) return false;
+        undone = true;
+        return true;
+      };
+    }
 
     command.id = String(-(900000 + nextId++));
     if (command.applicationId === undefined) command.applicationId = "-1";

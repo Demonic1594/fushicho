@@ -8,12 +8,13 @@ import type { Kit } from "../ui/kit";
 import { errorMessage, later } from "../util";
 import { createCommands } from "./commands";
 import { createCommon } from "./common";
+import { createBunny } from "./bunny";
 import { createEager, vdFilters } from "./eager";
 import {
   checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, PLUGIN_ID_PREFIX, STORAGE_DIR, versionOf,
   type Candidate, type FetchText, type VdMeta,
 } from "./install";
-import { createGuard, sharedGuard, type PluginRun, type RunHealth } from "./guard";
+import { createGuard, currentRun, sharedGuard, type PluginRun, type RunHealth } from "./guard";
 import { createVdPatcher } from "./patcher";
 import { createPluginRequests } from "./requests";
 import { createVdScreens } from "./screens";
@@ -470,7 +471,36 @@ export function createCompat(deps: CompatDeps) {
     set("React", commonParts.React());
     set("ReactNative", commonParts.ReactNative());
     set("vendetta", sharedObject());
+    if (G.bunny === undefined) {
+      try {
+        // The plugin's own while its code runs, so what it patches is undone with it.
+        Object.defineProperty(G, "bunny", {
+          configurable: true,
+          enumerable: false,
+          get: function () {
+            const run = currentRun();
+            return bunnyOf(run && vendettaOf.get(run) || sharedObject());
+          },
+          set: function (value: unknown) { Object.defineProperty(G, "bunny", { value: value, writable: true, configurable: true, enumerable: false }); },
+        });
+      } catch (_) {
+        /* leave it */
+      }
+    }
     installLoaderGlobals(identity, sysColors, log);
+  }
+
+  // Each `vendetta` object's `bunny`, made when a plugin first reads it.
+  const vendettaOf = new WeakMap<object, any>(); // a plugin's run -> its vendetta object
+  const bunnies = new WeakMap<object, any>();
+  const bunnyFor = createBunny({ eager: eager, log: log, byPath: deps.metro.findByPath });
+  function bunnyOf(vendetta: any): any {
+    let b = bunnies.get(vendetta);
+    if (!b) {
+      b = bunnyFor(vendetta);
+      bunnies.set(vendetta, b);
+    }
+    return b;
   }
 
   let sharedFrozen: any = null;
@@ -497,6 +527,7 @@ export function createCompat(deps: CompatDeps) {
       log: plog.info, info: plog.info, warn: plog.warn, error: plog.error,
       verbose: plog.debug, trace: plog.debug, time: plog.debug,
     });
+    vendettaOf.set(run, o);
     return Object.freeze(o);
   }
 
@@ -552,6 +583,19 @@ export function createCompat(deps: CompatDeps) {
     log: log,
     available: function () { return bridge.available; },
   });
+
+  /** "what: e's message" as an Error with e's own call stack, so the log shows where in the plugin it happened. */
+  function failure(what: string, e: unknown): Error {
+    const err = new Error(what + ": " + describe(e));
+    try {
+      const stack = String((e as Error).stack || "");
+      const frames = stack.search(/^\s+at /m);
+      if (frames !== -1) err.stack = "Error: " + err.message + "\n" + stack.slice(frames).replace(/^\n/, "");
+    } catch (_) {
+      /* Fushicho's own stack, then */
+    }
+    return err;
+  }
 
   function describe(e: unknown): string {
     const m = errorMessage(e);
@@ -742,7 +786,7 @@ export function createCompat(deps: CompatDeps) {
       });
     } catch (e) {
       run.diffGlobals();
-      throw new Error("the plugin's code failed to run: " + describe(e));
+      throw failure("the plugin's code failed to run", e);
     }
     d.instance = instance;
     if (typeof instance.onLoad !== "function" && typeof instance.settings !== "function") {
@@ -759,7 +803,7 @@ export function createCompat(deps: CompatDeps) {
       loaded = typeof instance.onLoad === "function" ? run.call(function () { return instance.onLoad(); }) : undefined;
     } catch (e) {
       run.diffGlobals();
-      throw new Error("onLoad failed: " + describe(e));
+      throw failure("onLoad failed", e);
     }
     run.diffGlobals();
     const done = function () {
@@ -793,7 +837,7 @@ export function createCompat(deps: CompatDeps) {
         if (!settled) {
           settled = true;
           cancel();
-          reject(new Error("onLoad failed: " + describe(e)));
+          reject(failure("onLoad failed", e));
           return;
         }
         // Too late for the start: stop it now, with the reason on its page.

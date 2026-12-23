@@ -12,6 +12,13 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- **Many more Vendetta, Bunny, Revenge and Kettu plugins start.** Newer ones also
+  use a global named `bunny`, which Fushicho didn't have; it now has the parts
+  that published plugins use. Tried with every plugin in the public list at
+  plugins-list.pages.dev that isn't marked broken there, in Discord's engine
+  with a stand-in for Discord: 96 of 116 started before, 111 now, and the other
+  5 stop on things the stand-in lacks. Starting there doesn't prove that a
+  plugin does its job in the real Discord.
 - **Start Fushicho precompiled** (on by default): the loader now carries
   Fushicho's core compiled for Discord's JavaScript engine, so Discord doesn't
   compile 350 KB of it at every start. In the same engine on a PC, loading the
@@ -273,6 +280,10 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- A plugin that adds a slash command no longer fails to start when Discord's
+  command list can't be found: it only goes without its command.
+- When a Vendetta plugin fails to start, the log now shows where in the plugin it
+  happened. It showed a place inside Fushicho before.
 - **The manager now notices a new build of the same version.** Development builds
   all say 0.1.0, so after installing a new manager over the old one it said
   "Nothing to update" and the old Fushicho stayed inside Discord. It now
