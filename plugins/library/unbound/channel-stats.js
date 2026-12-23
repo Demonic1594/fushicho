@@ -11,8 +11,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
     d.addCommand({
       name: "channelstats", description: "Who writes most here, and when",
       run(args, at) {
-        const store = d.store("MessageStore");
-        const messages = (store && store.getMessages(at.channelId)._array) || [];
+        const messages = d.loaded(at.channelId);
         if (!messages.length) return { local: "There are no messages loaded here." };
         const people = {};
         const names = {};

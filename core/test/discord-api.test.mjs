@@ -280,3 +280,24 @@ test("addCommand returns a function that takes the command away; roles by id", a
   await late.settle();
   assert.equal(late.run(`(function(){ return fushicho.metro.findByProps("getBuiltInCommands").getBuiltInCommands(1).length; })()`), 1);
 });
+
+test("rows: colorName, spoilerMedia and revealSpoilers, forwarded messages included", async () => {
+  const w = await discordWorld({ plugin() {} });
+  const d = w.api.discord;
+  const row = w.row({ content: "x" }).message;
+  d.colorName(row, "#00ff00");
+  assert.equal(row.roleColor, d.color("#00ff00"));
+  assert.equal(row.usernameColor, row.roleColor);
+  const media = () => w.run(`({ attachments: [{ url: "a" }], embeds: [{ image: { url: "b" } }, { title: "text only" }], messageSnapshots: [{ message: { attachments: [{ url: "c" }], embeds: [] } }],
+    content: [{ type: "strong", content: [{ type: "spoiler", content: [{ type: "text", content: "secret" }] }] }] })`);
+  const m = media();
+  d.spoilerMedia(m);
+  assert.equal(m.attachments[0].isSpoiler, true);
+  assert.ok(m.attachments[0].spoiler && m.embeds[0].spoiler && m.messageSnapshots[0].message.attachments[0].spoiler);
+  assert.equal(m.embeds[1].spoiler, undefined);
+  d.revealSpoilers(m);
+  assert.equal(JSON.stringify(m.content).includes("spoiler"), false);
+  assert.equal(textOf(m.content), "secret");
+  assert.equal(m.attachments[0].isSpoiler, false);
+  assert.ok(!m.attachments[0].spoiler && !m.embeds[0].spoiler && !m.messageSnapshots[0].message.attachments[0].spoiler);
+});

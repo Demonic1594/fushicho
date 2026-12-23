@@ -16,9 +16,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
       const fix = read(message.content.trim());
       if (!fix) return undefined;
       const me = d.me();
-      const store = d.store("MessageStore");
-      const loaded = (store && store.getMessages(channelId)._array) || [];
-      const last = loaded.filter((m) => me && m.author.id === me.id && m.content).pop();
+      const last = d.loaded(channelId).filter((m) => me && m.author.id === me.id && m.content).pop();
       if (!last) {
         api.ui.toast("There is no message of yours to correct here");
         return "taken";

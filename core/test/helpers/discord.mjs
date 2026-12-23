@@ -68,7 +68,7 @@ export const DISCORD_MODULES = [
   { id: 5005, code: store("GuildStore", `P.getGuild = function (id) { return D.guilds[id]; }; P.getGuilds = function () { return D.guilds; };`) },
   { id: 5006, code: store("SelectedChannelStore", `P.getChannelId = function () { return D.channelId; };`) },
   { id: 5007, code: store("SelectedGuildStore", `P.getGuildId = function () { return D.guildId; };`) },
-  { id: 5008, code: store("RelationshipStore", `P.isBlocked = function (id) { return !!D.blocked[id]; }; P.isIgnored = function (id) { return !!D.ignored[id]; }; P.isFriend = function (id) { return !!D.friends[id]; }; P.getSince = function (id) { return D.friends[id]; }; P.getFriendIDs = function () { return Object.keys(D.friends); }; P.getPendingCount = function () { return 3; };`) },
+  { id: 5008, code: store("RelationshipStore", `P.isBlocked = function (id) { return !!D.blocked[id]; }; P.isIgnored = function (id) { return !!D.ignored[id]; }; P.isFriend = function (id) { return !!D.friends[id]; }; P.getSince = function (id) { return D.friends[id]; }; P.getFriendIDs = function () { return Object.keys(D.friends); }; P.getPendingCount = function () { return 3; }; P.getNickname = function (id) { return (D.friendNames || {})[id]; };`) },
   { id: 5009, code: store("GuildMemberStore", `P.getMember = function (g, u) { return D.members[g + ":" + u]; }; P.getMembers = function (g) { return Object.keys(D.members).filter(function (k) { return k.indexOf(g + ":") === 0; }).map(function (k) { return D.members[k]; }); }; P.getMemberIds = function (g) { return P.getMembers(g).map(function (m) { return m.userId; }); }; P.getNick = function (g, u) { var m = D.members[g + ":" + u]; return m && m.nick; };`) },
   { id: 5010, code: store("ReadStateStore", `P.hasUnread = function (id) { return !!D.unread[id]; }; P.lastMessageId = function (id) { return D.unread[id] || null; };`) },
   { id: 5011, code: store("GuildChannelStore", `P.getChannels = function (g) { return { SELECTABLE: Object.keys(D.channels).filter(function (k) { return D.channels[k].guild_id === g; }).map(function (k) { return { channel: D.channels[k] }; }), VOCAL: [] }; };`) },
@@ -87,9 +87,10 @@ export const DISCORD_MODULES = [
       if (data.rowType !== 1) return { rowType: data.rowType, text: data.text };
       var m = data.message;
       var text = data.renderContentOnly ? "" : m.content;
+      var ref = m.messageReference && D.messages[m.messageReference.message_id];
       return { rowType: 1, message: {
-        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.nick || m.author.globalName || m.author.username, usernameColor: -1, timestamp: "Today at 12:00", edited: m.editedTimestamp ? "(edited)" : undefined,
-        content: text ? [{ type: "text", content: text }] : [], embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; return o; }), reactions: (m.reactions || []).slice(), avatarURL: "https://cdn.discordapp.com/avatars/1/a_b.webp?size=40", state: "SENT",
+        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: "Today at 12:00", edited: m.editedTimestamp ? "(edited)" : undefined,
+        content: m.nodes || (text ? [{ type: "text", content: text }] : []), embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; return o; }), reactions: (m.reactions || []).slice(), avatarURL: "https://cdn.discordapp.com/avatars/1/a_b.webp?size=40", state: "SENT",
       } };
     };
     exports.default = RowManager;

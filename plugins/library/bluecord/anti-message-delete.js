@@ -1,0 +1,41 @@
+// Discord forgets the messages when it loads the channel again, and so does this.
+typeof fushicho === "object" && fushicho.plugins.register({
+  id: "bluecord-anti-message-delete",
+  name: "Anti message delete",
+  description: "Deleted messages stay in the chat, in a colour you pick.",
+  version: "1.0.0",
+  authors: ["Fushicho"],
+  origin: { client: "bluecord", plugin: "Anti Message Delete", by: ["Blue"], differs: "Deleted messages aren't saved to a file." },
+  settings: {
+    items: [
+      { type: "text", key: "color", title: "Colour of deleted messages", default: "#e00404", maxLength: 7 },
+    ],
+  },
+  start(api) {
+    const d = api.discord;
+    const MOST = 2000;
+    const deleted = new Map(); // message id -> channel id
+    function keep(channelId, id) {
+      const m = d.message(channelId, id);
+      if (!m || (m.flags & 64)) return false; // 64: an answer only this user sees
+      deleted.set(id, channelId);
+      if (deleted.size > MOST) deleted.delete(deleted.keys().next().value);
+      d.redraw(channelId, id);
+      return true;
+    }
+    d.intercept(["MESSAGE_DELETE", "MESSAGE_DELETE_BULK"], (event) => {
+      if (event.type === "MESSAGE_DELETE") return !keep(event.channelId, event.id);
+      event.ids = event.ids.filter((id) => !keep(event.channelId, id));
+      return event.ids.length > 0;
+    });
+    d.on("LOAD_MESSAGES_SUCCESS", (event) => {
+      if (event.isBefore || event.isAfter) return; // older or newer ones added to the same view
+      deleted.forEach((channelId, id) => { if (channelId === event.channelId) deleted.delete(id); });
+    });
+    d.onRow((row, message) => {
+      if (!deleted.has(message.id)) return;
+      const color = api.settings.get("color");
+      row.textColor = d.color(/^#[0-9a-f]{6}$/i.test(color) ? color : "#e00404");
+    });
+  },
+});

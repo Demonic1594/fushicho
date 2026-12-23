@@ -13,8 +13,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
       run(args, at) {
         const guild = at.channel && at.channel.guild_id && d.guild(at.channel.guild_id);
         if (!guild) return { local: "You only have nicknames in a server." };
-        const permissions = d.store("PermissionStore");
-        if (permissions && !permissions.can(BigInt(1 << 26), guild)) return { local: "You aren't allowed to change your nickname in this server." };
+        if (!d.can(1 << 26, guild)) return { local: "You aren't allowed to change your nickname in this server." };
         const nick = args.nickname || "";
         return d.http().patch({ url: "/guilds/" + guild.id + "/members/@me", body: { nick: nick } }).then(() => ({ local: nick ? "Your nickname here is now **" + nick + "**." : "Your nickname here is reset." }));
       },

@@ -227,6 +227,15 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     },
     member: function (guildId: string, userId: string) { return fromStore("GuildMemberStore", "getMember", [guildId, userId]); },
     message: function (channelId: string, id: string) { return fromStore("MessageStore", "getMessage", [channelId, id]); },
+    /** The messages of a channel that this phone has loaded, oldest first. */
+    loaded: function (channelId: string): any[] {
+      const list = fromStore("MessageStore", "getMessages", [channelId]);
+      return (list && list._array) || [];
+    },
+    /** Whether the user has a permission, given as its number (8192: manage messages), in a channel or server. */
+    can: function (permission: number, place: any): boolean {
+      return !!place && fromStore("PermissionStore", "can", [G.BigInt(permission), place]) === true;
+    },
     /** The open channel's id. */
     channelId: function () { return fromStore("SelectedChannelStore", "getChannelId", []); },
     guildId: function () { return fromStore("SelectedGuildStore", "getGuildId", []); },
@@ -334,6 +343,43 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   /** Colours the whole row, with a bar at its edge. `row` is the third argument of onRow's function. */
   function highlight(row: any, background: string, gutter: string): void {
     row.backgroundHighlight = Object.assign({}, row.backgroundHighlight, { backgroundColor: lookups.color(background), gutterColor: lookups.color(gutter) });
+  }
+  /** Colours the author's name. */
+  function colorName(row: any, hex: string): void {
+    const c = lookups.color(hex);
+    row.roleColor = row.usernameColor = row.colorString = c;
+    row.roleColors = null;
+  }
+  /** A row's own media and that of the messages forwarded in it. */
+  function eachMedia(row: any, fn: (holder: any) => void): void {
+    fn(row);
+    const forwarded = row.messageSnapshots || row.message_snapshots;
+    if (Array.isArray(forwarded)) forwarded.forEach(function (s) { if (s && s.message) fn(s.message); });
+  }
+  /** Covers a row's pictures, videos and files like spoilers. */
+  function spoilerMedia(row: any): void {
+    eachMedia(row, function (m) {
+      if (Array.isArray(m.attachments)) m.attachments = m.attachments.map(function (a: any) { return a.spoiler ? a : Object.assign({}, a, { isSpoiler: true, spoiler: "SPOILER" }); });
+      if (Array.isArray(m.embeds)) m.embeds = m.embeds.map(function (e: any) { return e.spoiler || !(e.image || e.images || e.thumbnail || e.video) ? e : Object.assign({}, e, { spoiler: "SPOILER" }); });
+    });
+  }
+  function revealNodes(nodes: any[], depth: number): any[] {
+    const out: any[] = [];
+    nodes.forEach(function (n) {
+      const inner = n && depth < 50 && Array.isArray(n.content) ? revealNodes(n.content, depth + 1) : null;
+      if (inner && n.type === "spoiler") out.push.apply(out, inner);
+      else out.push(inner ? Object.assign({}, n, { content: inner }) : n);
+    });
+    return out;
+  }
+  /** Uncovers the spoilers in a row's text, pictures and files. */
+  function revealSpoilers(row: any): void {
+    eachMedia(row, function (m) {
+      if (Array.isArray(m.content)) m.content = revealNodes(m.content, 0);
+      const open = function (x: any): any { return x.spoiler || x.isSpoiler ? Object.assign({}, x, { isSpoiler: false, spoiler: undefined }) : x; };
+      if (Array.isArray(m.attachments)) m.attachments = m.attachments.map(open);
+      if (Array.isArray(m.embeds)) m.embeds = m.embeds.map(open);
+    });
   }
   function addText(row: any, text: string, first?: boolean): void {
     const node = [{ type: "text", content: text }];
@@ -705,7 +751,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     return Object.freeze(Object.assign({}, lookups, {
       onSend: onSend, onEdit: onEdit, onReply: onReply, onUpload: onUpload,
       hold: hold, replace: replace,
-      onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText,
+      onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText, colorName: colorName, spoilerMedia: spoilerMedia, revealSpoilers: revealSpoilers,
       addMessageAction: addMessageAction, addCommand: addCommand,
       on: on, intercept: intercept, dropMessages: dropMessages, dispatch: dispatch, redraw: redraw,
       send: send, sayLocally: sayLocally,

@@ -27,8 +27,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
       name: "spell", description: "Put a word on a message as reactions",
       options: [{ name: "word", description: "Letters, numbers, ! and ?", required: true }],
       run(args, at) {
-        const store = d.store("MessageStore");
-        const loaded = (store && store.getMessages(at.channelId)._array) || [];
+        const loaded = d.loaded(at.channelId);
         const target = picked && picked.channelId === at.channelId ? d.message(picked.channelId, picked.id) : loaded[loaded.length - 1];
         if (!target) return { local: "Pick a message first: long-press it, then \"Spell a word on this\"." };
         const used = (target.reactions || []).map((r) => r.emoji && r.emoji.name);

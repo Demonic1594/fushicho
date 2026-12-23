@@ -146,3 +146,135 @@ test("translate: the translation takes the message's place until you tap again; 
   assert.deepEqual((await w.command("translate", { text: "Hello", to: "fr" })).local, ["Bonjour"]);
   assert.deepEqual((await w.command("translate", { text: "Hello", to: "fr", send: true })).sent, ["Bonjour"]);
 });
+
+test("hide-messages: a message leaves your screen only", async () => {
+  const w = await world("hide-messages");
+  await w.menu(w.message({}));
+  await w.press("Hide message");
+  assert.deepEqual(plain(w.D.dispatched.at(-1)), { type: "MESSAGE_DELETE", id: "500", channelId: "10" });
+  assert.equal(w.D.deleted.length, 0);
+});
+
+test("normalize-names: fancy letters become ordinary ones", async () => {
+  const w = await world("normalize-names");
+  const name = (o, nick) => o.row(o.message({ nick })).message.username;
+  assert.equal(name(w, "\u{1D4D0}\u{1D4ED}\u{1D4EA} \uFF21\u24B7"), "Ada AB");
+  assert.equal(name(w, "Jos\u00E9"), "Jos\u00E9");
+  assert.equal(name(w, "Z\u0337\u0322a\u0338l\u0335g\u0336o\u0334"), "Zalgo");
+  assert.equal(name(await world("normalize-names", { accents: true }), "Jos\u00E9"), "Jose");
+  assert.equal(name(w, "\u200B"), "\u200B", "a name isn't emptied");
+});
+
+test("highlight-own-messages: your messages stand out", async () => {
+  const w = await world("highlight-own-messages", { background: "#112233" });
+  assert.ok(w.row(w.message({ author: "100" })).backgroundHighlight);
+  assert.equal(w.row(w.message({ author: "200" })).backgroundHighlight, undefined);
+  const text = await world("highlight-own-messages", { background: "", text: "#00ff00" });
+  const row = text.row(text.message({ author: "100" }));
+  assert.equal(row.backgroundHighlight, undefined);
+  assert.equal(row.message.textColor, -16711936);
+  const bad = await world("highlight-own-messages", { background: "red" });
+  assert.equal(bad.row(bad.message({ author: "100" })).backgroundHighlight, undefined);
+});
+
+test("more-tags: webhook, owner, admin, staff and moderator", async () => {
+  const tag = async (m, setup, settings) => {
+    const w = await world("more-tags", settings);
+    if (setup) setup(w.D);
+    return w.row(w.message(m)).message.tagText;
+  };
+  const perms = (bits) => (D) => { D.guilds["1"].ownerId = "9"; D.guilds["1"].roles["77"].permissions = String(bits); };
+  assert.equal(await tag({ author: "200" }), "OWNER");
+  assert.equal(await tag({ author: "200" }, perms(8)), "ADMIN");
+  assert.equal(await tag({ author: "200" }, perms(32)), "STAFF");
+  assert.equal(await tag({ author: "200" }, perms(8192)), "MOD");
+  assert.equal(await tag({ author: "200" }, perms(1024)), undefined);
+  assert.equal(await tag({ author: "200" }, null, { owner: false }), undefined);
+  assert.equal(await tag({ author: { id: "900", username: "hook", bot: true }, webhookId: "900" }), "WEBHOOK");
+  assert.equal(await tag({ author: "200", channel_id: "30" }), "OWNER", "of the group");
+  assert.equal(await tag({ author: "200", channel_id: "20" }), undefined);
+});
+
+test("no-reactions, no-timestamps and message-timestamps", async () => {
+  const off = await world("no-reactions");
+  assert.equal(off.row(off.message({ reactions: [{ emoji: {} }] })).message.reactions.length, 0);
+  const none = await world("no-timestamps");
+  assert.equal(none.row(none.message({})).message.timestamp, "");
+  const own = await world("message-timestamps", { format: "DD.MM.YYYY HH:mm:ss" });
+  assert.equal(own.row(own.message({ timestamp: new Date(2024, 2, 5, 14, 7, 9) })).message.timestamp, "05.03.2024 14:07:09");
+});
+
+test("better-spoiler: pictures of the people and places listed start covered", async () => {
+  const covered = async (settings, m = {}) => {
+    const w = await world("better-spoiler", settings);
+    return w.row(w.message({ attachments: [{ url: "a" }], ...m })).message.attachments[0].isSpoiler === true;
+  };
+  assert.equal(await covered({}), false);
+  assert.equal(await covered({ users: "200" }), true);
+  assert.equal(await covered({ channels: "10" }), true);
+  assert.equal(await covered({ servers: "1" }), true);
+  assert.equal(await covered({ nsfw: true }), false);
+  assert.equal(await covered({ nsfw: true }, { channel_id: "11" }), true);
+});
+
+test("auto-show-spoilers: text and pictures come uncovered", async () => {
+  const m = { nodes: [{ type: "spoiler", content: [{ type: "text", content: "a" }] }], attachments: [{ url: "x", isSpoiler: true, spoiler: "SPOILER" }] };
+  const w = await world("auto-show-spoilers");
+  const row = w.row(w.message(m)).message;
+  assert.equal(row.content[0].type, "text");
+  assert.equal(row.attachments[0].isSpoiler, false);
+});
+
+test("delete-embeds: embeds of a message go for everyone, attachments only of your own", async () => {
+  const w = await world("delete-embeds");
+  await w.menu(w.message({ author: "100", embeds: [{}] }));
+  await w.press("Delete embeds");
+  assert.deepEqual(plain(w.D.calls.find((c) => c[0] === "http.patch")[1].body), { flags: 4 });
+  await w.menu(w.message({ author: "100", content: "text", attachments: [{}] }));
+  await w.press("Delete attachments");
+  await w.answer(true);
+  assert.deepEqual(plain(w.D.calls.filter((c) => c[0] === "http.patch").at(-1)[1].body), { attachments: [] });
+  w.D.permissions = false;
+  assert.deepEqual(Object.keys(await w.menu(w.message({ author: "200", embeds: [{}], attachments: [{}] }))), []);
+});
+
+test("quoter: a message goes into your input as a quote, with a mention if you like", async () => {
+  const w = await world("quoter");
+  await w.menu(w.message({ content: "one\ntwo" }));
+  await w.press("Quote");
+  assert.deepEqual(plain(w.D.inserted), [["10", "> one\n> two\n"]]);
+  const at = await world("quoter", { mention: true });
+  await at.menu(at.message({ content: "one" }));
+  await at.press("Quote");
+  assert.deepEqual(plain(at.D.inserted), [["10", "> one\n<@200> "]]);
+});
+
+test("yoink: the loaded messages as text", async () => {
+  const w = await world("yoink");
+  w.message({ id: "500", content: "one\ntwo", timestamp: new Date("2024-03-05T14:07:09Z") });
+  w.message({ id: "501", author: "100", content: "", attachments: [{ url: "https://cdn.example/a.png" }], messageReference: { message_id: "500" } });
+  assert.match((await w.command("yoink")).local[0], /2 messages/);
+  const lines = w.D.copied.split("\n");
+  assert.equal(lines.length, 3);
+  assert.deepEqual(lines[1].split("\t"), ["2024-03-05 14:07:09", "500", "", "200", "Countess", "one\\ntwo", ""]);
+  assert.deepEqual(lines[2].split("\t").slice(1), ["501", "500", "100", "me", "", "https://cdn.example/a.png"]);
+});
+
+const upload = (w, filename, mimeType) => { w.D.next = { filename, mimeType }; w.run(`new (fushicho.metro.findByProps("CloudUpload").CloudUpload)(__test.discord.next).upload()`); return w.D.uploads.at(-1); };
+test("auto-spoiler-attachments: every file you send is a spoiler", async () => {
+  const w = await world("auto-spoiler-attachments");
+  assert.equal(upload(w, "a.png", "image/png"), "SPOILER_a.png");
+  assert.equal(upload(w, "SPOILER_a.png", "image/png"), "SPOILER_a.png");
+  assert.equal(upload(w, "a.txt", "text/plain"), "SPOILER_a.txt");
+});
+
+test("channel-locker: nothing goes out in a locked channel", async () => {
+  const w = await world("channel-locker");
+  assert.equal(await w.send("a"), "a");
+  await w.command("lockchannel");
+  assert.equal(await w.send("b"), null);
+  assert.deepEqual(plain(w.D.inserted), [["10", "b"]]);
+  assert.equal(await w.send("b", undefined, "11"), "b");
+  await w.command("lockchannel");
+  assert.equal(await w.send("c"), "c");
+});
