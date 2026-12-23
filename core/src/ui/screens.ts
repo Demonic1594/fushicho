@@ -1,5 +1,6 @@
 import { reactErrorNote, type CrashEntry } from "../crashes";
 import type { Logger } from "../logger";
+import { originText } from "../library/builtins";
 import type { PluginInfo } from "../plugins";
 import type { Storage } from "../storage";
 import type { TweakInfo } from "../tweaks/index";
@@ -65,11 +66,13 @@ export interface ScreenDeps {
 /**
  * Extra pages ("compat:<name>") and extra groups on the Plugins page and on a
  * plugin's page. `page` runs inside the page component, so it may use hooks;
- * the other two must not.
+ * the others must not.
  */
 export interface ScreenExtensions {
   pageTitle(name: string): string | null;
   page(name: string, k: Kit, nav: Nav): any[];
+  /** Groups above and below the lists on the Plugins page. */
+  pluginsTop?(k: Kit, nav: Nav): any[];
   pluginsPage?(k: Kit, nav: Nav): any[];
   pluginPage?(id: string, k: Kit, nav: Nav): any[];
 }
@@ -130,7 +133,13 @@ export function crashTime(at: number): string {
   return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
 }
 
-export function pluginSummary(plugins: PluginInfo[]): string {
+/** The installed plugins and the built-in ones that are on. */
+export function inUse(plugins: PluginInfo[]): PluginInfo[] {
+  return plugins.filter(function (p) { return !p.builtIn || p.enabled; });
+}
+
+export function pluginSummary(all: PluginInfo[]): string {
+  const plugins = inUse(all);
   const running = plugins.filter(function (p) { return p.running; }).length;
   const failed = plugins.filter(function (p) { return !!p.error; }).length;
   return [plural(plugins.length, "plugin"), running + " running", failed ? failed + " failed" : ""].filter(Boolean).join(" · ");
@@ -235,7 +244,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
     }
 
     function kindLabel(p: PluginInfo): string {
-      return p.kind === "vendetta" ? "Vendetta plugin" : "";
+      return p.kind === "vendetta" ? "Vendetta plugin" : originText(p.origin);
     }
 
     function header(s: SettingsSnapshot): any {
@@ -269,7 +278,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         backRow(nav),
         k.group("plugins", "Plugins", [
           k.row({
-            key: "plugins", label: "Plugins", subLabel: s.plugins.length ? pluginSummary(s.plugins) : "None installed yet",
+            key: "plugins", label: "Plugins", subLabel: inUse(s.plugins).length ? pluginSummary(s.plugins) : "None installed yet",
             icon: k.icon(failed ? "CircleErrorIcon" : "PuzzlePieceIcon"), arrow: true, onPress: function () { nav.open("plugins"); },
           }),
         ]),
@@ -302,11 +311,11 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       const needle = query.trim().toLowerCase();
       const shown = s.plugins.filter(function (p) {
         if (!needle) return true;
-        return [p.name, p.id, p.description, p.authors.join(" ")].join("\n").toLowerCase().indexOf(needle) !== -1;
+        return [p.name, p.id, p.description, p.authors.join(" "), originText(p.origin)].join("\n").toLowerCase().indexOf(needle) !== -1;
       });
-      const rows = shown.map(function (p) {
+      const rowOf = function (p: PluginInfo): any {
         const st = statusOf(p, s.safeMode);
-        const meta = [kindLabel(p), p.version ? "v" + p.version : "", p.authors.length ? "by " + p.authors.join(", ") : ""].filter(Boolean).join(" · ");
+        const meta = p.builtIn ? kindLabel(p) : [kindLabel(p), p.version ? "v" + p.version : "", p.authors.length ? "by " + p.authors.join(", ") : ""].filter(Boolean).join(" · ");
         return k.row({
           key: "p:" + p.id,
           label: p.name,
@@ -315,11 +324,18 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
           trailing: k.switch_(p.enabled, function (v) { deps.setPlugin(p.id, v); nav.rerender(); }, false, "sw"),
           onPress: function () { nav.open(pluginPageId(p.id, [])); },
         });
-      });
+      };
+      const rows = shown.filter(function (p) { return !p.builtIn; }).map(rowOf);
+      const builtIn = shown.filter(function (p) { return p.builtIn; }).map(rowOf);
+      const installed = s.plugins.filter(function (p) { return !p.builtIn; });
       const parts: any[] = [backRow(nav)];
+      const ext = deps.extensions;
       if (s.plugins.length) {
         parts.push(k.field({ key: "search", label: "Search", value: query, placeholder: "Name, author or description", search: true, onChange: function (v) { q[1](typeof v === "string" ? v : ""); } }));
         parts.push(k.block("summary", [k.text(pluginSummary(s.plugins) + (s.safeMode ? " · safe mode is on" : ""), "muted", "t")]));
+      }
+      parts.push.apply(parts, extra("The plugin library", ext && ext.pluginsTop ? function () { return ext.pluginsTop!(k, nav); } : null));
+      if (installed.length) {
         parts.push(k.group("list", "Installed", rows.length ? rows : [k.row({ key: "none", label: "No plugin matches \"" + query.trim() + "\"" })]));
       } else {
         parts.push(k.group("list", "Installed", [k.row({
@@ -327,7 +343,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
           subLabel: "Put .js files in " + (s.pluginsPath || "Discord's files/fushicho/plugins folder") + " and reload Discord.",
         })]));
       }
-      const ext = deps.extensions;
+      if (builtIn.length) parts.push(k.group("builtin", "Built into Fushicho", builtIn, "Written for Fushicho after the plugins of other clients. Off until you turn them on; an off one costs nothing."));
       parts.push.apply(parts, extra("Vendetta plugins", ext && ext.pluginsPage ? function () { return ext.pluginsPage!(k, nav); } : null));
       return k.page(parts.filter(Boolean));
     }

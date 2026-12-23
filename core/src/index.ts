@@ -32,10 +32,14 @@ import { createStartNotice } from "./tweaks/startNotice";
 import { createStartupTimings } from "./tweaks/startupTimings";
 import { createTweakGuard } from "./tweaks/tweakGuard";
 import { checkValue, normalizePage, valueFor } from "./ui/pages";
-import { pluginPageId } from "./ui/screens";
+import { inUse, pluginPageId } from "./ui/screens";
 import { createSettingsUi } from "./ui/settings";
 import { createCompat } from "./compat";
+import { makeFetchText } from "./compat/install";
 import { createDiscordHelpers } from "./discord";
+import { createLibrary } from "./library";
+import { builtInPlugins } from "./library/builtins";
+import { createLibraryScreens, joinExtensions } from "./library/screens";
 import { buildDiagnostics } from "./diagnostics";
 import { createToast } from "./ui/toast";
 import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
@@ -317,6 +321,8 @@ function main(): void {
     else if (owner.indexOf("plugin ") === 0) plugins.noteHookError(owner.slice(7), e);
   };
 
+  builtInPlugins().forEach(plugins.registerBuiltIn);
+
   // `api.settings`: the plugin's settings page and its values (ui/pages.ts).
   function currentPage(id: string) {
     const raw = plugins.settingsOf(id);
@@ -499,7 +505,7 @@ function main(): void {
         pathCount: metro.pathCount,
         tweaks: tweaks.api.list(),
         tweakSummary: summary,
-        plugins: plugins.api.list(),
+        plugins: inUse(plugins.api.list()),
         coreLog: recentLog(),
         loaderLog: loaderLog,
       });
@@ -544,6 +550,23 @@ function main(): void {
     Object.defineProperty(plugins.api, k, { value: (compat.pluginApi as any)[k], enumerable: true });
   });
 
+  // ------------------------------------------------- plugin library (library/)
+  const library = createLibraryScreens({
+    library: createLibrary({
+      fetchText: makeFetchText(),
+      bridge: bridge,
+      storage: createStorage(config, "_library"),
+      plugins: plugins.api.list,
+      removePlugin: plugins.remove,
+      setEnabled: function (id, on) { plugins.api.setEnabled(id, on); },
+      isSafeMode: function () { return safeMode; },
+      log: createLogger("library"),
+    }),
+    reload: function () { reload(); },
+    toast: function (t) { toast(t); },
+    log: createLogger("library"),
+  });
+
   const settingsScope = makeScope("settings");
   const settings = createSettingsUi({
     metro: metro,
@@ -579,7 +602,7 @@ function main(): void {
     crashes: crashHistory.list,
     clearCrashes: crashHistory.clear,
     toast: toast,
-    extensions: compat.screens,
+    extensions: joinExtensions([library, compat.screens]),
     hiddenRoutes: compat.routes,
   });
   kitFrom = settings;

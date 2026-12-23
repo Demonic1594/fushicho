@@ -2,7 +2,7 @@ import { hinted, type Metro } from "../metro";
 import type { Scope } from "../scope";
 import { later } from "../util";
 import { createKit } from "./kit";
-import { createScreens, parsePageId, TITLE, type ScreenDeps, type SettingsSnapshot } from "./screens";
+import { createScreens, inUse, parsePageId, TITLE, type ScreenDeps, type SettingsSnapshot } from "./screens";
 
 /**
  * "Fushicho" entry in Discord's settings, plus `openSettings()`.
@@ -101,7 +101,7 @@ export function createSettingsUi(deps: SettingsDeps) {
     // How many plugins are installed, at the row's end like Discord's own values.
     useTrailing: function () {
       try {
-        const n = deps.snapshot().plugins.length;
+        const n = inUse(deps.snapshot().plugins).length;
         return n ? n + (n === 1 ? " plugin" : " plugins") : undefined;
       } catch (_) {
         return undefined;
@@ -455,7 +455,7 @@ export function createSettingsUi(deps: SettingsDeps) {
         const on = s.tweaks.filter(function (t) { return t.enabled; }).map(function (t) { return t.name; });
         const message = [
           "Safe mode: " + (s.safeMode ? "on" + (s.safeModeReason ? " (" + s.safeModeReason + ")" : "") : "off"),
-          "Plugins running: " + running + " of " + s.plugins.length,
+          "Plugins running: " + running + " of " + inUse(s.plugins).length,
           "Tweaks on: " + (on.length ? on.join(", ") : "none"),
         ].join("\n");
         Alert.alert(TITLE + " " + s.version, message, [

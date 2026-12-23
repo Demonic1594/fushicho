@@ -1,0 +1,14 @@
+[
+  "vencord-no-reply-mention",
+  "vencord-silent-typing",
+  "vencord-silent-message-toggle",
+  "vencord-clear-urls",
+  "vencord-send-timestamps",
+  "vencord-message-logger",
+  "vencord-view-raw",
+  "vencord-always-trust",
+  "vencord-disable-call-idle",
+  "vencord-no-blocked-messages",
+  "vencord-read-all-notifications",
+  "aliucord-split-messages"
+]

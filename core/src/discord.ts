@@ -22,6 +22,7 @@ import { errorMessage, later } from "./util";
  *   on(type, fn)        a Flux event
  *   intercept(types,fn) before a Flux event is handled; false drops it
  *   dropMessages(test)  messages Discord shouldn't get to see
+ *   redraw()            draws a message's row again
  *   hold(), replace()   any other Discord function, by names, store or file
  *
  * plus lookups (stores, users, channels) and actions (send, copy, confirm…).
@@ -43,7 +44,7 @@ export interface DiscordDeps {
 }
 
 type Fn = (...args: any[]) => any;
-type Verdict = undefined | false | "taken";
+type Verdict = undefined | false | "taken" | string[];
 
 const MESSAGE_ROW = 1;
 const SHEET_KEY = "MessageLongPressActionSheet";
@@ -134,11 +135,52 @@ export function formatDate(date: any, pattern: string): string {
   });
 }
 
+/** The ids in a settings field: "123, 456" as ["123", "456"]. */
+export function ids(text: unknown): string[] {
+  return String(text || "").split(/[\s,]+/).filter(Boolean);
+}
+
+/**
+ * Changes a message's text with `fn`, leaving `code` and ```code blocks``` as
+ * they are, or giving each to `code(whole, inner, ticks)`. A code span ends at
+ * the next run of as many backticks as it starts with. Read run by run: one
+ * pattern for a whole span takes seconds on a message made of backticks.
+ */
+export function outsideCode(text: string, fn: (text: string) => string, code?: (whole: string, inner: string, ticks: string) => string): string {
+  const parts = text.split(/(`+)/); // text, backticks, text, backticks, …
+  let out = "";
+  let plain = parts[0];
+  let i = 1;
+  while (i < parts.length) {
+    let end = i + 2;
+    while (end < parts.length && parts[end] !== parts[i]) end += 2;
+    if (end >= parts.length) { // never closed: ordinary text
+      plain += parts[i] + parts[i + 1];
+      i += 2;
+      continue;
+    }
+    const inner = parts.slice(i + 1, end).join("");
+    const whole = parts[i] + inner + parts[end];
+    out += fn(plain) + (code ? code(whole, inner, parts[i]) : whole);
+    plain = parts[end + 1];
+    i = end + 2;
+  }
+  return out + fn(plain);
+}
+
 export function createDiscordHelpers(deps: DiscordDeps) {
   const metro = deps.metro;
   const f = metro.filters;
-  // More than 0 while a plugin's own send() runs: the onSend hooks leave that message alone.
+  // More than 0 while a plugin's own send() or dispatch() runs: the onSend and intercept hooks leave that alone.
   let direct = 0;
+  function directly<T>(fn: () => T): T {
+    direct++;
+    try {
+      return fn();
+    } finally {
+      direct--;
+    }
+  }
 
   const messagesFilter = f.byProps("sendMessage", "receiveMessage");
   const fluxFilter = f.byProps("_interceptors", "dispatch", "subscribe");
@@ -195,6 +237,8 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     },
     editText: editText,
     formatDate: formatDate,
+    ids: ids,
+    outsideCode: outsideCode,
   };
 
   function copy(text: string, done?: string): boolean {
@@ -300,6 +344,24 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     // ------------------------------------------------------------ messages
+    /** Sends several messages in place of one, each after the one before; the first keeps the reply. */
+    function sendParts(parts: string[], args: any[], sendOne: (args: any[]) => any): Promise<any> {
+      let sent = 0;
+      return parts.reduce(function (before: Promise<any>, content, i) {
+        return before.then(function () {
+          return sendOne([args[0], Object.assign({}, args[1], { content: content }), args[2], i === 0 ? args[3] : {}]);
+        }).then(function (r) { sent++; return r; });
+      }, Promise.resolve()).then(undefined, function (e) {
+        log.warn("only " + sent + " of " + parts.length + " messages were sent:", errorMessage(e));
+        insertText(args[0], parts.slice(sent).join("\n"));
+      });
+    }
+    /**
+     * Before a message is sent. `fn` may change `message.content`, or return
+     * false (not sent, the text goes back into the input), a list of texts
+     * (sent instead, in order), "taken" (the plugin deals with it), or a
+     * promise of one of these.
+     */
     function onSend(fn: (message: any, channelId: string, options: any) => any): void {
       scope.waitFor(messagesFilter, function (m) {
         scope.patcher.instead(m, "sendMessage", function (this: any, args, original) {
@@ -307,6 +369,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
           const message = args[1];
           if (direct || !message || typeof message.content !== "string") return original.apply(self, args);
           const settle = function (v: Verdict): any {
+            if (Array.isArray(v)) return sendParts(v, args, function (a) { return original.apply(self, a); });
             if (v !== false && v !== "taken") return original.apply(self, args);
             if (v === false) insertText(args[0], message.content);
             return Promise.resolve();
@@ -558,7 +621,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       scope.waitFor(fluxFilter, function (flux) {
         scope.patcher.instead(flux, "dispatch", function (this: any, args, original) {
           const event = args[0];
-          if (event && wanted.has(event.type)) {
+          if (event && !direct && wanted.has(event.type)) {
             let out: any;
             try {
               out = fn(event);
@@ -579,11 +642,19 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         return undefined;
       });
     }
+    /** Hands Discord an event; plugins' intercept hooks don't see it. */
     function dispatch(event: any): boolean {
       const flux = known("flux", function () { return metro.find(fluxFilter); });
       if (!flux) return false;
-      flux.dispatch(event);
+      directly(function () { return flux.dispatch(event); });
       return true;
+    }
+    /** Draws a message's row again, with `changes` to the message (this phone only) if given. */
+    function redraw(channelId: string, messageId: string, changes?: any): void {
+      later(function () { // not while Discord handles another event
+        const m = lookups.message(channelId, messageId);
+        if (m && !scope.disposed) dispatch({ type: "MESSAGE_UPDATE", message: Object.assign({ id: messageId, channel_id: channelId, content: m.content, author: m.author }, changes) });
+      }, 0);
     }
 
     // ------------------------------------------------------------- actions
@@ -598,14 +669,19 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       if (r && typeof r.then === "function") r.then(undefined, function (e: unknown) { log.warn(name + " failed:", errorMessage(e)); });
       return true;
     }
-    /** Sends a message as the user; onSend hooks don't see it. */
-    function send(channelId: string, content: string, options?: any): boolean {
-      direct++;
-      try {
-        return call("sendMessage", [channelId, { content: content, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }, undefined, options || {}]);
-      } finally {
-        direct--;
+    /** Sends a message as the user; onSend hooks don't see it. Resolves to true once Discord sent it, else false. */
+    function send(channelId: string, content: string, options?: any): Promise<boolean> {
+      const m = messages();
+      if (!m || typeof m.sendMessage !== "function") {
+        log.warn("Discord's sendMessage was not found");
+        return Promise.resolve(false);
       }
+      return Promise.resolve().then(function () {
+        return directly(function () { return m.sendMessage(channelId, { content: content, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }, undefined, options || {}); });
+      }).then(function () { return true; }, function (e: unknown) {
+        log.warn("sendMessage failed:", errorMessage(e));
+        return false;
+      });
     }
     /** Shows a message only the user sees, like Discord's own command answers. */
     function sayLocally(channelId: string, content: string): boolean {
@@ -617,7 +693,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       hold: hold, replace: replace,
       onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText,
       addMessageAction: addMessageAction, addCommand: addCommand,
-      on: on, intercept: intercept, dropMessages: dropMessages, dispatch: dispatch,
+      on: on, intercept: intercept, dropMessages: dropMessages, dispatch: dispatch, redraw: redraw,
       send: send, sayLocally: sayLocally,
       edit: function (channelId: string, messageId: string, content: string) { return call("editMessage", [channelId, messageId, { content: content }]); },
       remove: function (channelId: string, messageId: string) { return call("deleteMessage", [channelId, messageId]); },

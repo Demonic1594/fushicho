@@ -12,6 +12,16 @@ import { errorMessage } from "./util";
  * stops, also when `start` throws half way.
  */
 
+export interface PluginOrigin {
+  /** "vencord", "aliucord", "bluecord" or "unbound". */
+  client: string;
+  plugin: string;
+  /** Who made the original. */
+  by: string[];
+  /** What works differently here. */
+  differs?: string;
+}
+
 export interface PluginDef {
   id: string;
   name?: string;
@@ -20,6 +30,8 @@ export interface PluginDef {
   authors?: string[];
   /** Where it came from when not an ordinary Fushicho plugin, e.g. "vendetta" (compat/). */
   kind?: string;
+  /** The plugin of another client it was modelled on (the library's plugins). */
+  origin?: PluginOrigin;
   /** Settings page shown in Settings > Fushicho > Plugins (see ui/pages.ts). */
   settings?: unknown;
   start(api: any): unknown;
@@ -34,6 +46,9 @@ export interface PluginInfo {
   authors: string[];
   /** "vendetta" for a Vendetta-format plugin, else undefined. */
   kind?: string;
+  origin?: PluginOrigin;
+  /** Part of the core: off until the user turns it on, and it can't be removed. */
+  builtIn: boolean;
   enabled: boolean;
   running: boolean;
   error: string | null;
@@ -45,6 +60,7 @@ export interface PluginInfo {
 
 interface Entry {
   def: PluginDef;
+  builtIn: boolean;
   running: boolean;
   error: string | null;
   scope: Scope | null;
@@ -59,12 +75,18 @@ export interface PluginsApi {
   start(id: string): boolean;
   stop(id: string): boolean;
   setEnabled(id: string, enabled: boolean): boolean;
+  /** The installed ones, then the built-in ones. */
   list(): PluginInfo[];
+  /** How many are installed or, built in, turned on. */
   readonly count: number;
 }
 
 export interface PluginsInternals {
   api: PluginsApi;
+  /** Registers a plugin that is part of the core. A plugin file with the same id is used instead of it. */
+  registerBuiltIn(def: PluginDef): void;
+  /** Stops a plugin and forgets it, with its saved settings. Its file is the caller's to delete. */
+  remove(id: string): boolean;
   startAll(): void;
   stopAll(): void;
   /** The plugin's settings page definition (unchecked), or undefined. */
@@ -96,6 +118,15 @@ function text(v: unknown, fallback: string): string {
   return typeof v === "string" ? v : fallback;
 }
 
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter(function (a) { return typeof a === "string"; }) : [];
+}
+
+function originOf(o: any): PluginOrigin | undefined {
+  if (o === null || typeof o !== "object" || typeof o.client !== "string" || typeof o.plugin !== "string") return undefined;
+  return { client: o.client, plugin: o.plugin, by: strings(o.by), differs: text(o.differs, "") };
+}
+
 export function createPlugins(host: PluginHost): PluginsInternals {
   const log = host.log;
   const entries = new Map<string, Entry>();
@@ -109,9 +140,19 @@ export function createPlugins(host: PluginHost): PluginsInternals {
   let turnOffDone = false;
   if (turnOffAll) log.warn("recovery: all plugins are being turned off, as asked from the recovery dialog");
 
+  function isOff(id: string): boolean {
+    const entry = entries.get(id);
+    return entry && entry.builtIn ? !host.config.builtInEnabled(id) : host.config.pluginDisabled(id);
+  }
+  function setOff(id: string, off: boolean): void {
+    const entry = entries.get(id);
+    if (entry && entry.builtIn) host.config.setBuiltInEnabled(id, !off);
+    else host.config.setPluginDisabled(id, off);
+  }
+
   function applyTurnOffAll(id: string): void {
-    if (!turnOffAll || host.config.pluginDisabled(id)) return;
-    host.config.setPluginDisabled(id, true);
+    if (!turnOffAll || isOff(id)) return;
+    setOff(id, true);
     turnedOff++;
   }
 
@@ -196,6 +237,11 @@ export function createPlugins(host: PluginHost): PluginsInternals {
     return true;
   }
 
+  function add(def: PluginDef, builtIn: boolean): void {
+    entries.set(def.id, { def: def, builtIn: builtIn, running: false, error: null, scope: null, generation: 0, runtimeSettings: undefined, hookErrors: 0 });
+    applyTurnOffAll(def.id);
+  }
+
   function register(def: PluginDef): boolean {
     if (def == null || typeof def !== "object") throw new TypeError("plugins.register needs a plugin object");
     if (typeof def.id !== "string" || !ID_PATTERN.test(def.id)) {
@@ -203,21 +249,24 @@ export function createPlugins(host: PluginHost): PluginsInternals {
     }
     if (typeof def.start !== "function") throw new TypeError("plugin " + def.id + " needs a start(api) function");
     if (def.stop !== undefined && typeof def.stop !== "function") throw new TypeError("plugin " + def.id + ": stop must be a function");
-    if (entries.has(def.id)) {
+    const known = entries.get(def.id);
+    if (known && known.builtIn && !known.running) {
+      log.info("plugin " + def.id + ": its file is used instead of the built-in one");
+      entries.delete(def.id);
+    } else if (known) {
       log.warn("plugin " + def.id + " is already registered; ignoring the second copy");
       return false;
     }
-    entries.set(def.id, { def: def, running: false, error: null, scope: null, generation: 0, runtimeSettings: undefined, hookErrors: 0 });
+    add(def, false);
     log.debug("registered plugin " + def.id);
-    applyTurnOffAll(def.id);
-    if (host.isReady() && !host.isSafeMode() && !host.config.pluginDisabled(def.id)) start(def.id);
+    if (host.isReady() && !host.isSafeMode() && !isOff(def.id)) start(def.id);
     return true;
   }
 
   function setEnabled(id: string, enabled: boolean): boolean {
     if (typeof id !== "string" || !id) throw new TypeError("plugins.setEnabled needs a plugin id");
     const on = !!enabled;
-    host.config.setPluginDisabled(id, !on);
+    setOff(id, !on);
     if (on) {
       if (host.isReady() && !host.isSafeMode()) start(id);
     } else {
@@ -248,16 +297,18 @@ export function createPlugins(host: PluginHost): PluginsInternals {
         name: text(d.name, id),
         description: text(d.description, ""),
         version: text(d.version, ""),
-        authors: Array.isArray(d.authors) ? d.authors.filter(function (a) { return typeof a === "string"; }) : [],
+        authors: strings(d.authors),
         kind: typeof d.kind === "string" ? d.kind : undefined,
-        enabled: !host.config.pluginDisabled(id),
+        origin: originOf(d.origin),
+        builtIn: entry.builtIn,
+        enabled: !isOff(id),
         running: entry.running,
         error: entry.error,
         hasSettings: settingsOf(id) != null,
         hookErrors: entry.hookErrors,
       });
     });
-    return out;
+    return out.filter(function (p) { return !p.builtIn; }).concat(out.filter(function (p) { return p.builtIn; }));
   }
 
   return {
@@ -283,13 +334,23 @@ export function createPlugins(host: PluginHost): PluginsInternals {
       stop: stop,
       setEnabled: setEnabled,
       list: list,
-      get count() { return entries.size; },
+      get count() {
+        let n = 0;
+        entries.forEach(function (e, id) { if (!e.builtIn || !isOff(id)) n++; });
+        return n;
+      },
     },
     startAll: function () {
       finishTurnOffAll();
       entries.forEach(function (_e, id) {
-        if (!host.config.pluginDisabled(id)) start(id);
+        if (!isOff(id)) start(id);
       });
+    },
+    registerBuiltIn: function (def) { if (!entries.has(def.id)) add(def, true); },
+    remove: function (id) {
+      stop(id);
+      host.config.forgetPlugin(id);
+      return entries.delete(id);
     },
     stopAll: function () {
       entries.forEach(function (_e, id) { stop(id); });

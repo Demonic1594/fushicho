@@ -14,8 +14,9 @@ test("dist/fushicho.js: one script, ES2016 syntax, no classes, no module syntax,
   const code = coreSource();
   assert.deepEqual(checkHermesSyntax(code), []);
   // Minified without renaming (scripts/build-options.mjs): a guard against accidental bloat, not a hard limit.
-  // About 310 KiB minified (460 KiB as written) since the Vendetta layer gained its API coverage.
-  assert.ok(code.length < 400 * 1024, "size " + code.length);
+  // About 430 KiB with the plugin library and its built-in plugins. Those are functions that don't run until
+  // their plugin is turned on: Discord's start took as long with them as without (bytecode, 7026 modules).
+  assert.ok(code.length < 480 * 1024, "size " + code.length);
   assert.doesNotMatch(code, /\brequire\(["']/, "no CommonJS requires left");
   assert.doesNotMatch(code, /^\s*(import|export)\s/m, "no ES module syntax");
   assert.doesNotMatch(code, /\bprocess\.|\bBuffer\b|__dirname/, "no Node globals");

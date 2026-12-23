@@ -1,0 +1,208 @@
+// The plugins built into the core, each against the stand-in for Discord.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { discordWorld, textOf } from "../helpers/discord.mjs";
+
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+test("vencord-no-reply-mention: replies don't ping, except the people or roles listed", async () => {
+  const reply = async (settings, author = "200", channel = "10") => {
+    const w = await discordWorld({ library: "vencord-no-reply-mention", settings });
+    const r = { message: w.message({ author, channel_id: channel }), channel: w.D.channels[channel], shouldMention: true, showMentionToggle: true };
+    w.find("createPendingReply").createPendingReply(r);
+    return r.shouldMention;
+  };
+  assert.equal(await reply({}), false);
+  assert.equal(await reply({ users: "200, 5" }), true);
+  assert.equal(await reply({ roles: "77" }), true, "Ada has that role in this server");
+  assert.equal(await reply({ roles: "77" }, "200", "20"), false, "no roles in a direct message");
+  assert.equal(await reply({ listed: "quiet", users: "200" }), false);
+  assert.equal(await reply({ listed: "quiet", users: "5" }), true);
+});
+
+test("vencord-silent-typing: nobody sees you type, except in the channels listed; /silenttype switches it", async () => {
+  const w = await discordWorld({ library: "vencord-silent-typing", settings: { channels: "11" } });
+  const type = (c) => { w.find("startTyping").startTyping(c); return w.D.typing.splice(0).length; };
+  assert.equal(type("10"), 0);
+  assert.equal(type("11"), 1);
+  assert.match((await w.command("silenttype")).local[0], /see/);
+  assert.equal(type("10"), 1);
+  await w.command("silenttype", { hide: true });
+  assert.equal(type("10"), 0);
+});
+
+test("vencord-silent-message-toggle: /silent makes the next message silent, or all until it is turned off", async () => {
+  const w = await discordWorld({ library: "vencord-silent-message-toggle" });
+  assert.equal(await w.send("one"), "one");
+  assert.match((await w.command("silent")).local[0], /next message/);
+  assert.equal(await w.send("two"), "@silent two");
+  assert.equal(await w.send("three"), "three");
+  const all = await discordWorld({ library: "vencord-silent-message-toggle", settings: { once: false } });
+  await all.command("silent");
+  assert.equal(await all.send("a"), "@silent a");
+  assert.equal(await all.send("@silent b"), "@silent b");
+  await all.command("silent");
+  assert.equal(await all.send("c"), "c");
+});
+
+test("vencord-clear-urls: tracking goes from links you send and edit, code and other parameters stay", async () => {
+  const w = await discordWorld({ library: "vencord-clear-urls", settings: { more: "ref" } });
+  for (const [from, to] of [
+    ["see https://a.example/x?utm_source=q&id=5&fbclid=2#top.", "see https://a.example/x?id=5#top."],
+    ["https://youtu.be/abc?si=xyz", "https://youtu.be/abc"],
+    ["https://www.youtube.com/watch?v=abc&si=xyz&t=4", "https://www.youtube.com/watch?v=abc&t=4"],
+    ["https://a.example/?si=xyz", "https://a.example/?si=xyz"],
+    ["<https://x.com/a/status/1?s=20&t=abc>", "<https://x.com/a/status/1>"],
+    ["(https://a.example/?ref=9)", "(https://a.example/)"],
+    ["`https://a.example/?utm_source=q`", "`https://a.example/?utm_source=q`"],
+    ["```\nhttps://a.example/?gclid=1\n``` https://a.example/?gclid=1", "```\nhttps://a.example/?gclid=1\n``` https://a.example/"],
+    ["https://www.amazon.de/dp/B0?tag=x-21&th=1", "https://www.amazon.de/dp/B0?th=1"],
+    ["no link utm_source=1", "no link utm_source=1"],
+  ]) {
+    assert.equal(await w.send(from), to);
+    assert.equal(await w.edit(from), to);
+  }
+});
+
+test("vencord-message-logger: deleted messages stay and turn red, edits keep the old text", async () => {
+  const w = await discordWorld({ library: "vencord-message-logger" });
+  const m = w.message({ id: "500", content: "secret" });
+  await w.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10" });
+  assert.equal(w.D.dispatched.some((e) => e.type === "MESSAGE_DELETE"), false, "Discord doesn't get to delete it");
+  w.tick(1);
+  assert.equal(w.D.dispatched.at(-1).type, "MESSAGE_UPDATE", "its row is drawn again");
+  const row = w.row(m);
+  assert.ok(row.backgroundHighlight && row.backgroundHighlight.gutterColor);
+  assert.match(textOf(row.message.content) + row.message.edited, /deleted/i);
+
+  const e = w.message({ id: "501", content: "first" });
+  await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "501", channel_id: "10", content: "second", edited_timestamp: "2024-03-05T15:00:00Z" } });
+  e.content = "second";
+  assert.match(w.rowText(e), /first[\s\S]*second/);
+  await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "501", channel_id: "10", content: "second", embeds: [] } });
+  assert.equal(w.rowText(e).match(/first/g).length, 1, "an update without an edit logs nothing");
+
+  await w.dispatch({ type: "MESSAGE_DELETE_BULK", ids: ["501", "999"], channelId: "10" });
+  assert.deepEqual(plain(w.D.dispatched.filter((x) => x.type === "MESSAGE_DELETE_BULK").at(-1).ids), ["999"]);
+});
+
+test("vencord-message-logger: skips what it was told to, and one can be let go from the menu", async () => {
+  const gone = async (settings, m, event = {}) => {
+    const w = await discordWorld({ library: "vencord-message-logger", settings });
+    w.message({ id: "500", ...m });
+    await w.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10", ...event });
+    return w.D.dispatched.some((e) => e.type === "MESSAGE_DELETE");
+  };
+  assert.equal(await gone({}, { author: "300" }), true, "bots are ignored by default");
+  assert.equal(await gone({ bots: true }, { author: "300" }), false);
+  assert.equal(await gone({ self: false }, { author: "100" }), true);
+  assert.equal(await gone({ users: "200" }, {}), true);
+  assert.equal(await gone({ places: "10" }, {}), true);
+  assert.equal(await gone({ places: "1" }, {}), true, "a server's id covers its channels");
+  assert.equal(await gone({ deletes: false }, {}), true);
+  assert.equal(await gone({}, { flags: 64 }), true, "messages only you can see");
+  assert.equal(await gone({}, {}), false);
+
+  const w = await discordWorld({ library: "vencord-message-logger" });
+  const m = w.message({ id: "500" });
+  assert.equal((await w.menu(m))["Remove logged message"], undefined);
+  await w.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10" });
+  await w.menu(m);
+  await w.press("Remove logged message");
+  assert.equal(w.D.dispatched.at(-1).type, "MESSAGE_DELETE");
+  assert.equal(w.row(m).backgroundHighlight, undefined);
+});
+
+test("vencord-view-raw: shows a message as it was typed, copies it or all of its data without private fields", async () => {
+  const w = await discordWorld({ library: "vencord-view-raw" });
+  const m = w.message({ content: "**hi** <:a:1>" });
+  m.author = { id: "200", username: "ada", email: "ada@example.org", phone: "123" };
+  await w.menu(m);
+  await w.press("View raw text");
+  assert.match(w.alerts().at(-1).message, /\*\*hi\*\* <:a:1>/);
+  await w.answer(true);
+  assert.equal(w.D.copied, "**hi** <:a:1>");
+  await w.menu(m);
+  await w.press("Copy raw data");
+  const data = JSON.parse(w.D.copied);
+  assert.equal(data.id, "500");
+  assert.equal(data.author.username, "ada");
+  assert.doesNotMatch(w.D.copied, /example\.org|"phone"/);
+  assert.deepEqual(Object.keys(data), Object.keys(data).slice().sort());
+});
+
+test("vencord-always-trust: no question before links or files, each can be left on", async () => {
+  const w = await discordWorld({ library: "vencord-always-trust" });
+  assert.equal(w.find("isTrustedDomain") ? true : w.run(`fushicho.metro.findByStoreName("MaskedLinkStore").isTrustedDomain("https://a.example")`), true);
+  const off = await discordWorld({ library: "vencord-always-trust", settings: { links: false } });
+  assert.equal(off.run(`fushicho.metro.findByStoreName("MaskedLinkStore").isTrustedDomain("https://a.example")`), false);
+});
+
+test("vencord-disable-call-idle: Discord's timer that ends a quiet call never starts, other timers do", async () => {
+  const w = await discordWorld({
+    library: "vencord-disable-call-idle",
+    modules: [{ id: 6001, code: `function Timeout() {} Timeout.prototype.start = function (ms, fn) { __test.started = (__test.started || []).concat(fn.name); }; module.exports = { Timeout: Timeout, Interval: function () {} };` }],
+  });
+  w.run(`var T = __r(6001).Timeout; new T().start(1, function disconnect() {}); new T().start(1, function refresh() {});`);
+  assert.deepEqual(plain(w.T.started), ["refresh"]);
+});
+
+test("vencord-no-blocked-messages: messages of blocked and ignored people never show up", async () => {
+  const w = await discordWorld({ library: "vencord-no-blocked-messages" });
+  w.D.blocked["200"] = true;
+  w.D.ignored["300"] = true;
+  for (const a of ["100", "200", "300"]) await w.dispatch({ type: "MESSAGE_CREATE", message: { id: a, author: { id: a } } });
+  assert.deepEqual(Array.from(w.D.dispatched, (e) => e.message.id), ["100"]);
+  const load = { type: "LOAD_MESSAGES_SUCCESS", messages: [{ id: "1", author: { id: "200" } }, { id: "2", author: { id: "100" }, referenced_message: { author: { id: "200" } } }] };
+  await w.dispatch(load);
+  assert.deepEqual(Array.from(load.messages, (m) => m.id), ["2"]);
+  const s = await discordWorld({ library: "vencord-no-blocked-messages", settings: { ignored: false, replies: true } });
+  s.D.blocked["200"] = true;
+  s.D.ignored["300"] = true;
+  await s.dispatch({ type: "MESSAGE_CREATE", message: { id: "3", author: { id: "300" } } });
+  await s.dispatch({ type: "MESSAGE_CREATE", message: { id: "4", author: { id: "100" }, referenced_message: { author: { id: "200" } } } });
+  assert.deepEqual(Array.from(s.D.dispatched, (e) => e.message.id), ["3"]);
+});
+
+test("vencord-read-all-notifications: /readall marks every unread channel of every server as read", async () => {
+  const w = await discordWorld({ library: "vencord-read-all-notifications" });
+  w.D.unread = { 10: "900", 11: "901" };
+  const r = await w.command("readall");
+  const e = plain(w.D.dispatched.at(-1));
+  assert.equal(e.type, "BULK_ACK");
+  assert.deepEqual(e.channels.map((c) => [c.channelId, c.messageId, c.readStateType]), [["10", "900", 0], ["11", "901", 0]]);
+  assert.match(r.local[0], /2 channels/);
+  w.D.unread = {};
+  assert.match((await w.command("readall")).local[0], /Nothing/);
+});
+
+test("vencord-send-timestamps: times in backticks become timestamps, other code stays", async () => {
+  const w = await discordWorld({ library: "vencord-send-timestamps" });
+  assert.match(await w.send("at `18:30` and `6:05 pm`"), /^at <t:\d+:t> and <t:\d+:t>$/);
+  for (const same of ["`25:00`", "``18:30``", "```18:30```", "18:30", "`18:3`", "`13:00 pm`"]) assert.equal(await w.send(same), same);
+  const [, a, b] = /<t:(\d+):t> <t:(\d+):t>/.exec(await w.send("`12:00 am` `00:00`"));
+  assert.equal(a, b);
+});
+
+test("aliucord-split-messages: a long message goes out in parts, cut at line ends and spaces, at most as many as set", async () => {
+  const long = Array.from({ length: 300 }, (_, i) => "line " + i + " of text").join("\n");
+  const modules = [
+    { id: 6001, code: `module.exports = { getMaxMessageLength: function () { return 2000; } };` },
+  ];
+  const w = await discordWorld({ library: "aliucord-split-messages", modules });
+  await w.send(long);
+  await w.settle(20);
+  const parts = Array.from(w.D.sent, (s) => s.content);
+  assert.ok(parts.length >= 3, String(parts.length));
+  assert.ok(parts.every((p) => p.length <= 2000));
+  assert.equal(parts.join("\n"), long);
+  w.D.sent.length = 0;
+  assert.equal(await w.send("short"), "short");
+  await w.send("x".repeat(4500));
+  await w.settle(20);
+  assert.equal(Array.from(w.D.sent, (s) => s.content).slice(1).join(""), "x".repeat(4500));
+
+  const few = await discordWorld({ library: "aliucord-split-messages", settings: { max: 2 }, modules });
+  assert.equal(await few.send("x".repeat(4500)), null, "more parts than allowed: nothing is sent");
+  assert.equal(few.D.inserted.at(-1)[1].length, 4500, "the text goes back into the input");
+});

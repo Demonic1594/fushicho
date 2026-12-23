@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { builtinsPlugin } from "./library.mjs";
 
 export const coreRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(coreRoot, "package.json"), "utf8"));
@@ -42,6 +43,7 @@ export function coreBuildOptions(outfile, minify = "names") {
     charset: "utf8",
     legalComments: "none",
     sourcemap: false,
+    plugins: [builtinsPlugin()],
     define: { __FUSHICHO_VERSION__: JSON.stringify(version) },
     // The banner stays on its own first line: the version is readable at the top of the file.
     banner: { js: "/* Fushicho core " + version + " */" },

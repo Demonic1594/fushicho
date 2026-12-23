@@ -21,7 +21,8 @@ export interface ConfigData {
   safeMode: boolean;
   devCore: boolean;
   tweaks: Record<string, boolean>;
-  plugins: { disabled: string[]; settings: Record<string, Record<string, unknown>>; [k: string]: unknown };
+  /** `disabled`: installed plugins the user turned off. `enabled`: built-in ones turned on (they are off otherwise). */
+  plugins: { disabled: string[]; enabled: string[]; settings: Record<string, Record<string, unknown>>; [k: string]: unknown };
   [k: string]: unknown;
 }
 
@@ -49,9 +50,11 @@ export function normalizeConfig(raw: unknown, log: Logger): ConfigData {
   });
   if (!isPlainObject(base.plugins)) base.plugins = {};
   const plugins = base.plugins as Record<string, any>;
-  plugins.disabled = Array.isArray(plugins.disabled)
-    ? plugins.disabled.filter(function (x: unknown, i: number, a: unknown[]) { return typeof x === "string" && a.indexOf(x) === i; })
-    : [];
+  ["disabled", "enabled"].forEach(function (k) {
+    plugins[k] = Array.isArray(plugins[k])
+      ? plugins[k].filter(function (x: unknown, i: number, a: unknown[]) { return typeof x === "string" && a.indexOf(x) === i; })
+      : [];
+  });
   if (!isPlainObject(plugins.settings)) plugins.settings = {};
   const settings = plugins.settings as Record<string, unknown>;
   Object.keys(settings).forEach(function (k) {
@@ -66,12 +69,26 @@ export interface ConfigStore {
   setTweak(id: string, on: boolean): void;
   pluginDisabled(id: string): boolean;
   setPluginDisabled(id: string, disabled: boolean): void;
+  /** Whether the user turned a built-in plugin on. */
+  builtInEnabled(id: string): boolean;
+  setBuiltInEnabled(id: string, enabled: boolean): void;
+  /** Drops what is stored about a plugin: its settings and its place in the lists. */
+  forgetPlugin(id: string): void;
   settingsFor(namespace: string): Record<string, unknown>;
   setSafeMode(on: boolean): void;
   /** Marks the config changed; it is written after a short delay. */
   save(): void;
   /** Writes pending changes now. Resolves to true when the file is up to date. */
   flush(): Promise<boolean>;
+}
+
+/** Puts `id` in the list or takes it out; true when that changed something. */
+function setListed(list: string[], id: string, on: boolean): boolean {
+  const i = list.indexOf(id);
+  if (on === (i !== -1)) return false;
+  if (on) list.push(id);
+  else list.splice(i, 1);
+  return true;
 }
 
 export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Logger, persist?: boolean): ConfigStore {
@@ -152,11 +169,18 @@ export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Lo
       return data.plugins.disabled.indexOf(id) !== -1;
     },
     setPluginDisabled: function (id, disabled) {
-      const list = data.plugins.disabled;
-      const i = list.indexOf(id);
-      if (disabled && i === -1) list.push(id);
-      else if (!disabled && i !== -1) list.splice(i, 1);
-      else return;
+      if (setListed(data.plugins.disabled, id, disabled)) save();
+    },
+    builtInEnabled: function (id) {
+      return data.plugins.enabled.indexOf(id) !== -1;
+    },
+    setBuiltInEnabled: function (id, enabled) {
+      if (setListed(data.plugins.enabled, id, enabled)) save();
+    },
+    forgetPlugin: function (id) {
+      setListed(data.plugins.disabled, id, false);
+      setListed(data.plugins.enabled, id, false);
+      if (hasOwn(data.plugins.settings, id)) delete data.plugins.settings[id];
       save();
     },
     settingsFor: function (namespace) {
