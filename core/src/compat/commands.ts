@@ -24,7 +24,8 @@ const CHAT = 1;
 const BUILT_IN = 0;
 let nextId = 1;
 
-export function createCommands(eager: Eager, patcher: Patcher, log: Logger, notify?: (text: string) => void) {
+/** @param tag put before each log line (api.discord logs through the plugin's own logger, without one). */
+export function createCommands(eager: Pick<Eager, "find" | "filters">, patcher: Patcher, log: Logger, notify?: (text: string) => void, tag = "vendetta: ") {
   function tell(text: string): void {
     if (!notify) return;
     try {
@@ -76,7 +77,7 @@ export function createCommands(eager: Eager, patcher: Patcher, log: Logger, noti
     const mod = commandsModule();
     if (!mod || typeof mod.getBuiltInCommands !== "function") {
       // Not an error for the plugin: most do more than their command.
-      log.warn("vendetta: command /" + command.name + " isn't available: Discord's command list was not found in this version");
+      log.warn(tag + "command /" + command.name + " isn't available: Discord's command list was not found in this version");
       let undone = false;
       return function () {
         if (undone) return false;
@@ -105,36 +106,36 @@ export function createCommands(eager: Eager, patcher: Patcher, log: Logger, noti
     command.execute = function (this: any, args: any, ctx: any) {
       const name = "/" + command.name;
       const channelId = ctx && ctx.channel && ctx.channel.id;
-      log.info("vendetta: command " + name + " ran" + (channelId ? " in channel " + channelId : " (Discord gave no channel)"));
+      log.info(tag + "command " + name + " ran" + (channelId ? " in channel " + channelId : " (Discord gave no channel)"));
       let result: any;
       try {
         result = execute.apply(this, arguments);
       } catch (e) {
-        log.error("vendetta: command " + name + " failed:", e);
+        log.error(tag + "command " + name + " failed:", e);
         tell(name + " failed: " + errorMessage(e));
         return undefined;
       }
       Promise.resolve(result).then(function (ret: any) {
         const msg = outgoing(ret);
         if (!msg) {
-          log.info("vendetta: command " + name + " finished (" + resultKind(ret) + ")");
+          log.info(tag + "command " + name + " finished (" + resultKind(ret) + ")");
           return;
         }
         const m = messages();
         if (!channelId) {
-          log.warn("vendetta: command " + name + " returned a message but Discord gave no channel to send it to");
+          log.warn(tag + "command " + name + " returned a message but Discord gave no channel to send it to");
           tell(name + ": no channel to send its message to");
           return;
         }
         if (!m || typeof m.sendMessage !== "function") {
-          log.warn("vendetta: command " + name + " returned a message but Discord's sendMessage was not found");
+          log.warn(tag + "command " + name + " returned a message but Discord's sendMessage was not found");
           tell(name + ": Discord's send function was not found");
           return;
         }
-        log.info("vendetta: command " + name + " finished; sending its message (" + msg.content.length + " characters)");
+        log.info(tag + "command " + name + " finished; sending its message (" + msg.content.length + " characters)");
         m.sendMessage(channelId, msg);
       }).then(undefined, function (e: unknown) {
-        log.error("vendetta: command " + name + " failed:", e);
+        log.error(tag + "command " + name + " failed:", e);
         tell(name + " failed: " + errorMessage(e));
       });
       return undefined;

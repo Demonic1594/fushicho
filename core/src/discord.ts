@@ -1,0 +1,632 @@
+import { createCommands } from "./compat/commands";
+import { utf8Length } from "./compat/sha256";
+import { G } from "./env";
+import type { Logger } from "./logger";
+import type { Metro } from "./metro";
+import type { Scope } from "./scope";
+import type { Kit } from "./ui/kit";
+import { errorMessage, later } from "./util";
+
+/**
+ * `api.discord`: what most plugins need from Discord, in one place, so a
+ * plugin is a few lines and a change in Discord is fixed once, here.
+ *
+ *   onSend(fn)          before a message is sent; may change or hold it
+ *   onEdit(fn)          before an edit is sent
+ *   onReply(fn)         before the reply bar opens
+ *   onUpload(fn)        before a file is uploaded
+ *   onRow(fn)           after Discord built a message's chat row
+ *   beforeRow(fn)       before it does
+ *   addMessageAction()  a row in a message's long-press menu
+ *   addCommand()        a slash command
+ *   on(type, fn)        a Flux event
+ *   intercept(types,fn) before a Flux event is handled; false drops it
+ *   dropMessages(test)  messages Discord shouldn't get to see
+ *   hold(), replace()   any other Discord function, by names, store or file
+ *
+ * plus lookups (stores, users, channels) and actions (send, copy, confirm…).
+ *
+ * Everything goes through the plugin's scope: it waits for the Discord module
+ * when that isn't loaded yet, and is undone when the plugin stops. The object
+ * is only made when a plugin reads `api.discord`, and a Discord part is only
+ * looked for when the plugin uses it.
+ *
+ * A hook that fails never costs the user a message: the message goes out as
+ * it was. Where each Discord part was seen is in docs/plugin-library.md. NOT
+ * YET VERIFIED ON A DEVICE by this project.
+ */
+
+export interface DiscordDeps {
+  metro: Metro;
+  toast(text: string): void;
+  getKit(): Kit | null;
+}
+
+type Fn = (...args: any[]) => any;
+type Verdict = undefined | false | "taken";
+
+const MESSAGE_ROW = 1;
+const SHEET_KEY = "MessageLongPressActionSheet";
+// Android opens the message menu itself, without openLazy (seen on Discord 350).
+const SHEET_PATH = "modules/messages/native/long_press/LongPressMessageActionSheet.tsx";
+const GROUP_KEY = "fushicho-actions";
+const MAX_SHEET_DEPTH = 12;
+const MAX_TREE_NODES = 4000;
+const FETCH_LIMIT = 512 * 1024;
+const FETCH_TIMEOUT_MS = 15000;
+const DISCORD_EPOCH = 1420070400000;
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const OPTION_TYPES: Record<string, number> = { text: 3, number: 4, switch: 5, user: 6, channel: 7, role: 8 };
+
+function isElement(v: any): boolean {
+  return v !== null && typeof v === "object" && v.type !== undefined && v.props !== undefined;
+}
+
+function nameOfType(t: any): string {
+  if (typeof t === "function") return t.displayName || t.name || "";
+  return t !== null && typeof t === "object" ? nameOfType(t.type || t.render) : typeof t === "string" ? t : "";
+}
+
+function pad(n: number): string {
+  return n < 10 ? "0" + n : String(n);
+}
+
+/** The menu's list of row groups: the array that holds an ActionSheetRowGroup. */
+function findGroups(root: any): any[] | null {
+  const queue: any[] = [root];
+  for (let i = 0; i < queue.length && i < MAX_TREE_NODES; i++) {
+    const n = queue[i];
+    if (n === null || typeof n !== "object") continue;
+    if (Array.isArray(n)) {
+      if (n.some(function (c) { return isElement(c) && nameOfType(c.type) === "ActionSheetRowGroup"; })) return n;
+      for (let j = 0; j < n.length; j++) queue.push(n[j]);
+    } else if (isElement(n) && n.props) {
+      // A single group isn't in an array: make it one, so ours can go next to it.
+      const only = n.props.children;
+      if (isElement(only) && nameOfType(only.type) === "ActionSheetRowGroup") {
+        try {
+          n.props.children = [only];
+        } catch (_) {
+          return null; // frozen props: leave the menu as it is
+        }
+        if (Array.isArray(n.props.children)) return n.props.children;
+        return null;
+      }
+      queue.push(only);
+    }
+  }
+  return null;
+}
+
+/** Changes the text in a row's content, also inside bold, quotes and links; code and mentions stay as they are. */
+export function editText(content: any, fn: (text: string) => string): any {
+  if (typeof content === "string") return fn(content);
+  if (Array.isArray(content)) return content.map(function (n) { return editNode(n, fn, 0); });
+  return content;
+}
+
+function editNode(node: any, fn: (text: string) => string, depth: number): any {
+  if (node === null || typeof node !== "object" || depth > 50) return node;
+  if (node.type === "text" && typeof node.content === "string") {
+    const next = fn(node.content);
+    return next === node.content ? node : Object.assign({}, node, { content: next });
+  }
+  if (!Array.isArray(node.content)) return node;
+  return Object.assign({}, node, { content: node.content.map(function (n: any) { return editNode(n, fn, depth + 1); }) });
+}
+
+/** `date` (a Date, a moment, milliseconds or text) with a moment-like pattern: YYYY MM D dddd HH:mm:ss h A [text]. */
+export function formatDate(date: any, pattern: string): string {
+  const d = new Date(typeof date === "object" && date !== null ? +date : date);
+  if (isNaN(+d)) return "";
+  const h = d.getHours();
+  const parts: Record<string, string> = {
+    YYYY: String(d.getFullYear()), YY: pad(d.getFullYear() % 100),
+    MMMM: MONTHS[d.getMonth()], MMM: MONTHS[d.getMonth()].slice(0, 3), MM: pad(d.getMonth() + 1), M: String(d.getMonth() + 1),
+    dddd: DAYS[d.getDay()], ddd: DAYS[d.getDay()].slice(0, 3), DD: pad(d.getDate()), D: String(d.getDate()),
+    HH: pad(h), H: String(h), hh: pad(h % 12 || 12), h: String(h % 12 || 12),
+    mm: pad(d.getMinutes()), m: String(d.getMinutes()), ss: pad(d.getSeconds()), s: String(d.getSeconds()),
+    SSS: (d.getMilliseconds() < 100 ? "0" : "") + pad(d.getMilliseconds()), A: h < 12 ? "AM" : "PM", a: h < 12 ? "am" : "pm",
+  };
+  return pattern.replace(/\[([^\][]*)\]|YYYY|YY|MMMM|MMM|MM|M|dddd|ddd|DD|D|HH|H|hh|h|mm|m|SSS|ss|s|A|a/g, function (token, literal) {
+    return literal !== undefined ? literal : parts[token];
+  });
+}
+
+export function createDiscordHelpers(deps: DiscordDeps) {
+  const metro = deps.metro;
+  const f = metro.filters;
+  // More than 0 while a plugin's own send() runs: the onSend hooks leave that message alone.
+  let direct = 0;
+
+  const messagesFilter = f.byProps("sendMessage", "receiveMessage");
+  const fluxFilter = f.byProps("_interceptors", "dispatch", "subscribe");
+  const sheetsFilter = f.byProps("openLazy", "hideActionSheet");
+  const found: Record<string, any> = Object.create(null);
+
+  /** A module by name, kept once found. */
+  function known(key: string, find: () => any): any {
+    const v = found[key];
+    if (v !== undefined) return v;
+    const hit = find();
+    if (hit !== undefined && hit !== null) found[key] = hit;
+    return hit === null ? undefined : hit;
+  }
+  function props(...names: string[]): any {
+    return known(names.join(","), function () { return metro.find(f.byProps.apply(null, names)); });
+  }
+  function store(name: string): any {
+    return known("store:" + name, function () { return metro.findByStoreName(name); });
+  }
+  function fromStore(name: string, method: string, args: any[]): any {
+    const s = store(name);
+    if (!s || typeof s[method] !== "function") return undefined;
+    const v = s[method].apply(s, args);
+    return v === null ? undefined : v;
+  }
+  function messages(): any {
+    return props("sendMessage", "receiveMessage");
+  }
+
+  const lookups = {
+    /** One of Discord's stores by name ("ReadStateStore"), or undefined. */
+    store: store,
+    /** A Discord module by the names it exports, or undefined. */
+    props: props,
+    me: function () { return fromStore("UserStore", "getCurrentUser", []); },
+    user: function (id: string) { return fromStore("UserStore", "getUser", [id]); },
+    channel: function (id: string) { return fromStore("ChannelStore", "getChannel", [id]); },
+    guild: function (id: string) { return fromStore("GuildStore", "getGuild", [id]); },
+    member: function (guildId: string, userId: string) { return fromStore("GuildMemberStore", "getMember", [guildId, userId]); },
+    message: function (channelId: string, id: string) { return fromStore("MessageStore", "getMessage", [channelId, id]); },
+    /** The open channel's id. */
+    channelId: function () { return fromStore("SelectedChannelStore", "getChannelId", []); },
+    guildId: function () { return fromStore("SelectedGuildStore", "getGuildId", []); },
+    /** What Discord shows for a user outside a server. */
+    nameOf: function (user: any): string { return (user && (user.globalName || user.global_name || user.username)) || "Unknown"; },
+    /** When something with this id was made, in milliseconds. */
+    idTime: function (id: unknown): number { return Math.floor(Number(id) / 4194304) + DISCORD_EPOCH; },
+    /** "#rrggbb" or "#rrggbbaa" as the number chat rows take. */
+    color: function (hex: string): number {
+      const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex);
+      if (!m) throw new TypeError("color needs #rrggbb or #rrggbbaa, got " + String(hex));
+      return parseInt((m[2] || "ff") + m[1], 16) | 0;
+    },
+    editText: editText,
+    formatDate: formatDate,
+  };
+
+  function copy(text: string, done?: string): boolean {
+    const clipboard = props("setString", "getString");
+    if (!clipboard || typeof clipboard.setString !== "function") {
+      deps.toast("Can't copy: Discord's clipboard was not found");
+      return false;
+    }
+    clipboard.setString(String(text));
+    if (done !== "") deps.toast(done || "Copied");
+    return true;
+  }
+
+  function reactNative(): any {
+    const k = deps.getKit();
+    return k ? k.RN : undefined;
+  }
+
+  function openUrl(url: string): void {
+    if (typeof url !== "string" || !/^https?:\/\/[^\s]+$/i.test(url)) throw new TypeError("openUrl needs an https:// link");
+    const k = deps.getKit();
+    const linking = k && k.Linking;
+    if (!linking || typeof linking.openURL !== "function") {
+      deps.toast("Can't open links: React Native's Linking was not found");
+      return;
+    }
+    Promise.resolve(linking.openURL(url)).then(undefined, function (e: unknown) { deps.toast("Can't open the link: " + errorMessage(e)); });
+  }
+
+  function confirm(o: { title: string; body?: string; confirm?: string; cancel?: string; danger?: boolean }): Promise<boolean> {
+    return new Promise(function (resolve) {
+      const k = deps.getKit();
+      // Nothing to ask with: don't do what the user would have been asked about.
+      if (!k || !k.Alert || typeof k.Alert.alert !== "function") return resolve(false);
+      k.Alert.alert(o.title, o.body || "", [
+        { text: o.cancel || "Cancel", style: "cancel", onPress: function () { resolve(false); } },
+        { text: o.confirm || "OK", style: o.danger ? "destructive" : "default", onPress: function () { resolve(true); } },
+      ], { cancelable: true, onDismiss: function () { resolve(false); } });
+    });
+  }
+
+  function share(text: string, title?: string): void {
+    const rn = reactNative();
+    const Share = rn && rn.Share;
+    if (!Share || typeof Share.share !== "function") {
+      copy(text);
+      return;
+    }
+    Promise.resolve(Share.share({ message: text, title: title })).then(undefined, function (e: unknown) { deps.toast("Can't share: " + errorMessage(e)); });
+  }
+
+  /** The text at an https address. Rejects on a status outside 200-299, more than `limit` bytes, or after 15 s. */
+  function fetchText(url: string, o?: { method?: string; headers?: Record<string, string>; body?: string; limit?: number }): Promise<string> {
+    const opts = o || {};
+    const limit = opts.limit || FETCH_LIMIT;
+    if (typeof url !== "string" || !/^https:\/\//i.test(url)) return Promise.reject(new TypeError("fetchText needs an https:// address"));
+    if (typeof G.fetch !== "function") return Promise.reject(new Error("This Discord has no fetch."));
+    const host = url.split("/")[2];
+    return new Promise(function (resolve, reject) {
+      const stopTimer = later(function () { reject(new Error(host + " took too long to answer")); }, FETCH_TIMEOUT_MS);
+      G.fetch(url, { method: opts.method || "GET", headers: opts.headers || {}, body: opts.body }).then(function (res: any) {
+        if (!(res.status >= 200 && res.status < 300)) throw new Error(host + " answered with status " + res.status);
+        return res.text();
+      }).then(function (text: string) {
+        if (utf8Length(text) > limit) throw new Error("The answer from " + host + " is larger than " + Math.round(limit / 1024) + " KiB");
+        return text;
+      }).then(function (t: string) { stopTimer(); resolve(t); }, function (e: unknown) { stopTimer(); reject(e); });
+    });
+  }
+
+  function insertText(channelId: string, text: string): void {
+    const inputs = props("getBestActiveInputForChannelId");
+    const input = inputs && typeof inputs.getBestActiveInputForChannelId === "function" ? inputs.getBestActiveInputForChannelId(channelId) : null;
+    if (text && input && typeof input.insertText === "function") input.insertText(text);
+  }
+
+  // ------------------------------------------------------------ chat rows
+  /** A small label next to the author's name, after the one Discord puts there (APP). */
+  function addTag(row: any, text: string, background?: string, color?: string): void {
+    if (row.tagText) {
+      row.tagText = row.tagText + " · " + text;
+      return;
+    }
+    row.tagText = text;
+    row.tagBackgroundColor = lookups.color(background || "#5865f2");
+    row.tagTextColor = lookups.color(color || "#ffffff");
+  }
+  /** Colours the whole row, with a bar at its edge. `row` is the third argument of onRow's function. */
+  function highlight(row: any, background: string, gutter: string): void {
+    row.backgroundHighlight = Object.assign({}, row.backgroundHighlight, { backgroundColor: lookups.color(background), gutterColor: lookups.color(gutter) });
+  }
+  function addText(row: any, text: string, first?: boolean): void {
+    const node = [{ type: "text", content: text }];
+    const content = Array.isArray(row.content) ? row.content : typeof row.content === "string" && row.content ? [{ type: "text", content: row.content }] : [];
+    row.content = first ? node.concat(content) : content.concat(node);
+  }
+
+  /** The helper for one plugin run. */
+  return function forPlugin(id: string, scope: Scope, log: Logger): any {
+    function fail(what: string, e: unknown): void {
+      log.error(what + " failed:", e);
+      deps.toast(what + " failed: " + errorMessage(e));
+    }
+
+    // ------------------------------------------------------------ messages
+    function onSend(fn: (message: any, channelId: string, options: any) => any): void {
+      scope.waitFor(messagesFilter, function (m) {
+        scope.patcher.instead(m, "sendMessage", function (this: any, args, original) {
+          const self = this;
+          const message = args[1];
+          if (direct || !message || typeof message.content !== "string") return original.apply(self, args);
+          const settle = function (v: Verdict): any {
+            if (v !== false && v !== "taken") return original.apply(self, args);
+            if (v === false) insertText(args[0], message.content);
+            return Promise.resolve();
+          };
+          const broken = function (e: unknown): any {
+            log.error("changing a message before it is sent failed; it goes out as it is:", e);
+            return original.apply(self, args);
+          };
+          let verdict: any;
+          try {
+            verdict = fn(message, args[0], args[3]);
+          } catch (e) {
+            return broken(e);
+          }
+          if (verdict && typeof verdict.then === "function") return verdict.then(settle, broken);
+          return settle(verdict);
+        });
+      });
+    }
+
+    function onEdit(fn: (message: any, channelId: string, messageId: string) => void): void {
+      scope.waitFor(messagesFilter, function (m) {
+        scope.patcher.before(m, "editMessage", function (args) {
+          if (args[2] && typeof args[2].content === "string") fn(args[2], args[0], args[1]);
+        });
+      });
+    }
+
+    /**
+     * Waits for a Discord part: exported names (["call", "ring"]), a store
+     * ("store:UserStore") or a source file ("path:modules/…/X.tsx").
+     */
+    function whenLoaded(target: string[] | string, method: string, fn: (m: any) => void): void {
+      const ready = function (m: any): void {
+        if (m && typeof m[method] === "function") fn(m);
+        else log.warn("Discord's " + method + " was not found; this part of the plugin does nothing");
+      };
+      if (Array.isArray(target)) scope.waitFor(f.byProps.apply(null, target), ready);
+      else if (target.indexOf("store:") === 0) scope.waitFor(f.byStoreName(target.slice(6)), ready);
+      else if (target.indexOf("path:") === 0) scope.waitForPath(target.slice(5), ready);
+      else throw new TypeError("a Discord part is a list of names, \"store:Name\" or \"path:file\"");
+    }
+    /** Runs `fn(args, original)` in place of one of Discord's functions. */
+    function replace(target: string[] | string, method: string, fn: (args: any[], original: Fn) => any): void {
+      whenLoaded(target, method, function (m) { scope.patcher.instead(m, method, fn as any); });
+    }
+    /** Asks `fn(args)` before one of Discord's functions runs: false, or a promise of false, stops it. A failing `fn` lets it run. */
+    function hold(target: string[] | string, method: string, fn: (args: any[]) => any): void {
+      replace(target, method, function (this: any, args, original) {
+        const self = this;
+        const go = function (verdict: any): any { return verdict === false ? undefined : original.apply(self, args); };
+        const broken = function (e: unknown): any {
+          log.error("asking before " + method + " failed; Discord goes on:", e);
+          return original.apply(self, args);
+        };
+        let verdict: any;
+        try {
+          verdict = fn(args);
+        } catch (e) {
+          return broken(e);
+        }
+        return verdict && typeof verdict.then === "function" ? verdict.then(go, broken) : go(verdict);
+      });
+    }
+
+    /** Before the reply bar opens; false (or a promise of it) keeps it closed. */
+    function onReply(fn: (reply: any) => any): void {
+      hold(["createPendingReply"], "createPendingReply", function (args) { return args[0] ? fn(args[0]) : undefined; });
+    }
+
+    function onUpload(fn: (upload: any) => void): void {
+      scope.waitFor(f.byProps("CloudUpload"), function (m) {
+        const proto = m.CloudUpload && m.CloudUpload.prototype;
+        const method = proto && ["upload", "reactNativeCompressAndExtractData"].filter(function (n) { return typeof proto[n] === "function"; })[0];
+        if (!method) return log.warn("Discord's upload function was not found: uploads are not changed");
+        scope.patcher.before(proto, method, function (this: any) { fn(this); });
+      });
+    }
+
+    // ---------------------------------------------------------------- rows
+    function rowManager(fn: (proto: any) => void): void {
+      scope.waitFor(f.byName("RowManager"), function (R) {
+        if (!R.prototype || typeof R.prototype.generate !== "function") return log.warn("Discord's chat rows changed: this plugin can't change them");
+        fn(R.prototype);
+      });
+    }
+    function onRow(fn: (rowMessage: any, message: any, row: any, data: any) => void): void {
+      rowManager(function (proto) {
+        scope.patcher.after(proto, "generate", function (args, row) {
+          const data = args[0];
+          if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) fn(row.message, data.message, row, data);
+        });
+      });
+    }
+    function beforeRow(fn: (data: any) => void): void {
+      rowManager(function (proto) {
+        scope.patcher.before(proto, "generate", function (args) {
+          const data = args[0];
+          if (data && data.rowType === MESSAGE_ROW && data.message) fn(data);
+        });
+      });
+    }
+
+    // ---------------------------------------------------------------- menu
+    interface Action { label: any; icon?: string; danger?: boolean; show?: (m: any) => any; run: (m: any) => any }
+    let actions: Action[] | null = null;
+    let open: { message: any; key: string } | null = null;
+    const inner = new WeakMap<object, Fn>();
+    const ours = new WeakSet<object>();
+    const hooked = new WeakSet<object>();
+
+    function runAction(a: Action, label: string, message: any): void {
+      try {
+        Promise.resolve(a.run(message)).then(undefined, function (e) { fail(label, e); });
+      } catch (e) {
+        fail(label, e);
+      }
+    }
+
+    function addRows(groups: any[], message: any, key: string): void {
+      const k = deps.getKit();
+      const design = props("ActionSheetRow");
+      const Row = design && design.ActionSheetRow;
+      const Group = Row && (Row.Group || design.ActionSheetRowGroup);
+      if (!k || !Row || !Group) return;
+      const h = k.React.createElement;
+      const rows: any[] = [];
+      actions!.forEach(function (a, i) {
+        if (a.show && !a.show(message)) return;
+        const label = typeof a.label === "function" ? a.label(message) : a.label;
+        const icon = a.icon ? k.icon(a.icon, a.danger ? "danger" : undefined) : null;
+        rows.push(h(Row, {
+          key: "fushicho:" + id + ":" + i, label: label, icon: icon || undefined, variant: a.danger ? "danger" : "default",
+          onPress: function () {
+            const sheets = props("openLazy", "hideActionSheet");
+            if (sheets) sheets.hideActionSheet(key);
+            runAction(a, label, message);
+          },
+        }));
+      });
+      const groupKey = GROUP_KEY + ":" + id;
+      if (!rows.length || groups.some(function (g) { return isElement(g) && g.key === groupKey; })) return;
+      const at = groups.reduce(function (last, g, i) { return isElement(g) && nameOfType(g.type) === "ActionSheetRowGroup" ? i : last; }, 0);
+      groups.splice(at + 1, 0, h(Group, { key: groupKey, hasIcons: true }, rows));
+    }
+
+    // The groups can sit a few components below the menu: follow its outermost element down to them.
+    function visit(tree: any, depth: number): any {
+      if (!actions || !open || scope.disposed) return tree;
+      const groups = findGroups(tree);
+      if (groups) {
+        addRows(groups, open.message, open.key);
+        return tree;
+      }
+      if (depth >= MAX_SHEET_DEPTH || !isElement(tree)) return tree;
+      const type = tree.type;
+      const render: Fn | null = typeof type === "function" ? type : type && typeof type.type === "function" ? type.type : type && typeof type.render === "function" ? type.render : null;
+      if (!render || ours.has(render) || (render.prototype && render.prototype.isReactComponent)) return tree;
+      let wrapped = inner.get(type);
+      if (!wrapped) {
+        wrapped = function (this: any) { return visit(render.apply(this, arguments as any), depth + 1); };
+        (wrapped as any).displayName = nameOfType(type);
+        ours.add(wrapped);
+        inner.set(type, wrapped);
+      }
+      return deps.getKit()!.React.createElement(wrapped, Object.assign({ key: tree.key }, tree.props));
+    }
+
+    function hookSheet(module: any): void {
+      if (!module || scope.disposed) return;
+      let holder = module;
+      let key = "default";
+      for (let i = 0; i < 4 && holder[key] && typeof holder[key] === "object"; i++) {
+        holder = holder[key];
+        key = typeof holder.render === "function" ? "render" : "type";
+      }
+      if (typeof holder[key] !== "function" || hooked.has(holder)) return;
+      hooked.add(holder);
+      scope.patcher.after(holder, key, function (args, tree) {
+        const message = args[0] && args[0].message;
+        if (message) open = { message: message, key: (open && open.key) || SHEET_KEY };
+        return visit(tree, 0);
+      });
+    }
+
+    function addMessageAction(action: Action): void {
+      if (!action || typeof action.run !== "function") throw new TypeError("addMessageAction needs { label, run }");
+      if (actions) {
+        actions.push(action);
+        return;
+      }
+      actions = [action];
+      scope.onDispose(function () { actions = null; open = null; });
+      scope.waitForPath(SHEET_PATH, hookSheet);
+      scope.waitFor(sheetsFilter, function (sheets) {
+        scope.patcher.before(sheets, "openLazy", function (args) {
+          const key = args[1];
+          const message = args[2] && args[2].message;
+          if (typeof key !== "string" || key.slice(-SHEET_KEY.length) !== SHEET_KEY || !message || !args[0] || typeof args[0].then !== "function") return;
+          open = { message: message, key: key };
+          args[0].then(hookSheet, function () { /* Discord shows its own error */ });
+        });
+      });
+    }
+
+    // ------------------------------------------------------------ commands
+    function addCommand(c: { name: string; description: string; options?: any[]; run: (args: any, ctx: any) => any }): void {
+      if (!c || typeof c.name !== "string" || typeof c.run !== "function") throw new TypeError("addCommand needs { name, description, run }");
+      scope.waitFor(f.byProps("getBuiltInCommands"), function () {
+        createCommands({ find: metro.find, filters: f } as any, scope.patcher, log, deps.toast, "").registerCommand({
+          name: c.name, description: c.description,
+          options: (c.options || []).map(function (o) {
+            const option: any = { name: o.name, description: o.description || o.name, type: OPTION_TYPES[o.type || "text"] || 3, required: !!o.required };
+            if (o.choices) option.choices = o.choices.map(function (v: string) { return { name: v, displayName: v, value: v }; });
+            return option;
+          }),
+          execute: function (args: any, ctx: any) {
+            const values: Record<string, any> = {};
+            if (Array.isArray(args)) args.forEach(function (a) { if (a && typeof a.name === "string") values[a.name] = a.value; });
+            const channel = ctx && ctx.channel;
+            const at = { channelId: channel ? channel.id : lookups.channelId(), guildId: ctx && ctx.guild ? ctx.guild.id : undefined, channel: channel };
+            return Promise.resolve(c.run(values, at)).then(function (out: any) {
+              if (typeof out === "string") return out ? { content: out } : undefined;
+              if (out && typeof out.local === "string") sayLocally(at.channelId, out.local);
+              return undefined;
+            });
+          },
+        });
+      });
+    }
+
+    // ---------------------------------------------------------------- flux
+    function on(type: string, fn: (event: any) => void): void {
+      if (typeof type !== "string" || typeof fn !== "function") throw new TypeError("on needs an event name and a function");
+      const listener = function (event: any): void {
+        try {
+          fn(event);
+        } catch (e) {
+          log.error("handling " + type + " failed:", e);
+        }
+      };
+      scope.waitFor(fluxFilter, function (flux) {
+        flux.subscribe(type, listener);
+        scope.onDispose(function () { flux.unsubscribe(type, listener); });
+      });
+    }
+    function intercept(types: string[], fn: (event: any) => any): void {
+      const wanted = new Set(types);
+      scope.waitFor(fluxFilter, function (flux) {
+        scope.patcher.instead(flux, "dispatch", function (this: any, args, original) {
+          const event = args[0];
+          if (event && wanted.has(event.type)) {
+            let out: any;
+            try {
+              out = fn(event);
+            } catch (e) {
+              log.error("looking at " + event.type + " failed:", e);
+            }
+            if (out === false) return Promise.resolve();
+          }
+          return original.apply(this, args);
+        });
+      });
+    }
+    /** Keeps messages away from Discord: new ones, and those in history as it loads. `test(message)` is true for each to drop. */
+    function dropMessages(test: (message: any) => boolean): void {
+      intercept(["MESSAGE_CREATE", "LOAD_MESSAGES_SUCCESS"], function (event) {
+        if (event.type === "MESSAGE_CREATE") return event.message && event.message.author && test(event.message) ? false : undefined;
+        if (Array.isArray(event.messages)) event.messages = event.messages.filter(function (m: any) { return !m || !m.author || !test(m); });
+        return undefined;
+      });
+    }
+    function dispatch(event: any): boolean {
+      const flux = known("flux", function () { return metro.find(fluxFilter); });
+      if (!flux) return false;
+      flux.dispatch(event);
+      return true;
+    }
+
+    // ------------------------------------------------------------- actions
+    /** Calls one of Discord's message functions; false (and a line in the log) when it isn't there. */
+    function call(name: string, args: any[]): boolean {
+      const m = messages();
+      if (!m || typeof m[name] !== "function") {
+        log.warn("Discord's " + name + " was not found");
+        return false;
+      }
+      const r = m[name].apply(m, args);
+      if (r && typeof r.then === "function") r.then(undefined, function (e: unknown) { log.warn(name + " failed:", errorMessage(e)); });
+      return true;
+    }
+    /** Sends a message as the user; onSend hooks don't see it. */
+    function send(channelId: string, content: string, options?: any): boolean {
+      direct++;
+      try {
+        return call("sendMessage", [channelId, { content: content, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }, undefined, options || {}]);
+      } finally {
+        direct--;
+      }
+    }
+    /** Shows a message only the user sees, like Discord's own command answers. */
+    function sayLocally(channelId: string, content: string): boolean {
+      return call("sendBotMessage", [channelId, content]);
+    }
+
+    return Object.freeze(Object.assign({}, lookups, {
+      onSend: onSend, onEdit: onEdit, onReply: onReply, onUpload: onUpload,
+      hold: hold, replace: replace,
+      onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText,
+      addMessageAction: addMessageAction, addCommand: addCommand,
+      on: on, intercept: intercept, dropMessages: dropMessages, dispatch: dispatch,
+      send: send, sayLocally: sayLocally,
+      edit: function (channelId: string, messageId: string, content: string) { return call("editMessage", [channelId, messageId, { content: content }]); },
+      remove: function (channelId: string, messageId: string) { return call("deleteMessage", [channelId, messageId]); },
+      jump: function (channelId: string, messageId: string) { return call("jumpToMessage", [{ channelId: channelId, messageId: messageId, flash: true, jumpType: "ANIMATED" }]); },
+      insertText: insertText, copy: copy, openUrl: openUrl, confirm: confirm, share: share,
+      fetchText: fetchText,
+      fetchJson: function (url: string, o?: any) { return fetchText(url, o).then(function (t) { return JSON.parse(t); }); },
+      /** Discord's own API: http().get({ url: "/users/@me" }), or undefined while it isn't loaded. */
+      http: function () { return props("getAPIBaseURL", "get", "post"); },
+    }));
+  };
+}

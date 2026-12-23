@@ -1,0 +1,216 @@
+// A small stand-in for the parts of Discord that api.discord (src/discord.ts)
+// and the library plugins use: messages, stores, Flux, chat rows, the
+// long-press menu, uploads, slash commands, typing, the clipboard and REST.
+// Shapes follow what plugins that work on current Discord builds rely on
+// (docs/plugin-library.md, "Discord parts"); it is not Discord's code.
+import { join } from "node:path";
+import { createWorld, DEFAULT_NATIVE, repoRoot } from "./harness.mjs";
+import { IDS } from "./bundle.mjs";
+
+const STATE = `
+  require(5000);
+  var D = __test.discord;
+  function record(name) { return function () { D.calls.push([name].concat(Array.prototype.slice.call(arguments))); return Promise.resolve({ ok: true, body: {} }); }; }
+`;
+
+const SETUP = `
+  __test.discord = {
+    calls: [], sent: [], edited: [], local: [], deleted: [], dispatched: [], uploads: [], inserted: [], copied: null, typing: [],
+    me: "100",
+    users: { "100": { id: "100", username: "me", globalName: "Me" }, "200": { id: "200", username: "ada", globalName: "Ada" }, "300": { id: "300", username: "bob", globalName: null, bot: true } },
+    channels: {
+      "10": { id: "10", type: 0, guild_id: "1", name: "general", topic: "Talk" },
+      "11": { id: "11", type: 0, guild_id: "1", name: "off-topic", nsfw_: true },
+      "20": { id: "20", type: 1, guild_id: null, name: "", recipients: ["200"] },
+      "30": { id: "30", type: 3, guild_id: null, name: "Friends", recipients: ["200", "300"], ownerId: "200" },
+    },
+    guilds: { "1": { id: "1", name: "Home", ownerId: "200", icon: "abc", banner: null, premiumTier: 2, roles: { "1": { id: "1", name: "@everyone", color: 0, position: 0 }, "77": { id: "77", name: "Mods", color: 0xff0000, position: 5 } } } },
+    messages: {}, members: { "1:200": { userId: "200", nick: "Countess", roles: ["77"], colorString: "#ff0000", joinedAt: "2020-01-02T03:04:05.000Z" }, "1:100": { userId: "100", nick: null, roles: [] } },
+    channelId: "10", guildId: "1", blocked: {}, ignored: {}, friends: { "200": "2021-05-06T00:00:00.000Z" }, unread: {}, drafts: {}, permissions: true,
+  };
+`;
+
+const store = (name, body) => `${STATE}
+  function Store() { this._dispatchToken = "ID_${name}"; }
+  Store.prototype.getName = function () { return "${name}"; };
+  Store.prototype.addChangeListener = function () {};
+  Store.prototype.emitChange = function () {};
+  var P = Store.prototype;
+  ${body}
+  module.exports = new Store();`;
+
+/** A module Discord names by its source file, as "path:…" finds it. */
+export const atPath = (id, path, code) => ({ id, code: `var t = require(4999); ${code}; t.fileFinishedImporting(${JSON.stringify(path)});` });
+
+export const DISCORD_MODULES = [
+  { id: 4999, code: "exports.fileFinishedImporting = function () {};" },
+  { id: 5000, code: SETUP },
+  { id: 5001, code: `${STATE}
+    module.exports = {
+      sendMessage: function (channelId, message, wait, options) { D.sent.push({ channelId: channelId, content: message.content, message: message, options: options }); return Promise.resolve({ body: { id: "9" } }); },
+      receiveMessage: record("receiveMessage"),
+      editMessage: function (channelId, id, message) { D.edited.push({ channelId: channelId, id: id, content: message.content }); return Promise.resolve({}); },
+      deleteMessage: function (channelId, id, local) { D.deleted.push([channelId, id, local]); return Promise.resolve({}); },
+      sendBotMessage: function (channelId, content) { D.local.push({ channelId: channelId, content: content }); },
+      startEditMessage: record("startEditMessage"),
+      jumpToMessage: record("jumpToMessage"),
+    };` },
+  { id: 5002, code: `${STATE}
+    function Dispatcher() { this._interceptors = []; this._subs = {}; }
+    Dispatcher.prototype.dispatch = function (a) { D.dispatched.push(a); (this._subs[a.type] || []).slice().forEach(function (f) { f(a); }); return Promise.resolve(); };
+    Dispatcher.prototype.subscribe = function (t, f) { (this._subs[t] = this._subs[t] || []).push(f); };
+    Dispatcher.prototype.unsubscribe = function (t, f) { this._subs[t] = (this._subs[t] || []).filter(function (x) { return x !== f; }); };
+    module.exports = new Dispatcher();
+    D.flux = module.exports;` },
+  { id: IDS.userStore, code: store("UserStore", `P.getCurrentUser = function () { return D.users[D.me]; }; P.getUser = function (id) { return D.users[id]; };`) },
+  { id: 5003, code: store("ChannelStore", `P.getChannel = function (id) { return D.channels[id]; }; P.getDMFromUserId = function (id) { return id === "200" ? "20" : undefined; }; P.getMutableGuildChannelsForGuild = function (g) { var o = {}; Object.keys(D.channels).forEach(function (k) { if (D.channels[k].guild_id === g) o[k] = D.channels[k]; }); return o; }; P.getMutablePrivateChannels = function () { var o = {}; Object.keys(D.channels).forEach(function (k) { if (!D.channels[k].guild_id) o[k] = D.channels[k]; }); return o; };`) },
+  { id: 5004, code: store("MessageStore", `P.getMessage = function (c, id) { return D.messages[id]; }; P.getMessages = function (c) { return { _array: Object.keys(D.messages).map(function (k) { return D.messages[k]; }).filter(function (m) { return m.channel_id === c; }) }; };`) },
+  { id: 5005, code: store("GuildStore", `P.getGuild = function (id) { return D.guilds[id]; }; P.getGuilds = function () { return D.guilds; };`) },
+  { id: 5006, code: store("SelectedChannelStore", `P.getChannelId = function () { return D.channelId; };`) },
+  { id: 5007, code: store("SelectedGuildStore", `P.getGuildId = function () { return D.guildId; };`) },
+  { id: 5008, code: store("RelationshipStore", `P.isBlocked = function (id) { return !!D.blocked[id]; }; P.isIgnored = function (id) { return !!D.ignored[id]; }; P.isFriend = function (id) { return !!D.friends[id]; }; P.getSince = function (id) { return D.friends[id]; }; P.getFriendIDs = function () { return Object.keys(D.friends); }; P.getPendingCount = function () { return 3; };`) },
+  { id: 5009, code: store("GuildMemberStore", `P.getMember = function (g, u) { return D.members[g + ":" + u]; }; P.getMembers = function (g) { return Object.keys(D.members).filter(function (k) { return k.indexOf(g + ":") === 0; }).map(function (k) { return D.members[k]; }); }; P.getMemberIds = function (g) { return P.getMembers(g).map(function (m) { return m.userId; }); }; P.getNick = function (g, u) { var m = D.members[g + ":" + u]; return m && m.nick; };`) },
+  { id: 5010, code: store("ReadStateStore", `P.hasUnread = function (id) { return !!D.unread[id]; }; P.lastMessageId = function (id) { return D.unread[id] || null; };`) },
+  { id: 5011, code: store("GuildChannelStore", `P.getChannels = function (g) { return { SELECTABLE: Object.keys(D.channels).filter(function (k) { return D.channels[k].guild_id === g; }).map(function (k) { return { channel: D.channels[k] }; }), VOCAL: [] }; };`) },
+  { id: 5012, code: store("MaskedLinkStore", `P.isTrustedDomain = function (u) { return false; }; P.isTrustedProtocol = function (u) { return false; };`) },
+  { id: 5013, code: store("SpotifyStore", `P.getTrack = function () { return D.track || null; };`) },
+  { id: 5014, code: store("UserProfileStore", `P.getUserProfile = function (id) { return (D.profiles || {})[id]; }; P.getGuildMemberProfile = function (u, g) { return (D.memberProfiles || {})[g + ":" + u]; };`) },
+  { id: 5015, code: store("PermissionStore", `P.can = function () { return D.permissions; };`) },
+  { id: 5016, code: store("DraftStore", `P.getDraft = function (id) { return D.drafts[id] || ""; };`) },
+  { id: 5017, code: store("MessageRequestStore", `P.getMessageRequestsCount = function () { return 4; };`) },
+  { id: 5018, code: store("VoiceStateStore", `P.getVoiceStatesForChannel = function () { return D.voice || {}; }; P.getVoiceStateForUser = function (id) { return (D.voice || {})[id]; };`) },
+  { id: 5019, code: store("PresenceStore", `P.getStatus = function (id) { return "online"; }; P.getActivities = function () { return []; };`) },
+  { id: 5020, code: `${STATE}
+    Object.defineProperty(exports, "__esModule", { value: true });
+    function RowManager() {}
+    RowManager.prototype.generate = function (data) {
+      if (data.rowType !== 1) return { rowType: data.rowType, text: data.text };
+      var m = data.message;
+      var text = data.renderContentOnly ? "" : m.content;
+      return { rowType: 1, message: {
+        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.nick || m.author.globalName || m.author.username, usernameColor: -1, timestamp: "Today at 12:00", edited: m.editedTimestamp ? "(edited)" : undefined,
+        content: text ? [{ type: "text", content: text }] : [], embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; return o; }), reactions: (m.reactions || []).slice(), avatarURL: "https://cdn.discordapp.com/avatars/1/a_b.webp?size=40", state: "SENT",
+      } };
+    };
+    exports.default = RowManager;
+    D.RowManager = RowManager;` },
+  { id: 5021, code: `${STATE}
+    module.exports = { openLazy: function (p, key, props) { D.sheet = { promise: p, key: key, props: props }; }, hideActionSheet: function (key) { D.calls.push(["hideActionSheet", key]); } };` },
+  { id: 5022, code: `
+    var React = require(${IDS.react});
+    function ActionSheetRow(p) { return React.createElement("ActionSheetRow", p); }
+    ActionSheetRow.Icon = function ActionSheetRowIcon(p) { return React.createElement("ActionSheetRowIcon", p); };
+    function ActionSheetRowGroup(p) { return React.createElement("ActionSheetRowGroup", p); }
+    ActionSheetRow.Group = ActionSheetRowGroup;
+    module.exports = { ActionSheetRow: ActionSheetRow, ActionSheetRowGroup: ActionSheetRowGroup };` },
+  { id: 5023, code: `module.exports = { getBuiltInCommands: function (type) { return [{ name: "shrug", type: 1 }]; } };` },
+  { id: 5024, code: `${STATE} module.exports = { startTyping: function (c) { D.typing.push(c); }, stopTyping: function () {} };` },
+  { id: 5025, code: `${STATE} module.exports = { createPendingReply: record("createPendingReply"), deletePendingReply: record("deletePendingReply") };` },
+  { id: 5026, code: `${STATE}
+    function CloudUpload(file) { this.filename = file.filename; this.mimeType = file.mimeType; this.item = file; this.spoiler = false; }
+    CloudUpload.prototype.upload = function () { D.uploads.push(this.filename); return Promise.resolve(); };
+    module.exports = { CloudUpload: CloudUpload };` },
+  { id: 5027, code: `${STATE} module.exports = { setString: function (s) { D.copied = s; }, getString: function () { return Promise.resolve(D.copied || ""); } };` },
+  { id: 5028, code: `${STATE}
+    function verb(name) { return function (o) { D.calls.push(["http." + name, o]); var r = D.http && D.http(name, o); return r instanceof Error ? Promise.reject(r) : Promise.resolve(r || { ok: true, status: 200, body: {} }); }; }
+    module.exports = { getAPIBaseURL: function () { return "https://discord.com/api/v9"; }, get: verb("get"), post: verb("post"), put: verb("put"), patch: verb("patch"), del: verb("del") };` },
+  { id: 5029, code: `${STATE} module.exports = { getBestActiveInputForChannelId: function (c) { return { insertText: function (t) { D.inserted.push([c, t]); } }; } };` },
+  { id: 5030, code: `${STATE} module.exports = { transitionToGuild: record("transitionToGuild") };` },
+];
+const REQUIRES = [...DISCORD_MODULES.map((m) => m.id), IDS.lazy].filter((id) => id !== IDS.lazy).map((id) => `require(${id});`).join("");
+
+export const libraryFile = (id) => join(repoRoot, "plugins", "library", id.slice(0, id.indexOf("-")), id.slice(id.indexOf("-") + 1) + ".js");
+
+/**
+ * A booted world with Discord's chat parts. `plugin(api)` registers a plugin
+ * with that start function as "probe"; `library` loads that library plugin
+ * (with `settings` as its saved settings) and turns it on.
+ */
+export async function discordWorld(o = {}) {
+  const id = o.library || "probe";
+  const native = { ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, plugins: { disabled: [], enabled: [id], settings: { [id]: o.settings || {} } } } };
+  const w = createWorld({ native }).loadCore();
+  if (o.library) {
+    if (!w.fushicho.plugins.list().some((p) => p.id === id)) w.loadPlugin(libraryFile(id));
+  } else {
+    w.fushicho.plugins.register({ id: "probe", settings: o.page, start(api) { w.api = api; if (o.plugin) return o.plugin(api); } });
+  }
+  w.boot({ extraModules: [...DISCORD_MODULES, ...(o.modules || [])], mainExtra: (o.late ? "" : REQUIRES) + (o.modules || []).map((m) => `require(${m.id});`).join("") + (o.setup || "") });
+  if (o.fetch) w.context.fetch = o.fetch; // after boot: Discord's bundle sets its own
+  if (o.late) w.loadDiscord = () => w.run(REQUIRES.replace(/require/g, "__r"));
+  await w.settle();
+  const D = w.D = w.T.discord;
+  w.find = (name) => D && w.run(`(function(){ return fushicho.metro.findByProps(${JSON.stringify(name)}); })()`);
+  /** Sends a message as Discord's composer does. */
+  w.send = async (content, options, channelId = "10") => {
+    const before = D.sent.length;
+    const result = await w.find("sendMessage").sendMessage(channelId, { content, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }, undefined, options);
+    await w.settle();
+    w.sendResult = result;
+    return D.sent.length > before ? D.sent[D.sent.length - 1].content : null;
+  };
+  w.edit = async (content, id2 = "501") => {
+    await w.find("sendMessage").editMessage("10", id2, { content });
+    await w.settle();
+    return D.edited.length ? D.edited[D.edited.length - 1].content : null;
+  };
+  /** A message as Discord's store keeps it; also put in the store. */
+  w.message = (m = {}) => {
+    const { author, ...rest } = m;
+    const msg = w.run("({})");
+    Object.assign(msg, { id: "500", channel_id: "10", content: "hello", type: 0, flags: 0, embeds: [], attachments: [], reactions: [], mentions: [], timestamp: new Date("2024-03-05T14:07:09Z"), editedTimestamp: null }, rest);
+    msg.author = typeof author === "object" ? author : D.users[author || "200"];
+    D.messages[msg.id] = msg;
+    return msg;
+  };
+  /** The chat row Discord would draw for a message. */
+  w.row = (m, extra = {}) => new D.RowManager().generate({ rowType: 1, message: m.id ? m : w.message(m), ...extra });
+  w.rowText = (m) => textOf(w.row(m).message.content);
+  w.dispatch = (action) => { D.flux.dispatch(action); return w.settle(); };
+  /** Runs a slash command; `args` by option name. Resolves to what was sent or shown. */
+  w.command = async (name, args = {}, channelId = "10") => {
+    const c = w.find("getBuiltInCommands").getBuiltInCommands(1).find((x) => x.name === name);
+    if (!c) throw new Error("no command /" + name);
+    const sent = D.sent.length;
+    const local = D.local.length;
+    c.execute(Object.keys(args).map((k) => ({ name: k, type: 3, value: args[k] })), { channel: D.channels[channelId], guild: D.guilds["1"] });
+    await w.settle(12);
+    return { sent: Array.from(D.sent).slice(sent).map((s) => s.content), local: Array.from(D.local).slice(local).map((s) => s.content) };
+  };
+  w.commands = () => [...w.find("getBuiltInCommands").getBuiltInCommands(1)].map((c) => c.name).filter((n) => n !== "shrug");
+  /** Opens the long-press menu of a message; returns our rows by label. */
+  w.menu = async (m, o2 = {}) => {
+    const msg = m.id ? m : w.message(m);
+    const Sheet = w.run(`(function () {
+      var React = __r(${IDS.react}), S = __r(5022);
+      function Inner(p) { return React.createElement("Sheet", null, [React.createElement(S.ActionSheetRowGroup, { key: "g" }, [React.createElement(S.ActionSheetRow, { key: "r", label: "Reply" })])]); }
+      ${o2.deep ? "function Outer(p) { return React.createElement(Inner, p); } return { default: Outer };" : "return { default: Inner };"}
+    })()`);
+    w.find("openLazy").openLazy(w.run("(function (m) { return Promise.resolve(m); })")(Sheet), "MessageLongPressActionSheet", { message: msg });
+    await w.settle();
+    let tree = Sheet.default({ message: msg });
+    while (tree && typeof tree.type === "function") tree = tree.type(tree.props);
+    const rows = {};
+    (function walk(n) {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) return void n.forEach(walk);
+      const name = n.type && (n.type.displayName || n.type.name);
+      if (name === "ActionSheetRow") rows[n.props.label] = n.props;
+      if (n.props) walk(n.props.children);
+    })(tree);
+    delete rows.Reply;
+    w.press = async (label) => { if (!rows[label]) throw new Error("no menu row " + label + " in " + Object.keys(rows).join(", ")); rows[label].onPress(); await w.settle(8); };
+    return rows;
+  };
+  w.alerts = () => w.T.alerts;
+  w.answer = async (yes) => { const a = w.T.alerts[w.T.alerts.length - 1]; a.buttons[yes ? a.buttons.length - 1 : 0].onPress(); await w.settle(8); };
+  w.stop = () => w.fushicho.plugins.stop(id);
+  return w;
+}
+
+export function textOf(content) {
+  if (content == null) return "";
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map(textOf).join("");
+  return textOf(content.content);
+}

@@ -1,0 +1,240 @@
+// api.discord (src/discord.ts): the shared helper plugins use for messages,
+// chat rows, the long-press menu, slash commands, Flux and uploads.
+// Everything set up through it is undone when the plugin stops.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { atPath, discordWorld, textOf } from "./helpers/discord.mjs";
+import { plain } from "./helpers/vendetta.mjs";
+
+test("onSend changes a message, also after a promise; stopping the plugin undoes it", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onSend((m) => { m.content += "!"; });
+    api.discord.onSend((m) => Promise.resolve().then(() => { m.content = m.content.toUpperCase(); }));
+  } });
+  assert.equal(await w.send("hi"), "HI!");
+  assert.deepEqual(plain(w.sendResult), { body: { id: "9" } }, "Discord's own answer comes back");
+  w.stop();
+  assert.equal(await w.send("hi"), "hi");
+});
+
+test("onSend: false holds the message back and puts its text into the input again; a failing hook never loses a message", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onSend((m) => (m.content === "no" ? false : m.content === "later no" ? Promise.resolve(false) : undefined));
+    api.discord.onSend((m) => { if (m.content === "boom") throw new Error("broken"); if (m.content === "late boom") return Promise.reject(new Error("broken")); });
+  } });
+  assert.equal(await w.send("no"), null);
+  assert.equal(await w.send("later no"), null);
+  assert.deepEqual(plain(w.D.inserted), [["10", "no"], ["10", "later no"]]);
+  assert.equal(await w.send("boom"), "boom");
+  assert.equal(await w.send("late boom"), "late boom");
+});
+
+test("onSend: \"taken\" means the plugin deals with the message itself", async () => {
+  const w = await discordWorld({ plugin(api) { api.discord.onSend((m, c) => { api.discord.send(c, "a"); return "taken"; }); } });
+  // send() from a plugin goes to Discord directly, not through the hooks again.
+  assert.equal(await w.send("x"), "a");
+  assert.equal(w.D.sent.length, 1);
+  assert.equal(w.D.inserted.length, 0);
+});
+
+test("onEdit, onReply and onUpload see what Discord is about to do", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onEdit((m, c, id) => { m.content = id + ":" + m.content; });
+    api.discord.onReply((r) => { r.shouldMention = false; });
+    api.discord.onUpload((u) => { u.filename = "x" + u.filename; });
+  } });
+  assert.equal(await w.edit("new"), "501:new");
+  const r = { shouldMention: true };
+  w.find("createPendingReply").createPendingReply(r);
+  assert.equal(r.shouldMention, false);
+  const { CloudUpload } = w.find("CloudUpload");
+  const file = { filename: "cat.png", mimeType: "image/png" };
+  await new CloudUpload(file).upload();
+  assert.deepEqual([...w.D.uploads], ["xcat.png"]);
+});
+
+test("onRow and beforeRow: chat rows; editText walks nested text; other row types are left alone", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onRow((row, message) => { row.content = api.discord.editText(row.content, (t) => t.replace("a", "b")); row.username = message.author.username; });
+    api.discord.beforeRow((data) => { if (data.message.content === "hide") data.renderContentOnly = true; });
+  } });
+  const row = w.row({ content: "cat" });
+  assert.equal(textOf(row.message.content), "cbt");
+  assert.equal(row.message.username, "ada");
+  assert.equal(w.rowText({ content: "hide" }), "");
+  assert.equal(new w.D.RowManager().generate({ rowType: "day", text: "Today" }).text, "Today");
+  const nested = w.api.discord.editText([{ type: "strong", content: [{ type: "text", content: "aa" }] }, { type: "link", target: "a", content: [{ type: "text", content: "a" }] }, { type: "codeBlock", content: "a" }], (t) => t.replace(/a/g, "z"));
+  assert.deepEqual(plain(nested), [{ type: "strong", content: [{ type: "text", content: "zz" }] }, { type: "link", target: "a", content: [{ type: "text", content: "z" }] }, { type: "codeBlock", content: "a" }]);
+});
+
+for (const deep of [false, true]) {
+  test("addMessageAction: a row in the long-press menu" + (deep ? ", also when the menu is drawn by an inner component" : ""), async () => {
+    const seen = [];
+    const w = await discordWorld({ plugin(api) {
+      api.discord.addMessageAction({ label: "Shout", icon: "FileIcon", run: (m) => { seen.push(m.content); } });
+      api.discord.addMessageAction({ label: (m) => "About " + m.author.username, show: (m) => m.content !== "secret", run() { throw new Error("broken"); } });
+    } });
+    const rows = await w.menu({ content: "hey" }, { deep });
+    assert.deepEqual(Object.keys(rows), ["Shout", "About ada"]);
+    await w.press("Shout");
+    assert.deepEqual(seen, ["hey"]);
+    assert.ok(w.D.calls.some((c) => c[0] === "hideActionSheet"));
+    await w.press("About ada");
+    assert.ok(w.T.toasts.some((t) => /broken/.test(t)), [...w.T.toasts].join());
+    assert.deepEqual(Object.keys(await w.menu({ content: "secret" }, { deep })), ["Shout"]);
+    w.stop();
+    assert.deepEqual(Object.keys(await w.menu({ content: "hey" }, { deep })), []);
+  });
+}
+
+test("addCommand: options by name; text is sent, { local } only you see; errors are told", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.addCommand({ name: "say", description: "Says", options: [{ name: "text", description: "What", required: true }, { name: "loud", type: "switch" }], run: (a, c) => (a.loud ? a.text.toUpperCase() : a.text) + c.channelId });
+    api.discord.addCommand({ name: "peek", description: "Peeks", run: () => Promise.resolve({ local: "only you" }) });
+    api.discord.addCommand({ name: "bad", description: "Fails", run() { throw new Error("no luck"); } });
+  } });
+  assert.deepEqual(w.commands(), ["say", "peek", "bad"]);
+  assert.deepEqual(await w.command("say", { text: "hi", loud: true }), { sent: ["HI10"], local: [] });
+  assert.deepEqual(await w.command("peek"), { sent: [], local: ["only you"] });
+  await w.command("bad");
+  assert.ok(w.T.toasts.some((t) => /no luck/.test(t)));
+  const say = w.find("getBuiltInCommands").getBuiltInCommands(1).find((c) => c.name === "say");
+  assert.deepEqual(plain(say.options.map((o) => [o.name, o.type, !!o.required])), [["text", 3, true], ["loud", 5, false]]);
+  w.stop();
+  assert.deepEqual(w.commands(), []);
+});
+
+test("on and intercept: Flux events; false drops one; both end with the plugin", async () => {
+  const got = [];
+  const w = await discordWorld({ plugin(api) {
+    api.discord.on("TYPING_START", (e) => got.push(e.userId));
+    api.discord.intercept(["MESSAGE_DELETE"], (e) => { if (e.id === "1") return false; e.seen = true; });
+  } });
+  const stored = [];
+  w.D.flux.subscribe("MESSAGE_DELETE", (e) => stored.push([e.id, e.seen]));
+  await w.dispatch({ type: "TYPING_START", userId: "7" });
+  await w.dispatch({ type: "MESSAGE_DELETE", id: "1" });
+  await w.dispatch({ type: "MESSAGE_DELETE", id: "2" });
+  assert.deepEqual(got, ["7"]);
+  assert.deepEqual(stored, [["2", true]]);
+  w.stop();
+  await w.dispatch({ type: "TYPING_START", userId: "8" });
+  await w.dispatch({ type: "MESSAGE_DELETE", id: "1" });
+  assert.deepEqual(got, ["7"]);
+  assert.equal(stored.length, 2);
+});
+
+test("lookups and actions: stores, current place, copy, open, confirm, colours, times", async () => {
+  const w = await discordWorld({});
+  const d = w.api.discord;
+  assert.equal(d.me().id, "100");
+  assert.equal(d.user("200").username, "ada");
+  assert.equal(d.channel("10").name, "general");
+  assert.equal(d.guild("1").name, "Home");
+  assert.equal(d.channelId(), "10");
+  assert.equal(d.guildId(), "1");
+  assert.equal(d.store("ReadStateStore").getName(), "ReadStateStore");
+  assert.equal(d.store("NoSuchStore"), undefined);
+  assert.equal(d.nameOf(d.user("200")), "Ada");
+  assert.equal(d.nameOf(d.user("300")), "bob");
+  d.copy("text", "Copied it");
+  assert.equal(w.D.copied, "text");
+  assert.ok(w.T.toasts.includes("Copied it"));
+  d.openUrl("https://example.org/a");
+  assert.deepEqual([...w.T.opened], ["https://example.org/a"]);
+  assert.throws(() => d.openUrl("intent://x"), /https/);
+  const yes = d.confirm({ title: "Sure?", body: "Really", confirm: "Do it" });
+  assert.equal(w.T.alerts[0].title, "Sure?");
+  await w.answer(true);
+  assert.equal(await yes, true);
+  const no = d.confirm({ title: "Again?" });
+  await w.answer(false);
+  assert.equal(await no, false);
+  assert.equal(new Date(d.idTime("175928847299117063")).toISOString(), "2016-04-30T11:18:25.796Z");
+  assert.equal(d.formatDate(new Date(2024, 2, 5, 14, 7, 9), "YYYY-MM-DD HH:mm:ss [at] h:mm A dddd D MMM"), "2024-03-05 14:07:09 at 2:07 PM Tuesday 5 Mar");
+  assert.equal(d.color("#ff8000"), 0xffff8000 | 0);
+  assert.equal(d.color("#ff800040"), 0x40ff8000 | 0);
+});
+
+test("fetchJson: https only, a size limit and errors that say what happened", async () => {
+  const w = await discordWorld({ fetch: (url, o) => Promise.resolve({ status: url.includes("bad") ? 500 : 200, url, text: () => Promise.resolve(url.includes("big") ? "x".repeat(5000) : JSON.stringify({ method: o.method, body: o.body })) }) });
+  const d = w.api.discord;
+  assert.deepEqual(plain(await d.fetchJson("https://a.example/x", { method: "POST", body: "q" })), { method: "POST", body: "q" });
+  await assert.rejects(d.fetchJson("https://a.example/bad"), /500/);
+  await assert.rejects(d.fetchText("https://a.example/big", { limit: 1000 }), /larger/);
+  await assert.rejects(d.fetchText("http://a.example/x"), /https/);
+});
+
+test("parts Discord loads later are still found; nothing is patched for a plugin that stopped before", async () => {
+  const w = await discordWorld({ late: true, plugin(api) { api.discord.onSend((m) => { m.content += "?"; }); api.discord.onRow((r) => { r.username = "x"; }); api.discord.on("A", () => {}); } });
+  assert.equal(w.api.discord.send("10", "x"), false, "nothing to send with yet");
+  w.loadDiscord();
+  w.D = w.T.discord;
+  await w.find("sendMessage").sendMessage("10", { content: "hi" });
+  assert.equal(w.D.sent[0].content, "hi?");
+
+  const s = await discordWorld({ late: true, plugin(api) { api.discord.onSend((m) => { m.content += "?"; }); api.discord.addMessageAction({ label: "L", run() {} }); api.discord.addCommand({ name: "c", description: "d", run() {} }); } });
+  s.stop();
+  s.loadDiscord();
+  s.D = s.T.discord;
+  await s.find("sendMessage").sendMessage("10", { content: "hi" });
+  assert.equal(s.D.sent[0].content, "hi");
+  assert.equal(s.find("getBuiltInCommands").getBuiltInCommands(1).length, 1);
+});
+
+test("hold and replace: Discord's own functions, by exported names, store or source path", async () => {
+  const w = await discordWorld({
+    modules: [{ id: 6001, code: `module.exports = { call: function (c) { __test.discord.calls.push(["call", c]); return "rang"; }, ring: function () {} };` }, atPath(6002, "modules/x/y.tsx", `exports.default = function () { return "asks"; }`)],
+    plugin(api) {
+      api.discord.hold(["call", "ring"], "call", (args) => (args[0] === "no" ? false : args[0] === "ask" ? api.discord.confirm({ title: "Call?" }) : undefined));
+      api.discord.hold(["call", "ring"], "ring", () => { throw new Error("broken"); });
+      api.discord.replace("store:MaskedLinkStore", "isTrustedDomain", () => true);
+      api.discord.replace("store:RelationshipStore", "getPendingCount", (args, original) => original() + 1);
+      api.discord.replace("path:modules/x/y.tsx", "default", () => "goes");
+    },
+  });
+  const calls = w.find("ring");
+  assert.equal(calls.call("no"), undefined);
+  assert.equal(calls.call("yes"), "rang");
+  const asked = calls.call("ask");
+  await w.answer(true);
+  assert.equal(await asked, "rang");
+  calls.call("ask");
+  await w.answer(false);
+  assert.deepEqual(plain(w.D.calls.filter((c) => c[0] === "call").map((c) => c[1])), ["yes", "ask"]);
+  assert.equal(calls.ring(), undefined, "a hook that fails lets the call through");
+  assert.equal(w.api.discord.store("MaskedLinkStore").isTrustedDomain("x"), true);
+  assert.equal(w.api.discord.store("RelationshipStore").getPendingCount(), 4);
+  assert.equal(w.run("__r(6002).default()"), "goes");
+  w.stop();
+  assert.equal(w.api.discord.store("MaskedLinkStore").isTrustedDomain("x"), false);
+});
+
+test("dropMessages: new and loaded messages a plugin doesn't want never reach Discord's stores", async () => {
+  const w = await discordWorld({ plugin(api) { api.discord.dropMessages((m) => m.author.id === "200"); } });
+  await w.dispatch({ type: "MESSAGE_CREATE", message: { id: "1", author: { id: "200" } } });
+  await w.dispatch({ type: "MESSAGE_CREATE", message: { id: "2", author: { id: "300" } } });
+  const load = { type: "LOAD_MESSAGES_SUCCESS", messages: [{ id: "3", author: { id: "200" } }, { id: "4", author: { id: "300" } }] };
+  await w.dispatch(load);
+  assert.deepEqual([...w.D.dispatched].map((e) => (e.message ? e.message.id : e.messages.map((m) => m.id).join())), ["2", "4"]);
+});
+
+test("row helpers: tags, highlight, added text", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onRow((row, message, whole) => {
+      api.discord.addTag(row, "Friend", "#336699");
+      api.discord.highlight(whole, "#ff000020", "#ff0000");
+      api.discord.addText(row, " after");
+      api.discord.addText(row, "before ", true);
+    });
+  } });
+  const row = w.row({ content: "x" });
+  assert.equal(row.message.tagText, "Friend");
+  assert.equal(row.message.tagBackgroundColor, 0xff336699 | 0);
+  assert.equal(row.message.tagTextColor, 0xffffffff | 0);
+  assert.deepEqual(plain(row.backgroundHighlight), { backgroundColor: 0x20ff0000, gutterColor: 0xffff0000 | 0 });
+  assert.equal(textOf(row.message.content), "before x after");
+  const bot = { tagText: "APP" };
+  w.api.discord.addTag(bot, "Mod");
+  assert.equal(bot.tagText, "APP · Mod");
+});

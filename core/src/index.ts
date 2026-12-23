@@ -35,6 +35,7 @@ import { checkValue, normalizePage, valueFor } from "./ui/pages";
 import { pluginPageId } from "./ui/screens";
 import { createSettingsUi } from "./ui/settings";
 import { createCompat } from "./compat";
+import { createDiscordHelpers } from "./discord";
 import { buildDiagnostics } from "./diagnostics";
 import { createToast } from "./ui/toast";
 import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
@@ -259,6 +260,10 @@ function main(): void {
 
   // ---------------------------------------------------------------- plugins
   let api: any = null; // the public object, built below
+  // Settings UI, created further down: the kit is only needed once a plugin draws something.
+  let kitFrom: ReturnType<typeof createSettingsUi> | null = null;
+  const getKit = function () { return kitFrom ? kitFrom.getKit() : null; };
+  const discordFor = createDiscordHelpers({ metro: metro, toast: function (t) { toast(t); }, getKit: getKit });
 
   const plugins = createPlugins({
     config: config,
@@ -270,13 +275,16 @@ function main(): void {
       let alive = true;
       scope.onDispose(function () { alive = false; });
       const storage = createStorage(config, id);
+      const logger = createLogger(id);
+      let discord: any = null; // made when the plugin first reads it
       const scoped = {
         id: id,
         version: VERSION,
         get ready() { return ready; },
         onReady: function (fn: () => void) { onReady(function () { if (alive) fn(); }); },
         onStop: scope.onDispose,
-        log: createLogger(id),
+        log: logger,
+        get discord() { return discord || (discord = discordFor(id, scope, logger)); },
         metro: Object.freeze({
           filters: metro.filters,
           find: metro.find,
@@ -510,7 +518,6 @@ function main(): void {
   // ------------------------------------------------- Vendetta plugins (compat/)
   // Created before the settings UI, which shows its pages; it reaches the UI
   // kit lazily, once `settings` exists.
-  let kitFrom: ReturnType<typeof createSettingsUi> | null = null;
   const compat = createCompat({
     log: createLogger("vendetta"),
     makeLogger: createLogger,
@@ -522,7 +529,7 @@ function main(): void {
     discordVersion: discordVersion || "unknown",
     discordBundle: native.discord.bundleKey,
     toast: function (text) { onReady(function () { toast(text); }); },
-    getKit: function () { return kitFrom ? kitFrom.getKit() : null; },
+    getKit: getKit,
     restart: function () { restart(); },
     reload: function () { reload(); },
     appInfo: function () { return appInfo(); },
