@@ -1149,6 +1149,7 @@ export function createCompat(deps: CompatDeps) {
       setForceLoading: setForceLoading,
       health: health,
     },
+    fetchText: fetchText,
     reload: deps.reload,
     toast: function (t: string) { deps.toast(t); },
     log: log,

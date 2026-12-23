@@ -3,16 +3,20 @@ import type { Kit } from "../ui/kit";
 import type { Nav, ScreenExtensions } from "../ui/screens";
 import { errorMessage } from "../util";
 import type { RunHealth } from "./guard";
-import type { Candidate } from "./install";
+import { createPluginBrowser } from "./browse";
+import type { Candidate, FetchText } from "./install";
 
 /**
  * The Vendetta parts of Settings > Fushicho: the "Add Vendetta plugin" page
- * (URL, then a confirmation with what the plugin is and a plain warning), and
- * on each Vendetta plugin's page its source, Check for update, Update (only
+ * (URL, then a confirmation with what the plugin is and a plain warning),
+ * "Browse plugins" (browse.ts), "Check all for updates", and on each Vendetta plugin's page its source, Check for update, Update (only
  * after the user saw what changes) and Uninstall.
  */
 
 export const ADD_PAGE = "vendetta-add";
+export const BROWSE_PAGE = "vendetta-browse";
+/** How many plugins "Check all for updates" asks at the same time. */
+const CHECKS_AT_ONCE = 4;
 
 export const WARNING = "A plugin runs inside Discord with your account: it can read your messages and your login token and act as you. " +
   "Fushicho can't check what a plugin does. Only install plugins from people you trust.";
@@ -33,6 +37,7 @@ interface VdApi {
 
 export interface VdScreenDeps {
   api: VdApi;
+  fetchText: FetchText;
   /** Runs Discord's JavaScript again: installs, updates and removals apply and the app stays open. */
   reload(): void;
   toast(text: string): void;
@@ -88,9 +93,58 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
     }
   }
 
+  // The plugin tapped in Browse plugins: the Add page opened next starts with it.
+  let chosen: string | null = null;
+  const browsePage = createPluginBrowser({
+    fetchText: deps.fetchText,
+    installed: function () { return api.list().filter(function (p) { return !p.removed; }).map(function (p) { return p.source; }); },
+    preview: function (source, nav) {
+      chosen = source;
+      nav.open("compat:" + ADD_PAGE);
+    },
+    log: deps.log,
+  });
+
+  // "Check all for updates": what the last run found, by plugin name.
+  let checkAll: { left: number; updates: string[]; failed: string[] } | null = null;
+  function startCheckAll(nav: Nav): void {
+    const queue = api.list().filter(function (p) { return !p.removed && !busy[p.id]; });
+    const run = { left: queue.length, updates: [] as string[], failed: [] as string[] };
+    checkAll = run;
+    nav.rerender();
+    const next = function (): void {
+      const p = queue.shift();
+      if (!p) return;
+      api.checkUpdate(p.id).then(function (u) {
+        if (u) run.updates.push(p.name);
+        notes[p.id] = { text: u ? "An update is available" : "Up to date", failed: false };
+      }, function (e: unknown) {
+        run.failed.push(p.name);
+        notes[p.id] = { text: "Couldn't check: " + errorMessage(e), failed: true };
+      }).then(function () {
+        run.left--;
+        nav.rerender();
+        next();
+      });
+    };
+    for (let i = 0; i < CHECKS_AT_ONCE; i++) next();
+  }
+  function checkAllText(): string {
+    const c = checkAll;
+    if (!c) return "Compares each plugin with what its author has online; nothing is installed";
+    if (c.left) return "Checking… " + c.left + " left";
+    const parts = [c.updates.length ? count(c.updates.length, "update", "updates") + " available: " + c.updates.sort().join(", ") + ". Open a plugin to update it" : "No updates"];
+    if (c.failed.length) parts.push("Couldn't check " + c.failed.sort().join(", "));
+    return parts.join(" · ");
+  }
+
   function addPage(k: Kit, nav: Nav): any[] {
     const React = k.React;
-    const urlState = React.useState("");
+    const urlState = React.useState(function () {
+      const first = chosen || "";
+      chosen = null;
+      return first;
+    });
     const stageState = React.useState({ kind: "enter" });
     const url: string = typeof urlState[0] === "string" ? urlState[0] : "";
     const stage: Stage = stageState[0] && stageState[0].kind ? stageState[0] : { kind: "enter" };
@@ -105,6 +159,9 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
         setStage({ kind: "enter", error: errorMessage(e) });
       });
     };
+
+    // Opened from Browse plugins: straight to the preview.
+    React.useEffect(function () { startCheck(); }, []);
 
     if (stage.kind === "enter" || stage.kind === "checking") {
       const parts: any[] = [
@@ -184,7 +241,17 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
     const rows: any[] = [k.row({
       key: "vd-add", label: "Add Vendetta plugin", subLabel: "Install a Vendetta, Bunny, Revenge or Kettu plugin from its URL",
       icon: k.icon("DownloadIcon"), arrow: true, onPress: function () { nav.open("compat:" + ADD_PAGE); },
+    }), k.row({
+      key: "vd-browse", label: "Browse plugins", subLabel: "Find one in the public list at plugins-list.pages.dev",
+      icon: k.icon("MagnifyingGlassIcon"), arrow: true, onPress: function () { nav.open("compat:" + BROWSE_PAGE); },
     })];
+    if (all.some(function (p) { return !p.removed; })) {
+      const running = checkAll !== null && checkAll.left > 0;
+      rows.push(k.row({
+        key: "vd-check-all", label: "Check all for updates", subLabel: checkAllText(),
+        icon: k.icon("RetryIcon"), disabled: running, onPress: function () { startCheckAll(nav); },
+      }));
+    }
     let reload = false;
     all.forEach(function (p) {
       if (!p.restartNeeded) return;
@@ -292,8 +359,8 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
   }
 
   return {
-    pageTitle: function (name: string) { return name === ADD_PAGE ? "Add Vendetta plugin" : null; },
-    page: function (name: string, k: Kit, nav: Nav) { return name === ADD_PAGE ? addPage(k, nav) : []; },
+    pageTitle: function (name: string) { return name === ADD_PAGE ? "Add Vendetta plugin" : name === BROWSE_PAGE ? "Browse plugins" : null; },
+    page: function (name: string, k: Kit, nav: Nav) { return name === ADD_PAGE ? addPage(k, nav) : name === BROWSE_PAGE ? browsePage(k, nav) : []; },
     pluginsPage: pluginsPage,
     pluginPage: pluginPage,
   };

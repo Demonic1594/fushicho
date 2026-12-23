@@ -103,7 +103,8 @@ export function slugFor(source: string): string {
   return (last || "plugin") + "-" + sha256Hex(source).slice(0, 6);
 }
 
-function str(v: unknown, max: number): string {
+/** Text from someone else's file: one line, at most `max` characters; "" when it isn't text. */
+export function str(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
   const s = v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
   return s.length > max ? s.slice(0, max) : s;
