@@ -675,7 +675,10 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   can't show a plugin is safe. The add page shows it under "What the code uses".
 - **Settings.** `ui/screens.ts` takes `extensions` (pages `compat:<name>`, extra groups on the
   Plugins page and on a plugin's page); `compat/screens.ts` provides the add page
-  (`compat:vendetta-add`) and the Vendetta rows. Extension failures are drawn as an error line.
+  (`compat:vendetta-add`), the Vendetta rows and "Check all for updates" (four plugins at a time).
+  `compat/browse.ts` is "Browse plugins" (`compat:vendetta-browse`): it reads the public list when the
+  page opens (at most 1 MiB and 2000 entries, kept for the session), runs every entry's link through
+  `normalizeSource` and hands a tapped one to the add page, so there is one way to install. Extension failures are drawn as an error line.
 
 ## 7. Tweaks
 

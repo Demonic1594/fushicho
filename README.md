@@ -75,7 +75,8 @@ Discord would otherwise do.
   with `before`/`after`/`instead`, store settings. Everything a plugin patches
   is undone when it stops.
 - **Vendetta plugins.** Plugins made for Vendetta, Bunny, Revenge and Kettu
-  can be added from their URL in Settings > Fushicho > Plugins. Fushicho shows
+  can be added in Settings > Fushicho > Plugins, from their URL or from a public
+  list you can search there. Fushicho shows
   what you are installing first, updates them only when you tap Update, and
   runs them through its own implementation of the Vendetta plugin API. Only
   tested with Fushicho's own test plugins so far, not with published plugins on

@@ -221,3 +221,13 @@ test.describe("settings", () => {
     assert.equal(send("https://ex.com/?ref=1"), "https://ex.com/");
   });
 });
+
+test("a link followed by thousands of dots doesn't hold Discord up", () => {
+  const { send } = running();
+  const text = "http://" + ".".repeat(3990) + "a";
+  const before = process.hrtime.bigint();
+  for (let i = 0; i < 20; i++) assert.equal(send(text), text);
+  const ms = Number(process.hrtime.bigint() - before) / 1e6;
+  assert.ok(ms < 40, "20 messages took " + Math.round(ms) + " ms");
+  assert.equal(send("(see https://ex.com/?fbclid=1)...?!"), "(see https://ex.com/)...?!");
+});

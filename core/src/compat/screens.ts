@@ -140,11 +140,7 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
 
   function addPage(k: Kit, nav: Nav): any[] {
     const React = k.React;
-    const urlState = React.useState(function () {
-      const first = chosen || "";
-      chosen = null;
-      return first;
-    });
+    const urlState = React.useState(chosen || "");
     const stageState = React.useState({ kind: "enter" });
     const url: string = typeof urlState[0] === "string" ? urlState[0] : "";
     const stage: Stage = stageState[0] && stageState[0].kind ? stageState[0] : { kind: "enter" };
@@ -160,8 +156,12 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
       });
     };
 
-    // Opened from Browse plugins: straight to the preview.
-    React.useEffect(function () { startCheck(); }, []);
+    // Opened from Browse plugins: straight to the preview. Forgotten here and not
+    // while drawing: React may throw a first drawing away and start over.
+    React.useEffect(function () {
+      chosen = null;
+      startCheck();
+    }, []);
 
     if (stage.kind === "enter" || stage.kind === "checking") {
       const parts: any[] = [

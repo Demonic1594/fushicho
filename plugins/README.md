@@ -12,9 +12,10 @@ core and before Discord's own code. Each file calls
 | [`silent-typing.js`](silent-typing.js) | Others no longer see "… is typing" while you write. | `startTyping` on the typing module |
 | [`silent-call.js`](silent-call.js) | Starts DM and group DM calls without ringing the other people. | `ring` on the call module |
 | [`clean-links.js`](clean-links.js) | Removes tracking parameters (`utm_*`, `fbclid`, `gclid`, …) from links you send or edit. Has a settings page with a sub page and a sub sub page (an example of nested settings). | `sendMessage`, `editMessage` |
+| [`send-timestamps.js`](send-timestamps.js) | A time in backticks, like `` `18:30` ``, is sent as a Discord timestamp: everyone sees it in their own time zone. | `sendMessage` |
 
 > [!WARNING]
-> The three feature samples target Discord modules by property name, based on
+> The four feature samples target Discord modules by property name, based on
 > what other public mods patch (each file cites its sources). They are
 > **not verified on the current Discord build**. If Discord renamed something,
 > the plugin logs a warning and does nothing; it does not crash Discord.

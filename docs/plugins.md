@@ -462,6 +462,16 @@ page and Discord keeps running.
    Install downloads the plugin once more and writes it only if the code is
    exactly what you were shown; if it changed in between, check it again.
 
+**Browse plugins**, below Add Vendetta plugin, finds one without a link: it shows
+the public list at [plugins-list.pages.dev](https://plugins-list.pages.dev/)
+with a search over names, descriptions and authors. Tapping a plugin opens the
+same preview as step 3. The list is kept by its own maintainers, not by
+Fushicho. Plugins it marks as broken are left out, and its note about a problem
+is shown with the plugin; "working" there means in other mods, not that it was
+tried in Fushicho. The list is downloaded when you open the page, once until the
+next reload (from its copy on GitHub when the site doesn't answer), and never
+otherwise.
+
 From a script or the console the same steps are
 `fushicho.plugins.installVendetta(url)`, `checkVendetta(url)` (checks only),
 `listVendetta()`, `checkVendettaUpdate(id)`, `updateVendetta(id)` and
@@ -478,6 +488,9 @@ installed version, with **Check for update**, **Update** and **Uninstall**.
   and size. Only a tap on it (and on the confirmation) writes the new code, and
   it runs after a reload. What is written is the code that check downloaded;
   if a later check found different code, the update you looked at is refused.
+- **Check all for updates**, on the Plugins page, does that check for every
+  Vendetta plugin and names the ones with an update and the ones it couldn't
+  check. It installs nothing either: open a plugin to update it.
 - **Uninstall** stops the plugin, then deletes its file and its saved settings
   (`vendetta/storage/<name>.json`, and the `.corrupt` copy kept if that file
   was ever damaged), and nothing else. A storage change still waiting to be

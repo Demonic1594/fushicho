@@ -90,7 +90,7 @@
 
   var URL_RE = /\bhttps?:\/\/[^\s<>]+/gi;
   // Punctuation that usually ends a sentence or closes markdown, not the link.
-  var TRAILING_RE = /[)\]}.,;:!?'"*_~]+$/;
+  var TRAILING = ")]}.,;:!?'\"*_~";
   // Inline code and code blocks are copied unchanged.
   var CODE_RE = /(```[\s\S]*?```|`[^`]+`)/;
 
@@ -170,10 +170,9 @@
 
   function cleanPlain(text, opts) {
     return text.replace(URL_RE, function (match) {
-      var trail = TRAILING_RE.exec(match);
-      var tail = trail ? trail[0] : "";
-      var link = match.slice(0, match.length - tail.length);
-      return cleanUrl(link, opts) + tail;
+      var end = match.length;
+      while (end > 0 && TRAILING.indexOf(match.charAt(end - 1)) !== -1) end--;
+      return cleanUrl(match.slice(0, end), opts) + match.slice(end);
     });
   }
 

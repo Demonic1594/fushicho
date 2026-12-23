@@ -19,6 +19,16 @@ on Android 17; the core runs inside Discord (its start notice shows).
   with a stand-in for Discord: 96 of 116 started before, 111 now, and the other
   5 stop on things the stand-in lacks. Starting there doesn't prove that a
   plugin does its job in the real Discord.
+- **Browse plugins** (Settings > Fushicho > Plugins): search the public list of
+  Vendetta, Bunny, Revenge and Kettu plugins at plugins-list.pages.dev and open
+  the usual install preview with a tap, without looking for links. Plugins the
+  list marks as broken are left out. The list is only downloaded when you open
+  the page. Not yet tried on a phone.
+- **Check all for updates** on the Plugins page checks every Vendetta plugin at
+  once and names those with an update. Installing stays your tap.
+- A new sample plugin, **Send timestamps**, after Vencord's SendTimestamps: a
+  time in backticks, like `` `18:30` ``, is sent as a Discord timestamp that
+  everyone sees in their own time zone. Not yet tried on a phone.
 - **Start Fushicho precompiled** (on by default): the loader now carries
   Fushicho's core compiled for Discord's JavaScript engine, so Discord doesn't
   compile 350 KB of it at every start. In the same engine on a PC, loading the
@@ -280,6 +290,8 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Fixed
 
+- **Clean links** (sample plugin): a link followed by thousands of dots could hold
+  Discord up while sending (192 ms on a PC). It no longer does.
 - A plugin that adds a slash command no longer fails to start when Discord's
   command list can't be found: it only goes without its command.
 - When a Vendetta plugin fails to start, the log now shows where in the plugin it
