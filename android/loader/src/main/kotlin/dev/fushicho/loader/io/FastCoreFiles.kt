@@ -15,7 +15,7 @@ class FastCoreFiles(home: File, private val apk: File?) {
     private val target = File(home, "fushicho.hbc")
     private val note = File(home, "fast-core")
 
-    /** The try of this start that `boot.ok` has not confirmed yet. */
+    /** The try of this start, until the core is heard from. */
     private var trying: FastCorePlan.Record? = null
 
     /** What the last [choose] did, for the tweak's report. */
@@ -54,7 +54,7 @@ class FastCoreFiles(home: File, private val apk: File?) {
         return step.why
     }
 
-    /** `boot.ok`: the core runs and Discord booted. Counts only when this start used the bytecode. */
+    /** The core called the loader, so it runs. Counts only when this start used the bytecode; cheap on every later call. */
     @Synchronized
     fun confirm() {
         val t = trying ?: return

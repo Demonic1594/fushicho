@@ -375,3 +375,17 @@ test("start notice: a broken link to the loader is named", () => {
   const w = createWorld({ native: { ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, tweaks: {} }, bridge: { version: 99 } } }).loadCore().boot();
   assert.match(w.T.toasts[0], /Its link to the loader isn't working: the loader offers bridge version 99/);
 });
+
+// The loader takes the core's first call as proof that the precompiled core runs (architecture.md section 1).
+for (const nativeModuleLocation of ["proxy", "legacy", "turbo", "rn"]) {
+  test("the core calls the loader within 2.5 s of loading, long before boot.ok (native modules: " + nativeModuleLocation + ")", async () => {
+    const w = createWorld({ options: { nativeModuleLocation } }).loadCore();
+    if (nativeModuleLocation === "proxy") assert.equal(w.T.bridgeCalls.length, 1, "at once where the bridge can be reached before Discord's bundle");
+    w.boot();
+    w.tick(2500);
+    await w.settle();
+    const methods = [...w.T.bridgeCalls].map((c) => c.method);
+    assert.ok(methods.length > 0, "a call");
+    assert.ok(!methods.includes("boot.ok"));
+  });
+}

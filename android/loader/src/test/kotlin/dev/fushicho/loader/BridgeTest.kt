@@ -22,12 +22,21 @@ import java.io.File
 import java.nio.file.Files
 
 class BridgeTest {
+    @Test fun everyCallSaysThatTheCoreRuns() {
+        bridge.handle(BridgeProtocol.Parsed.Call("bridge.info", emptyList()))
+        assertEquals("the first call, long before boot.ok", 1, heard)
+        bridge.handle(BridgeProtocol.Parsed.Call("no.such.method", emptyList()))
+        // After a reload the new run's calls count too.
+        assertEquals("also a call that fails", 2, heard)
+    }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private lateinit var home: File
     private lateinit var outside: File
     private lateinit var boot: BootGuard
     private lateinit var bridge: BridgeMethods
+    private var heard = 0
     private var restarts = 0
     private var restartFails = false
     private var lastIfCannotReopen: RestartPlan.IfCannotReopen? = null
@@ -53,7 +62,7 @@ class BridgeTest {
                 return "ReactHost.reload"
             }
         }
-        bridge = BridgeMethods(HomeFs(home), ConfigStore(File(home, "config.json")), boot, host)
+        bridge = BridgeMethods(HomeFs(home), ConfigStore(File(home, "config.json")), boot, host, onCall = { heard++ })
     }
 
     /** Sends a request map the way React Native hands it over (numbers as Double). */

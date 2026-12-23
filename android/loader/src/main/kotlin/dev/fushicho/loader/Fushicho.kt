@@ -54,7 +54,7 @@ class Fushicho(
 
     private val configStore = ConfigStore(File(home, "config.json"))
     private val fastCore = FastCoreFiles(home, modulePath?.let(::File))
-    private val bootGuard = BootGuard(File(home, "boot-count"), ExitReasons, onOk = fastCore::confirm)
+    private val bootGuard = BootGuard(File(home, "boot-count"), ExitReasons)
 
     /** `System.currentTimeMillis()` when the loader started in this process (the payload's `startedAt`). */
     private val startedAt = System.currentTimeMillis()
@@ -98,7 +98,7 @@ class Fushicho(
         step("hook check") { HookCheck.run() }
         step("native tweaks") { applyNativeTweaks(config, classLoader) }
         step("bridge") {
-            bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host))
+            bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host, onCall = fastCore::confirm))
         }
         step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
         step("bundle info") { DiscordBundle.install(classLoader) }

@@ -82,8 +82,11 @@ Bytecode runs only on the exact version it was made for, so the loader never gue
   `assets/fushicho.<version>.hbc`. No such asset, or a bundle that isn't bytecode: the plain core.
 - It extracts it to `home/fushicho.hbc` and checks that file's header too. Any error: the plain core.
 - `home/fast-core` notes the try (`<core id> <failures> <1 while trying>`) before the core runs;
-  `boot.ok` clears it. After 2 starts in a row that never got that far, the plain core runs until
-  Fushicho or Discord's bytecode version changes, or the tweak is switched off and on.
+  the core's first bridge call clears it (`bridge.info` or its first log lines, as soon as the
+  bridge can be reached, seconds before `boot.ok`), so closing Discord early isn't a failure. After a try that never got that far the next start runs the plain core,
+  and after 2 in a row every start does, until Fushicho or Discord's bytecode version changes or
+  the tweak is switched off and on. A crash after that first call counts for the boot guard
+  (section 5), whose safe mode runs the plain core.
 - Safe mode and the dev core always run plain JavaScript.
 
 In safe mode (`config.safeMode` true, reason `"user"`; crash-loop safe mode, or an unreadable `config.json`, from section 5) the

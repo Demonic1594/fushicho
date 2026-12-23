@@ -93,15 +93,15 @@ class FastCoreTest {
     @Test fun twoUnconfirmedTriesTurnItOffUntilTheCoreChanges() {
         val a = apk("assets/fushicho.98.hbc" to hbc(98))
         assertTrue("first try", files(a).choose(98) != null)
-        // No boot.ok: the next start uses the plain core.
+        // The core never called the loader: the next start uses the plain core.
         val second = files(a)
         assertNull("after one failed try", second.choose(98))
-        assertEquals("the last start with it didn't finish; the plain core is used this time", second.result.note)
+        assertEquals("the core didn't start from it last time; the plain core is used this time", second.result.note)
         assertTrue("tried once more", files(a).choose(98) != null)
         repeat(4) {
             val f = files(a)
             assertNull("off after two failed tries (start $it)", f.choose(98))
-            assertEquals("two starts with it didn't finish; the plain core is used until Fushicho is updated or you turn this off and on", f.result.note)
+            assertEquals("the core didn't start from it twice; the plain core is used until Fushicho is updated or you turn this off and on", f.result.note)
         }
         // A new core gets a new chance.
         assertTrue(files(apk("assets/fushicho.98.hbc" to hbc(98, "newer"))).choose(98) != null)
@@ -110,7 +110,7 @@ class FastCoreTest {
     @Test fun aPlainStartInBetweenDoesNotConfirmIt() {
         val a = apk("assets/fushicho.98.hbc" to hbc(98))
         files(a).choose(98)
-        files(a).apply { assertNull(choose(98)); confirm() } // boot.ok of a start on the plain core
+        files(a).apply { assertNull(choose(98)); confirm() } // a call from a start on the plain core
         files(a).choose(98)
         assertNull(files(a).choose(98))
         assertNull(files(a).choose(98))

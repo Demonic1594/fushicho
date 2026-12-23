@@ -8,9 +8,11 @@ package dev.fushicho.loader.logic
  * carries the core compiled for some versions (`assets/fushicho.<version>.hbc`) next to the plain
  * `fushicho.js`, which every Hermes can run. (Idea from Unbound's loader; written for Fushicho.)
  *
- * A start with the bytecode is written down before it runs and crossed out by `boot.ok`, which
- * only a core that runs can send. One that is never crossed out makes the next start use the
- * plain core; after [TRIES] of them in a row the bytecode is left alone until it changes.
+ * A start with the bytecode is written down before it runs and crossed out by the core's first
+ * call to the loader, which only a core that runs can make (`boot.ok` comes seconds later, after
+ * someone may have closed Discord again). One that is never crossed out makes the next start use
+ * the plain core; after [TRIES] of them in a row the bytecode is left alone until it changes. A
+ * crash after that first call is the boot guard's: its safe mode runs the plain core.
  */
 object FastCorePlan {
     /** Enough of the file for [versionOf]. */
@@ -60,6 +62,6 @@ object FastCorePlan {
         return Step(true, last.copy(trying = true), null)
     }
 
-    private const val ONCE = "the last start with it didn't finish; the plain core is used this time"
-    private const val OFF = "two starts with it didn't finish; the plain core is used until Fushicho is updated or you turn this off and on"
+    private const val ONCE = "the core didn't start from it last time; the plain core is used this time"
+    private const val OFF = "the core didn't start from it twice; the plain core is used until Fushicho is updated or you turn this off and on"
 }

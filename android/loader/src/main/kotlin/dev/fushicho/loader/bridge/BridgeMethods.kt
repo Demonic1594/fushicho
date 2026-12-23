@@ -36,6 +36,8 @@ class BridgeMethods(
     private val config: ConfigStore,
     private val boot: BootGuard,
     private val host: AppHost,
+    /** Called on every call: only a core that runs can make one. */
+    private val onCall: () -> Unit = {},
 ) {
     class BridgeException(message: String) : RuntimeException(message)
 
@@ -48,6 +50,7 @@ class BridgeMethods(
 
     /** Handles a parsed request and returns the full response map (`{result}` or `{error}`). */
     fun handle(call: BridgeProtocol.Parsed.Call): Map<String, Any?> = try {
+        onCall()
         if (!firstCallSeen) {
             firstCallSeen = true
             Logger.i("Bridge: first call from the core (${call.method})")
