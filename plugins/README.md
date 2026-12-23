@@ -5,6 +5,9 @@ core and before Discord's own code. Each file calls
 `fushicho.plugins.register({...})` once. The full guide is in
 [`docs/plugins.md`](../docs/plugins.md).
 
+Looking for plugins to use? The [plugin library](library/README.md) has over 100,
+which the app can browse and get. The files here are examples to learn from.
+
 | File | What it does | Patches |
 |---|---|---|
 | [`hello.js`](hello.js) | Shows a toast when Fushicho starts. Use it to check that plugins load. | nothing |

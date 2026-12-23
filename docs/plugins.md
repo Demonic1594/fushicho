@@ -97,6 +97,7 @@ Discord starts
 | `authors` | string[] | no (recommended) | |
 | `stop()` | function | no (recommended) | Reset your own state. Can be empty. |
 | `settings` | object | no | Your plugin's settings page, drawn in Settings > Fushicho > Plugins > your plugin. See [Settings pages](#settings-pages). |
+| `origin` | object | no | For a plugin made after one of another client: `{ client, plugin, by, differs }`. Fushicho shows it on the plugin's page. See [Plugin library](plugin-library.md). |
 
 `register` throws a `TypeError` if `id` doesn't match the pattern, `start` is
 missing, or `stop` is given but isn't a function. Registering the same `id`
@@ -161,10 +162,84 @@ you rarely need it. Several plugins can patch the same function; removing one
 patch leaves the others in place, and the original is put back when the last
 one goes. A hook that throws is logged and skipped; it does not break Discord.
 
+### `api.discord` — Discord's common parts
+
+What most plugins need, ready to use: you don't look for modules, and a change
+in Discord is fixed in one place. Everything waits for the Discord part it
+needs and is undone when the plugin stops. If a part is missing, that piece
+logs a warning or does nothing. Which parts it uses and where they were seen:
+[plugin-library.md](plugin-library.md#discord-parts). Not verified on a phone yet.
+
+```js
+start: function (api) {
+  var d = api.discord;
+  d.onSend(function (message) { message.content = message.content.replace("teh", "the"); });
+  d.addMessageAction({ label: "Copy in capitals", icon: "CopyIcon", run: function (m) { d.copy(m.content.toUpperCase()); } });
+}
+```
+
+**Messages you send**
+
+| Member | Description |
+|---|---|
+| `onSend(fn(message, channelId, options))` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. |
+| `onEdit(fn(message, channelId, messageId))` | Before an edit is sent; change `message.content`. |
+| `onReply(fn(reply))` | Before the reply bar opens; `false` keeps it closed. |
+| `onUpload(fn(upload))` | Before a file is uploaded; change for example `upload.filename`. |
+
+**Messages you see**
+
+| Member | Description |
+|---|---|
+| `onRow(fn(rowMessage, message, row, data))` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. |
+| `beforeRow(fn(data))` | Before it does. |
+| `addTag(rowMessage, text, background?, color?)`, `addText(rowMessage, text, first?)`, `colorName(rowMessage, "#rrggbb")` | A label next to the name, text after (or before) the message, the name's colour. |
+| `highlight(row, background, gutter)` | Colours the whole row; takes `row`, not `rowMessage`. |
+| `spoilerMedia(rowMessage)`, `revealSpoilers(rowMessage)` | Covers pictures and files; uncovers all spoilers. |
+| `redraw(channelId, messageId, changes?)` | Draws a message again, with changes only this phone sees. |
+| `dropMessages(test(message))` | Messages Discord shouldn't show: `true` drops one. |
+
+**Menu, commands, events**
+
+| Member | Description |
+|---|---|
+| `addMessageAction({ label, icon, danger, show(message), run(message) })` | A row in a message's long-press menu. `label` may be a function of the message. |
+| `addCommand({ name, description, options, run(args, at) })` | A slash command. An option is `{ name, description, type, required, choices }`, its type `text`, `number`, `switch`, `user`, `channel` or `role`. `at` has `channelId`, `guildId` and `channel`. Return a text to send it, `{ local: text }` to show it only to the user. `addCommand` returns a function that removes the command. |
+| `on(type, fn(event))` | Listens to one of Discord's Flux events. |
+| `intercept(types, fn(event))` | Before Discord handles these events; change `event`, or return `false` to drop it. |
+| `dispatch(event)` | Hands Discord an event. Plugins' `intercept` functions don't see it. |
+| `hold(target, method, fn(args))` | Asks before one of Discord's functions runs; `false`, or a promise of it, stops it. |
+| `replace(target, method, fn(args, original))` | Runs in place of one of Discord's functions. `target` is a list of exported names (`["call", "ring"]`), a store (`"store:UserStore"`) or a source file (`"path:modules/…/X.tsx"`). |
+| `later(ms, fn)`, `every(ms, fn)` | Timers that end with the plugin. `later` returns a function that cancels it. |
+
+**Actions**
+
+| Member | Description |
+|---|---|
+| `send(channelId, text)` | Sends a message as the user, past the `onSend` functions. Resolves to `true` once Discord sent it, otherwise `false`. |
+| `sayLocally(channelId, text)` | A message only the user sees. |
+| `edit(channelId, id, text)`, `remove(channelId, id)`, `jump(channelId, id)`, `openChannel(channelId)` | `false` when Discord's function isn't there, or the channel is gone (`openChannel`). |
+| `insertText(channelId, text)`, `copy(text, toast?)`, `share(text, title?)`, `openUrl(url)` | |
+| `confirm({ title, body, confirm, cancel, danger })` | Asks the user; resolves to `true` or `false`. |
+| `fetchText(url, options?)`, `fetchJson(url, options?)` | An `https:` address. Rejects on an error status, after 15 seconds, or above 512 KiB (`options.limit`). |
+| `finalUrl(url)` | Where a link leads after its redirects. The link's site is asked. |
+| `http()` | Discord's own API client, or `undefined` while it isn't loaded. |
+
+**Lookups**
+
+| Member | Description |
+|---|---|
+| `me()`, `user(id)`, `channel(id)`, `guild(id)`, `member(guildId, userId)`, `roles(guildId)`, `message(channelId, id)`, `loaded(channelId)`, `channelId()`, `guildId()` | Discord's own objects, or `undefined`. `loaded` is the messages this phone has of a channel, oldest first. |
+| `store(name)`, `props(...names)` | A store or module, or `undefined` while it isn't loaded. |
+| `can(permission, place)` | Whether the user has a permission (its number) in a channel or server. |
+| `nameOf(user)`, `idTime(id)`, `color("#rrggbb")`, `formatDate(date, pattern)`, `ids(text)` | Small helpers: display name, time in an id, a colour as rows take it, a date as text, the ids in a settings field. |
+| `editText(content, fn)`, `outsideCode(text, fn)` | Changes the text of a row's content, or of a message, and leaves code alone. |
+
 ### Other members
 
 | Member | Description |
 |---|---|
+| `api.onStop(fn)` | Runs `fn` when the plugin stops, for what you changed without `api`. |
 | `api.storage.get(key)`, `api.storage.set(key, value)` | Your plugin's settings, see [Storage](#storage). |
 | `api.settings.get(key)`, `.set(key, value)`, `.define(page)`, `.open(subPage?)` | Values and page of your settings, see [Settings pages](#settings-pages). |
 | `api.ui.toast(text)` | Shows a short Android toast. |
@@ -413,8 +488,9 @@ Tips:
 1. **Never crash Discord.** Check that every module and property exists before
    you use it, keep hooks small, and let a missing module mean "do nothing".
 2. **Undo everything on stop.** Make every patch and wait through `api` so the
-   core can undo it. If you change anything else (a timer, a value you set on
-   an object), undo it yourself in `stop()`.
+   core can undo it. If you change anything else (a value you set on an
+   object), undo it yourself in `stop()` or with `api.onStop`. For timers use
+   `api.discord.later` and `every`.
 3. **Use only `api`.** Not the global `fushicho`, and no other mod's globals.
 4. **Expect lazy modules.** Use `waitFor`, not a one-off `find` in `start`.
 5. **Stay small and fast.** Hooks on hot paths (message rendering, typing) run

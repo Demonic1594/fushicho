@@ -2,8 +2,11 @@
 // chat rows, the long-press menu, slash commands, Flux and uploads.
 // Everything set up through it is undone when the plugin stops.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { atPath, discordWorld, textOf } from "./helpers/discord.mjs";
+import { repoRoot } from "./helpers/harness.mjs";
 import { plain } from "./helpers/vendetta.mjs";
 
 test("onSend changes a message, also after a promise; stopping the plugin undoes it", async () => {
@@ -331,3 +334,13 @@ test("openChannel and finalUrl", async () => {
   await assert.rejects(w.api.discord.finalUrl("javascript:1"));
 });
 function plainCalls(w, name) { return JSON.parse(JSON.stringify(w.D.calls.filter((c) => c[0] === name))); }
+
+test("the plugin guide names every member of api.discord, and none that isn't there", async () => {
+  const w = await discordWorld({ plugin(api) { api.log.info(Object.keys(api.discord).join(",")); } });
+  const line = w.T.logs.map((l) => l.text).find((t) => /onSend,/.test(t));
+  const members = line.slice(line.lastIndexOf("] ") + 2).trim().split(",").sort();
+  const guide = readFileSync(join(repoRoot, "docs", "plugins.md"), "utf8").split("### `api.discord`")[1].split("\n### ")[0];
+  const named = new Set();
+  for (const row of guide.split("\n").filter((l) => /^\| `/.test(l))) for (const m of row.split(" | ")[0].matchAll(/`([a-zA-Z]+)\(/g)) named.add(m[1]);
+  assert.deepEqual([...named].sort(), members);
+});

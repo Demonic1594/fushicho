@@ -12,6 +12,21 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- **Plugin library**: 112 plugins written for Fushicho after ones from other
+  clients (41 Vencord, 32 Aliucord, 10 Bluecord, 29 Unbound). Browse them by
+  original client in Settings > Fushicho > Plugins > Plugin library, or search
+  all of them, and get only the ones you want: each is one small file. Each
+  says who made the original and what works differently here. Where two clients
+  have a similar plugin, both are there. Tested against a stand-in for Discord
+  and in its JavaScript engine, not on a phone yet. It opens in the app once
+  the repository is public.
+- **Built-in plugins**: 12 essentials (such as Message logger, Silent typing,
+  No reply mention and Split messages) come with Fushicho and are off until you
+  turn them on.
+- For plugin authors: **`api.discord`**, Discord's common parts in one place
+  (messages, chat rows, the message menu, slash commands, events, lookups), and
+  `origin` in a plugin's definition. See docs/plugins.md and
+  docs/plugin-library.md.
 - **Many more Vendetta, Bunny, Revenge and Kettu plugins start.** Newer ones also
   use a global named `bunny`, which Fushicho didn't have; it now has the parts
   that published plugins use. Tried with every plugin in the public list at

@@ -173,11 +173,15 @@ the loader has read the file again.
   "safeMode": false,
   "devCore": false,
   "tweaks": { "<tweakId>": true },
-  "plugins": { "disabled": [], "settings": { "<pluginId>": {} } }
+  "plugins": { "disabled": [], "enabled": [], "settings": { "<pluginId>": {} } }
 }
 ```
 
 A tweak missing from `tweaks` uses its own default.
+
+`plugins.disabled` names the installed plugins that are off: a plugin file is on unless it is
+listed. `plugins.enabled` names the plugins built into the core that are on: those are off unless
+listed. A config without `enabled` (from before it existed) has none on.
 
 `plugins.turnOffAll: true` is written by the loader's recovery dialog (section 5, "Native
 recovery"). The core then turns off every plugin that registers in that session (late ones
@@ -335,6 +339,7 @@ fushicho.bridge: { call(method, ...args) => Promise }
 fushicho.ui: { toast(text), openSettings(page?) }
 // scoped plugin api only:
 api.settings: { define(page) => problems[], get(key), set(key, value), open(subPage?) }
+api.discord: { … } // Discord's common parts; plugins.md "api.discord", core/src/discord.ts
 ```
 
 Plugin definition:
@@ -362,7 +367,8 @@ Clarifications (v1, as implemented):
   module exports are held directly. Without `WeakRef` every patch is held directly; loader.log says
   which at start.
 - Plugin definition: `id` and `start` are required; `name`, `description`, `version`, `authors`, `stop`,
-  `settings` (a declarative settings page, see plugins.md "Settings pages") optional.
+  `settings` (a declarative settings page, see plugins.md "Settings pages") and `origin` (the plugin
+  of another client it is modelled on) optional.
   A duplicate id is ignored (the first copy wins). A plugin registered after boot starts at once if enabled.
 - A throwing `start` is logged, its scope is undone, and `plugins.list()` shows `running: false` and `error`.
   A throwing hook is logged and skipped.
@@ -416,6 +422,29 @@ Degraded ready: if the probe still can't find Metro after about 15 seconds, the 
 warning and still marks Discord as booted and sends `boot.ok`, so this doesn't trigger crash-loop
 safe mode. Plugins start, but module finders find nothing (and `waitFor` doesn't call back) until
 modules appear.
+
+### Plugin library (`core/src/library/`, `plugins/library/`)
+
+User view and how to add a plugin: [plugin-library.md](plugin-library.md).
+
+- **Files.** `plugins/library/<client>/<name>.js` registers the plugin `<client>-<name>`.
+  `core/scripts/library.mjs` runs each file with nothing but a `register` function, checks its
+  definition and syntax, and writes `index.json` (`format: 1`; per plugin `id, name, description,
+  client, original, by, differs, version, api, size, sha256`) and the README. A test fails when either
+  is out of step with the files.
+- **Built in.** The build puts the files named in `builtin.json` into the core as functions, through
+  the module `fushicho:builtins`. `builtins.ts` registers them from their facts; the function runs when
+  the plugin first starts or its settings page is needed. They count as installed only while on. A
+  plugin file with the same id takes the built-in one's place.
+- **Browsing.** `library/index.ts` fetches `index.json` from `LIBRARY_URL` (this repository's `main`
+  on raw.githubusercontent.com) when a library page opens, and keeps it for the session. The list is
+  untrusted: every field is checked and cut, unknown clients and malformed ids are left out, and a
+  plugin's address is made from its id, never read from the list.
+- **Get.** Downloads one file (256 KiB cap), compares size and SHA-256 with the list, writes
+  `plugins/lib-<id>.js` through the bridge and records version and hash under the storage namespace of
+  the library. Nothing downloaded is evaluated in the running session; the file runs from the next
+  reload. The hash guards against damaged or mismatched downloads, not against a changed repository.
+- **`api`.** An entry whose `api` is above the core's `LIBRARY_API` is shown, but can't be got.
 
 ### Vendetta compatibility (`core/src/compat/`)
 

@@ -57,6 +57,21 @@ drawing (`core/src/ui/flame.ts`); its PNG is drawn from the path by
 | [apksig](https://android.googlesource.com/platform/tools/apksig/) and [pxb AXML](https://github.com/pxb1988/axml) | Apache-2.0 | Bundled inside the LSPatch release. The manager uses them directly to install beside the official Discord: pxb's library to read and write the binary manifest, apksig to sign the rewritten APKs again. |
 | [Xposed framework API](https://github.com/rovo89/XposedBridge) | see its repository | The loader is written against the classic Xposed API. A compile-only stand-in (`android/xposed-api`) declares the classes; the real ones come from LSPosed or LSPatch at runtime. |
 
+## Plugin library
+
+The plugins in [`plugins/library`](../plugins/library/README.md) do what
+plugins of these clients do. Their source was read to learn what each plugin
+does and which parts of Discord it uses; the code is Fushicho's own, with none
+copied. The list names every original and who made it. They have no part in
+Fushicho's versions.
+
+| Client | License |
+|---|---|
+| [Vencord](https://github.com/Vendicated/Vencord) | GPL-3.0 |
+| [Aliucord](https://github.com/Aliucord/Aliucord) and its [plugins](https://github.com/Aliucord/plugins) | OSL-3.0 (the mod), GPL-3.0 (the plugins) |
+| [Bluecord](https://github.com/bluemods/Bluecord) | MIT |
+| [Unbound](https://github.com/unbound-mod/client) | GPL-3.0 |
+
 ## Sample plugins
 
 The sample plugins in `plugins/` target the same Discord modules as these

@@ -13,7 +13,7 @@
 
 **A lightweight client mod for the official Discord Android app: small speed tweaks, a plugin API, and a safe mode that keeps Discord usable.**
 
-[Install](docs/install.md) · [Write a plugin](docs/plugins.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
+[Install](docs/install.md) · [Plugins](plugins/library/README.md) · [Write a plugin](docs/plugins.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -74,6 +74,12 @@ Discord would otherwise do.
   API: find Discord's modules (including ones that load late), patch functions
   with `before`/`after`/`instead`, store settings. Everything a plugin patches
   is undone when it stops.
+- **Plugin library.** Over 100 plugins written for Fushicho after ones from Vencord,
+  Aliucord, Bluecord and Unbound, sorted by the client they come from. A dozen
+  essentials are built in and off until you turn them on; the rest you browse
+  in Settings > Fushicho > Plugins > Plugin library and get one at a time.
+  Tested against a stand-in for Discord, not on a phone yet.
+  See the [list](plugins/library/README.md).
 - **Vendetta plugins.** Plugins made for Vendetta, Bunny, Revenge and Kettu
   can be added in Settings > Fushicho > Plugins, from their URL or from a public
   list you can search there. Fushicho shows
@@ -124,8 +130,7 @@ Full guide: **[`docs/install.md`](docs/install.md)**. Requires Android 9 or newe
 
 Development builds of `fushicho-loader.apk` and `fushicho-manager.apk` (with
 `SHA256SUMS`) are on the repository's Releases page under **Development build**
-(tag `dev`), rebuilt on every push to `main`. The repository is private, so you
-need access to it.
+(tag `dev`), rebuilt on every push to `main`.
 
 Read the install guide first: replacing a signed app means uninstalling the
 original, which signs you out.
@@ -188,17 +193,19 @@ The APKs end up in `android/loader/build/outputs/apk/debug/` and
 ```
 core/       JavaScript/TypeScript that runs in Discord's engine before Discord's bundle
 plugins/    sample plugins (plain JS) and their tests
+  library/  the plugin library, one folder per original client
 android/
   loader/   Xposed module (Kotlin): injects core and plugins, native tweaks, bridge
   manager/  installer app for phones without root (uses LSPatch)
 scripts/    desktop scripts that patch Discord with LSPatch (no root)
-docs/       install guide, plugin guide, architecture, images
+docs/       install guide, plugin guide, plugin library, architecture, images
 .github/    CI: builds and tests everything, publishes the dev prerelease
 ```
 
 ## Credits
 
-Fushicho borrows ideas, not code, from Revenge, Bunny, Kettu and Vendetta, and
+Fushicho borrows ideas, not code, from Revenge, Bunny, Kettu, Vendetta, Vencord,
+Aliucord, Bluecord and Unbound, and
 uses LSPatch as a library in the manager. See [`docs/CREDITS.md`](docs/CREDITS.md).
 
 ## Disclaimer

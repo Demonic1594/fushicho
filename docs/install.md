@@ -36,8 +36,7 @@ There are two ways to get it there:
 ## Downloads
 
 There is no stable release yet. CI publishes a **Development build** prerelease (tag `dev`) on
-the repository's Releases page, rebuilt on every push to `main`. The repository is private, so you
-need access to it to see the release. None of these builds has been tested on a real phone yet.
+the repository's Releases page, rebuilt on every push to `main`. None of these builds has been tested on a real phone yet.
 It has:
 
 | File | What it is |
