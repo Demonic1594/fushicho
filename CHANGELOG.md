@@ -18,8 +18,7 @@ on Android 17; the core runs inside Discord (its start notice shows).
   all of them, and get only the ones you want: each is one small file. Each
   says who made the original and what works differently here. Where two clients
   have a similar plugin, both are there. Tested against a stand-in for Discord
-  and in its JavaScript engine, not on a phone yet. It opens in the app once
-  the repository is public.
+  and in its JavaScript engine, not on a phone yet.
 - **Built-in plugins**: 12 essentials (such as Message logger, Silent typing,
   No reply mention and Split messages) come with Fushicho and are off until you
   turn them on.
