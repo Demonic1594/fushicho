@@ -66,7 +66,7 @@ export const DISCORD_MODULES = [
   { id: 5003, code: store("ChannelStore", `P.getChannel = function (id) { return D.channels[id]; }; P.getDMFromUserId = function (id) { return id === "200" ? "20" : undefined; }; P.getMutableGuildChannelsForGuild = function (g) { var o = {}; Object.keys(D.channels).forEach(function (k) { if (D.channels[k].guild_id === g) o[k] = D.channels[k]; }); return o; }; P.getMutablePrivateChannels = function () { var o = {}; Object.keys(D.channels).forEach(function (k) { if (!D.channels[k].guild_id) o[k] = D.channels[k]; }); return o; };`) },
   { id: 5004, code: store("MessageStore", `P.getMessage = function (c, id) { return D.messages[id]; }; P.getMessages = function (c) { return { _array: Object.keys(D.messages).map(function (k) { return D.messages[k]; }).filter(function (m) { return m.channel_id === c; }) }; };`) },
   { id: 5005, code: store("GuildStore", `P.getGuild = function (id) { return D.guilds[id]; }; P.getGuilds = function () { return D.guilds; };`) },
-  { id: 5006, code: store("SelectedChannelStore", `P.getChannelId = function () { return D.channelId; };`) },
+  { id: 5006, code: store("SelectedChannelStore", `P.getChannelId = function () { return D.channelId; }; P.getVoiceChannelId = function () { return D.voiceChannelId || null; };`) },
   { id: 5007, code: store("SelectedGuildStore", `P.getGuildId = function () { return D.guildId; };`) },
   { id: 5008, code: store("RelationshipStore", `P.isBlocked = function (id) { return !!D.blocked[id]; }; P.isIgnored = function (id) { return !!D.ignored[id]; }; P.isFriend = function (id) { return !!D.friends[id]; }; P.getSince = function (id) { return D.friends[id]; }; P.getFriendIDs = function () { return Object.keys(D.friends); }; P.getPendingCount = function () { return 3; }; P.getNickname = function (id) { return (D.friendNames || {})[id]; };`) },
   { id: 5009, code: store("GuildMemberStore", `P.getMember = function (g, u) { return D.members[g + ":" + u]; }; P.getMembers = function (g) { return Object.keys(D.members).filter(function (k) { return k.indexOf(g + ":") === 0; }).map(function (k) { return D.members[k]; }); }; P.getMemberIds = function (g) { return P.getMembers(g).map(function (m) { return m.userId; }); }; P.getNick = function (g, u) { var m = D.members[g + ":" + u]; return m && m.nick; };`) },
@@ -116,7 +116,15 @@ export const DISCORD_MODULES = [
     function verb(name) { return function (o) { D.calls.push(["http." + name, o]); var r = D.http && D.http(name, o); return r instanceof Error ? Promise.reject(r) : Promise.resolve(r || { ok: true, status: 200, body: {} }); }; }
     module.exports = { getAPIBaseURL: function () { return "https://discord.com/api/v9"; }, get: verb("get"), post: verb("post"), put: verb("put"), patch: verb("patch"), del: verb("del") };` },
   { id: 5029, code: `${STATE} module.exports = { getBestActiveInputForChannelId: function (c) { return { insertText: function (t) { D.inserted.push([c, t]); } }; } };` },
-  { id: 5030, code: `${STATE} module.exports = { transitionToGuild: record("transitionToGuild") };` },
+  { id: 5030, code: `${STATE} module.exports = { transitionToGuild: record("transitionToGuild"), transitionToChannel: record("transitionToChannel") };` },
+  { id: 5031, code: `${STATE} module.exports = { selectVoiceChannel: record("selectVoiceChannel"), selectChannel: record("selectChannel") };` },
+  { id: 5032, code: `${STATE} module.exports = { call: record("call"), ring: record("ring"), stopRinging: record("stopRinging") };` },
+  { id: 5033, code: `${STATE} module.exports = { updateGuildNotificationSettings: record("updateGuildNotificationSettings") };` },
+  { id: 5034, code: `${STATE} module.exports = { fetchAssetIds: function (app, keys) { return Promise.resolve(keys.map(function (k) { return "mp:" + app + "/" + k; })); }, getAssetIds: function () { return []; } };` },
+  { id: 5035, code: store("SlowmodeStore", `P.getSlowmodeCooldownGuess = function () { return D.cooldown || 0; }; P.isChannelOnCooldown = function () { return (D.cooldown || 0) > 0; };`) },
+  { id: 5036, code: store("GuildAvailabilityStore", `P.isUnavailable = function (id) { return !!(D.unavailable || {})[id]; };`) },
+  { id: 5037, code: `${STATE} module.exports = { toggleShowAllChannels: record("toggleShowAllChannels") };` },
+  { id: 5038, code: store("UserGuildSettingsStore", `P.isOptInEnabled = function () { return true; };`) },
 ];
 const REQUIRES = [...DISCORD_MODULES.map((m) => m.id), IDS.lazy].filter((id) => id !== IDS.lazy).map((id) => `require(${id});`).join("");
 
@@ -205,6 +213,9 @@ export async function discordWorld(o = {}) {
   };
   w.alerts = () => w.T.alerts;
   w.answer = async (yes) => { const a = w.T.alerts[w.T.alerts.length - 1]; a.buttons[yes ? a.buttons.length - 1 : 0].onPress(); await w.settle(8); };
+  w.toasts = () => Array.from(w.T.toasts);
+  /** Lets `ms` pass, second by second, with what each second starts. */
+  w.pass = async (ms) => { for (let t = 0; t < ms; t += 1000) { w.tick(1000); await w.settle(); } };
   w.stop = () => w.fushicho.plugins.stop(id);
   return w;
 }

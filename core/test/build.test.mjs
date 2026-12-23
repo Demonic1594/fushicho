@@ -79,6 +79,9 @@ test("the syntax check rejects what Hermes can't run", () => {
   assert.match(checkHermesSyntax("var a = { ...b };")[0], /ES2016/);
   assert.match(checkHermesSyntax("try {} catch {}")[0], /ES2016/);
   assert.deepEqual(checkHermesSyntax("var f = (a, ...b) => `x${a}`; function* g() { yield 1; } for (const x of []) {}"), []);
+  // Hermes' patterns are ahead of its syntax (its doc/RegExp.md): what comes before, and names for groups.
+  assert.deepEqual(checkHermesSyntax("var r = /(?<![a-z])(?<n>\\d+)/g;"), []);
+  assert.equal(checkHermesSyntax("var r = /(?<n>a)(?<n>b/;").length, 1);
 });
 
 // Runs the real Hermes engine when available. Set HERMES_BIN to a `hermes`

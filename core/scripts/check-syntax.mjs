@@ -1,12 +1,27 @@
 // Checks that built code only uses syntax Hermes runs: it must parse as
 // ECMAScript 2016 (so no async/await, object spread, ?. or ??), and it must
-// not contain classes or `with` (older Hermes rejects both).
+// not contain classes or `with` (older Hermes rejects both). Patterns may use
+// ES2018's lookbehind and named groups, which Hermes has long run
+// (doc/RegExp.md in its repository).
 import * as acorn from "acorn";
+
+const PATTERNS = 9; // ES2018, as acorn counts
+class HermesParser extends acorn.Parser {
+  readRegexp() {
+    const syntax = this.options.ecmaVersion;
+    this.options.ecmaVersion = PATTERNS;
+    try {
+      return super.readRegexp();
+    } finally {
+      this.options.ecmaVersion = syntax;
+    }
+  }
+}
 
 export function checkHermesSyntax(code) {
   let ast;
   try {
-    ast = acorn.parse(code, { ecmaVersion: 2016, sourceType: "script", locations: true });
+    ast = HermesParser.parse(code, { ecmaVersion: 2016, sourceType: "script", locations: true });
   } catch (e) {
     return ["does not parse as ES2016: " + e.message];
   }

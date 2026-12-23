@@ -23,6 +23,7 @@ import { errorMessage, later } from "./util";
  *   intercept(types,fn) before a Flux event is handled; false drops it
  *   dropMessages(test)  messages Discord shouldn't get to see
  *   redraw()            draws a message's row again
+ *   later(), every()    timers that end with the plugin
  *   hold(), replace()   any other Discord function, by names, store or file
  *
  * plus lookups (stores, users, channels) and actions (send, copy, confirm…).
@@ -304,6 +305,32 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     Promise.resolve(Share.share({ message: text, title: title })).then(undefined, function (e: unknown) { deps.toast("Can't share: " + errorMessage(e)); });
   }
 
+  /** `work`, or an error when `host` took longer than 15 s. */
+  function inTime<T>(host: string, work: Promise<T>): Promise<T> {
+    return new Promise(function (resolve, reject) {
+      const stopTimer = later(function () { reject(new Error(host + " took too long to answer")); }, FETCH_TIMEOUT_MS);
+      work.then(function (v) { stopTimer(); resolve(v); }, function (e) { stopTimer(); reject(e); });
+    });
+  }
+
+  /** Where a link leads after its redirects. The link's site is asked, without loading the page. */
+  function finalUrl(url: string): Promise<string> {
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return Promise.reject(new TypeError("finalUrl needs an https:// link"));
+    if (typeof G.fetch !== "function") return Promise.reject(new Error("This Discord has no fetch."));
+    return inTime(url.split("/")[2], G.fetch(url, { method: "HEAD" }).then(function (res: any) {
+      if (!res.url) throw new Error("This Discord doesn't tell where a link leads.");
+      return res.url;
+    }));
+  }
+
+  /** Opens a channel; false when it is gone or Discord's function wasn't found. */
+  function openChannel(channelId: string): boolean {
+    const router = props("transitionToChannel");
+    if (!router || !lookups.channel(channelId)) return false;
+    router.transitionToChannel(channelId);
+    return true;
+  }
+
   /** The text at an https address. Rejects on a status outside 200-299, more than `limit` bytes, or after 15 s. */
   function fetchText(url: string, o?: { method?: string; headers?: Record<string, string>; body?: string; limit?: number }): Promise<string> {
     const opts = o || {};
@@ -311,16 +338,13 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     if (typeof url !== "string" || !/^https:\/\//i.test(url)) return Promise.reject(new TypeError("fetchText needs an https:// address"));
     if (typeof G.fetch !== "function") return Promise.reject(new Error("This Discord has no fetch."));
     const host = url.split("/")[2];
-    return new Promise(function (resolve, reject) {
-      const stopTimer = later(function () { reject(new Error(host + " took too long to answer")); }, FETCH_TIMEOUT_MS);
-      G.fetch(url, { method: opts.method || "GET", headers: opts.headers || {}, body: opts.body }).then(function (res: any) {
-        if (!(res.status >= 200 && res.status < 300)) throw new Error(host + " answered with status " + res.status);
-        return res.text();
-      }).then(function (text: string) {
-        if (utf8Length(text) > limit) throw new Error("The answer from " + host + " is larger than " + Math.round(limit / 1024) + " KiB");
-        return text;
-      }).then(function (t: string) { stopTimer(); resolve(t); }, function (e: unknown) { stopTimer(); reject(e); });
-    });
+    return inTime(host, G.fetch(url, { method: opts.method || "GET", headers: opts.headers || {}, body: opts.body }).then(function (res: any) {
+      if (!(res.status >= 200 && res.status < 300)) throw new Error(host + " answered with status " + res.status);
+      return res.text();
+    }).then(function (text: string) {
+      if (utf8Length(text) > limit) throw new Error("The answer from " + host + " is larger than " + Math.round(limit / 1024) + " KiB");
+      return text;
+    }));
   }
 
   function insertText(channelId: string, text: string): void {
@@ -392,6 +416,31 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     function fail(what: string, e: unknown): void {
       log.error(what + " failed:", e);
       deps.toast(what + " failed: " + errorMessage(e));
+    }
+
+    // -------------------------------------------------------------- timers
+    let timers: Set<() => void> | null = null;
+    /** Runs `fn` once after `ms` milliseconds, unless the plugin stops first. Returns a function that cancels it. */
+    function runLater(ms: number, fn: () => void): () => void {
+      if (!timers) {
+        timers = new Set();
+        scope.onDispose(function () { timers!.forEach(function (cancel) { cancel(); }); });
+      }
+      const running = timers;
+      const cancel = later(function () {
+        running.delete(cancel);
+        try {
+          fn();
+        } catch (e) {
+          log.error("a timer's function failed:", e);
+        }
+      }, ms);
+      running.add(cancel);
+      return function () { running.delete(cancel); cancel(); };
+    }
+    /** Runs `fn` every `ms` milliseconds until the plugin stops. */
+    function every(ms: number, fn: () => void): void {
+      runLater(ms, function () { every(ms, fn); fn(); });
     }
 
     // ------------------------------------------------------------ messages
@@ -758,6 +807,8 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       edit: function (channelId: string, messageId: string, content: string) { return call("editMessage", [channelId, messageId, { content: content }]); },
       remove: function (channelId: string, messageId: string) { return call("deleteMessage", [channelId, messageId]); },
       jump: function (channelId: string, messageId: string) { return call("jumpToMessage", [{ channelId: channelId, messageId: messageId, flash: true, jumpType: "ANIMATED" }]); },
+      later: runLater, every: every,
+      openChannel: openChannel, finalUrl: finalUrl,
       insertText: insertText, copy: copy, openUrl: openUrl, confirm: confirm, share: share,
       fetchText: fetchText,
       fetchJson: function (url: string, o?: any) { return fetchText(url, o).then(function (t) { return JSON.parse(t); }); },

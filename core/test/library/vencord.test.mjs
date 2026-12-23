@@ -259,3 +259,129 @@ test("copy-user-urls and reverse-image-search: from a message's menu", async () 
   assert.equal(img.T.opened.at(-1), "https://yandex.com/images/search?rpt=imageview&url=https%3A%2F%2Fcdn.example%2Fa%20b.png");
   assert.deepEqual(Object.keys(await img.menu(img.message({ id: "501", attachments: [{ url: "https://x/a.zip", content_type: "application/zip" }] }))), []);
 });
+
+const calls = (w, name) => plain(w.D.calls.filter((c) => c[0] === name).map((c) => c.slice(1)));
+
+test("relationship-notifier: tells who removed you and what you were removed from, not what you did yourself", async () => {
+  const w = await world("relationship-notifier");
+  const title = () => w.alerts().at(-1)?.title;
+  await w.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
+  assert.equal(title(), "Ada (ada) removed you as a friend");
+  await w.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 3, id: "300" } });
+  assert.equal(title(), "bob took back their friend request");
+  await w.dispatch({ type: "GUILD_DELETE", guild: { id: "1", unavailable: true } });
+  assert.equal(w.alerts().length, 2, "a server that is down isn't gone");
+  await w.dispatch({ type: "GUILD_DELETE", guild: { id: "1" } });
+  assert.equal(title(), "You are no longer in the server Home");
+  await w.dispatch({ type: "CHANNEL_DELETE", channel: { id: "30", type: 3 } });
+  assert.equal(title(), "You are no longer in the group Friends");
+  const own = await world("relationship-notifier");
+  const http = own.find("getAPIBaseURL");
+  await http.del({ url: "/users/@me/relationships/200" });
+  await http.del({ url: "/users/@me/guilds/1" });
+  await http.del({ url: "/channels/30" });
+  await own.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
+  await own.dispatch({ type: "GUILD_DELETE", guild: { id: "1" } });
+  await own.dispatch({ type: "CHANNEL_DELETE", channel: { id: "30", type: 3 } });
+  assert.equal(own.alerts().length, 0);
+  const off = await world("relationship-notifier", { friends: false, asWindow: false });
+  await off.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
+  await off.dispatch({ type: "GUILD_DELETE", guild: { id: "1" } });
+  assert.equal(off.alerts().length, 0);
+  assert.deepEqual(off.toasts(), ["You are no longer in the server Home"]);
+});
+
+test("relationship-notifier: also what happened while Discord was closed", async () => {
+  const seen = { friends: { 200: "Ada", 999: "Old friend" }, guilds: { 1: "Home", 9: "Old server", 8: "Down now" } };
+  const w = await world("relationship-notifier", { seen }, { setup: "__test.discord.unavailable = { 8: true };" });
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  assert.equal(w.alerts().length, 1);
+  assert.match(w.alerts()[0].message, /Old friend[\s\S]*Old server/);
+  assert.doesNotMatch(w.alerts()[0].message, /Ada|Home|Down/);
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  assert.equal(w.alerts().length, 1, "said once");
+  const first = await world("relationship-notifier");
+  await first.dispatch({ type: "CONNECTION_OPEN" });
+  await first.pass(6000);
+  assert.equal(first.alerts().length, 0, "nothing to compare with yet");
+});
+
+test("new-guild-settings: a server you join is muted the way you set", async () => {
+  const w = await world("new-guild-settings");
+  await w.dispatch({ type: "INVITE_ACCEPT_SUCCESS", invite: { new_member: false, guild: { id: "1" } } });
+  assert.deepEqual(calls(w, "updateGuildNotificationSettings"), []);
+  await w.dispatch({ type: "INVITE_ACCEPT_SUCCESS", invite: { new_member: true, guild: { id: "1" } } });
+  await w.dispatch({ type: "INVITE_ACCEPT_SUCCESS", invite: { new_member: true, guild: { id: "1" } } });
+  assert.deepEqual(calls(w, "updateGuildNotificationSettings"), [["1", { muted: true, suppress_everyone: true, suppress_roles: true, mute_scheduled_events: true, notify_highlights: 1 }]]);
+  assert.deepEqual(calls(w, "toggleShowAllChannels"), [["1"]]);
+  const own = await world("new-guild-settings", { mute: false, messages: 1, everyone: false, showAll: false });
+  assert.match((await own.command("serverdefaults")).local[0], /Home/);
+  assert.deepEqual(calls(own, "updateGuildNotificationSettings")[0], ["1", { muted: false, suppress_everyone: false, suppress_roles: true, mute_scheduled_events: true, notify_highlights: 1, message_notifications: 1 }]);
+  assert.deepEqual(calls(own, "toggleShowAllChannels"), []);
+  assert.match((await own.command("serverdefaults", {}, "20")).local[0], /server/);
+});
+
+test("streamer-mode-on-stream: on with your stream, off after it", async () => {
+  const w = await world("streamer-mode-on-stream");
+  const modes = () => plain(w.D.dispatched.filter((e) => e.type === "STREAMER_MODE_UPDATE").map((e) => [e.key, e.value]));
+  await w.dispatch({ type: "STREAM_CREATE", streamKey: "guild:1:12:200" });
+  await w.pass(1000);
+  assert.deepEqual(modes(), []);
+  await w.dispatch({ type: "STREAM_CREATE", streamKey: "guild:1:12:100" });
+  await w.pass(1000);
+  await w.dispatch({ type: "STREAM_DELETE", streamKey: "guild:1:12:100" });
+  await w.pass(1000);
+  assert.deepEqual(modes(), [["enabled", true], ["enabled", false]]);
+});
+
+test("custom-rpc: your own activity, kept up with the settings, gone with the plugin", async () => {
+  const w = await world("custom-rpc", { name: "Chess", kind: 0, details: "Thinking", appId: "5", largeImage: "board", buttonText: "Watch", buttonUrl: "https://example.com" });
+  const shown = () => plain(w.D.dispatched.filter((e) => e.type === "LOCAL_ACTIVITY_UPDATE").map((e) => e.activity));
+  await w.pass(1000);
+  assert.deepEqual(shown(), [{ application_id: "5", name: "Chess", type: 0, flags: 1, details: "Thinking", assets: { large_image: "mp:5/board" }, buttons: ["Watch"], metadata: { button_urls: ["https://example.com"] } }]);
+  await w.pass(20000);
+  assert.equal(shown().length, 1, "only sent again when it changed");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(1000);
+  assert.equal(shown().length, 2);
+  w.stop();
+  await w.settle();
+  assert.equal(shown().at(-1), null);
+  const none = await world("custom-rpc", {});
+  await none.pass(1000);
+  assert.equal(none.D.dispatched.length, 0, "without a name there is nothing to show");
+});
+
+test("keep-current-channel: the channel you were in opens again", async () => {
+  const w = await world("keep-current-channel");
+  await w.dispatch({ type: "CHANNEL_SELECT", channelId: "11", guildId: "1" });
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(3000);
+  assert.deepEqual(calls(w, "transitionToChannel"), [["11"]], "remembered");
+  const next = await world("keep-current-channel", { last: "11" });
+  await next.dispatch({ type: "CONNECTION_OPEN" });
+  await next.pass(1000);
+  assert.deepEqual(calls(next, "transitionToChannel"), [["11"]]);
+  await next.dispatch({ type: "CONNECTION_OPEN" });
+  await next.pass(1000);
+  assert.equal(calls(next, "transitionToChannel").length, 1, "a lost connection doesn't move you");
+  await next.dispatch({ type: "LOGOUT", isSwitchingAccount: true });
+  await next.dispatch({ type: "CHANNEL_SELECT", channelId: "20" });
+  await next.dispatch({ type: "CONNECTION_OPEN" });
+  await next.pass(1000);
+  assert.deepEqual(calls(next, "transitionToChannel"), [["11"], ["11"]]);
+  const gone = await world("keep-current-channel", { last: "404" });
+  await gone.dispatch({ type: "CONNECTION_OPEN" });
+  await gone.pass(1000);
+  assert.deepEqual(calls(gone, "transitionToChannel"), []);
+});
+
+test("user-messages-pronouns: pronouns Discord has loaded, next to the time", async () => {
+  const w = await world("user-messages-pronouns", {}, { setup: `__test.discord.profiles = { 200: { pronouns: "They/Them" } }; __test.discord.memberProfiles = {};` });
+  assert.equal(w.row(w.message({ author: "200" })).message.timestamp, "Today at 12:00 · they/them");
+  assert.equal(w.row(w.message({ author: "300" })).message.timestamp, "Today at 12:00");
+  w.D.memberProfiles["1:200"] = { pronouns: "ey/em" };
+  assert.equal(w.row(w.message({ author: "200" })).message.timestamp, "Today at 12:00 · ey/em");
+});

@@ -278,3 +278,56 @@ test("channel-locker: nothing goes out in a locked channel", async () => {
   await w.command("lockchannel");
   assert.equal(await w.send("c"), "c");
 });
+
+test("reaction-notifier: reactions to your messages in other channels", async () => {
+  const run = async (settings, event = {}, author = "100") => {
+    const w = await world("reaction-notifier", settings);
+    w.message({ author, channel_id: "11", content: "my message" });
+    await w.dispatch({ type: "MESSAGE_REACTION_ADD", channelId: "11", messageId: "500", userId: "200", emoji: { name: "\u{1F44D}" }, ...event });
+    return w.toasts();
+  };
+  assert.deepEqual(await run(), ["Ada reacted with \u{1F44D} to: my message"]);
+  assert.deepEqual(await run({}, { type: "MESSAGE_REACTION_REMOVE" }), []);
+  assert.deepEqual(await run({ removed: true }, { type: "MESSAGE_REACTION_REMOVE" }), ["Ada took back \u{1F44D} from: my message"]);
+  assert.deepEqual(await run({ ignoreBots: true }, { userId: "300" }), []);
+  assert.deepEqual(await run({}, {}, "200"), [], "not your message");
+  assert.deepEqual(await run({}, { userId: "100" }), [], "your own reaction");
+  const here = await world("reaction-notifier");
+  here.message({ author: "100", channel_id: "10" });
+  await here.dispatch({ type: "MESSAGE_REACTION_ADD", channelId: "10", messageId: "500", userId: "200", emoji: { name: "x" } });
+  assert.deepEqual(here.toasts(), [], "you see it yourself");
+});
+
+test("startup-channel: /startupchannel picks where Discord opens", async () => {
+  const w = await world("startup-channel");
+  assert.match((await w.command("startupchannel", {}, "11")).local[0], /opens here/);
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(1000);
+  assert.deepEqual(plain(w.D.calls.filter((c) => c[0] === "transitionToChannel")), [["transitionToChannel", "11"]]);
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(1000);
+  assert.equal(w.D.calls.filter((c) => c[0] === "transitionToChannel").length, 1, "only at the start");
+  assert.match((await w.command("startupchannel", {}, "11")).local[0], /no longer/);
+});
+
+test("block-them-calls: a direct message's calls don't ring", async () => {
+  const w = await world("block-them-calls");
+  const ring = async (channelId) => { await w.dispatch({ type: "CALL_CREATE", channelId, ringing: ["100", "300"], ongoingRings: { 100: {}, 300: {} } }); return plain(w.D.dispatched.at(-1)); };
+  assert.deepEqual((await ring("20")).ringing, ["100", "300"]);
+  assert.match((await w.command("blockcalls", {}, "20")).local[0], /don't ring/);
+  const silent = await ring("20");
+  assert.deepEqual(silent.ringing, ["300"]);
+  assert.deepEqual(silent.ongoingRings, { 300: {} });
+  assert.deepEqual((await ring("30")).ringing, ["100", "300"]);
+  assert.match((await w.command("blockcalls", {}, "20")).local[0], /ring again/);
+  assert.match((await w.command("blockcalls", {}, "10")).local[0], /direct message/);
+});
+
+test("green-text: messages of >lines turn green", async () => {
+  const w = await world("green-text");
+  const color = (content) => w.row(w.message({ content })).message.textColor;
+  assert.equal(color(">be me\n>write a mod"), w.run("(0xff789922 | 0)"));
+  assert.equal(color("> a quote"), undefined);
+  assert.equal(color(">be me\nordinary"), undefined);
+  assert.equal(color(">"), undefined);
+});

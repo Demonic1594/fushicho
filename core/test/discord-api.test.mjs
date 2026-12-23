@@ -184,25 +184,25 @@ test("parts Discord loads later are still found; nothing is patched for a plugin
 
 test("hold and replace: Discord's own functions, by exported names, store or source path", async () => {
   const w = await discordWorld({
-    modules: [{ id: 6001, code: `module.exports = { call: function (c) { __test.discord.calls.push(["call", c]); return "rang"; }, ring: function () {} };` }, atPath(6002, "modules/x/y.tsx", `exports.default = function () { return "asks"; }`)],
+    modules: [{ id: 6001, code: `module.exports = { dial: function (c) { __test.discord.calls.push(["dial", c]); return "rang"; }, buzz: function () {} };` }, atPath(6002, "modules/x/y.tsx", `exports.default = function () { return "asks"; }`)],
     plugin(api) {
-      api.discord.hold(["call", "ring"], "call", (args) => (args[0] === "no" ? false : args[0] === "ask" ? api.discord.confirm({ title: "Call?" }) : undefined));
-      api.discord.hold(["call", "ring"], "ring", () => { throw new Error("broken"); });
+      api.discord.hold(["dial", "buzz"], "dial", (args) => (args[0] === "no" ? false : args[0] === "ask" ? api.discord.confirm({ title: "Call?" }) : undefined));
+      api.discord.hold(["dial", "buzz"], "buzz", () => { throw new Error("broken"); });
       api.discord.replace("store:MaskedLinkStore", "isTrustedDomain", () => true);
       api.discord.replace("store:RelationshipStore", "getPendingCount", (args, original) => original() + 1);
       api.discord.replace("path:modules/x/y.tsx", "default", () => "goes");
     },
   });
-  const calls = w.find("ring");
-  assert.equal(calls.call("no"), undefined);
-  assert.equal(calls.call("yes"), "rang");
-  const asked = calls.call("ask");
+  const calls = w.find("buzz");
+  assert.equal(calls.dial("no"), undefined);
+  assert.equal(calls.dial("yes"), "rang");
+  const asked = calls.dial("ask");
   await w.answer(true);
   assert.equal(await asked, "rang");
-  calls.call("ask");
+  calls.dial("ask");
   await w.answer(false);
-  assert.deepEqual(plain(w.D.calls.filter((c) => c[0] === "call").map((c) => c[1])), ["yes", "ask"]);
-  assert.equal(calls.ring(), undefined, "a hook that fails lets the call through");
+  assert.deepEqual(plain(w.D.calls.filter((c) => c[0] === "dial").map((c) => c[1])), ["yes", "ask"]);
+  assert.equal(calls.buzz(), undefined, "a hook that fails lets the call through");
   assert.equal(w.api.discord.store("MaskedLinkStore").isTrustedDomain("x"), true);
   assert.equal(w.api.discord.store("RelationshipStore").getPendingCount(), 4);
   assert.equal(w.run("__r(6002).default()"), "goes");
@@ -301,3 +301,33 @@ test("rows: colorName, spoilerMedia and revealSpoilers, forwarded messages inclu
   assert.equal(m.attachments[0].isSpoiler, false);
   assert.ok(!m.attachments[0].spoiler && !m.embeds[0].spoiler && !m.messageSnapshots[0].message.attachments[0].spoiler);
 });
+
+test("later and every stop with the plugin", async () => {
+  const seen = [];
+  const w = await discordWorld({ plugin(api) { api.discord.later(1000, () => seen.push("later")); api.discord.every(2000, () => seen.push("every")); const cancel = api.discord.later(1000, () => seen.push("never")); cancel(); } });
+  await w.pass(5000);
+  assert.deepEqual(seen, ["later", "every", "every"]);
+  w.stop();
+  await w.pass(5000);
+  assert.equal(seen.length, 3);
+});
+
+test("every goes on after its function failed", async () => {
+  let n = 0;
+  const w = await discordWorld({ plugin(api) { api.discord.every(1000, () => { n++; throw new Error("no"); }); } });
+  await w.pass(3000);
+  assert.equal(n, 3);
+});
+
+test("openChannel and finalUrl", async () => {
+  const asked = [];
+  const fetch = (url, o) => { asked.push([url, o.method]); return Promise.resolve({ status: 404, url: "https://long.example/x" }); };
+  const w = await discordWorld({ plugin() {}, fetch });
+  assert.equal(w.api.discord.openChannel("11"), true);
+  assert.deepEqual(plainCalls(w, "transitionToChannel"), [["transitionToChannel", "11"]]);
+  assert.equal(w.api.discord.openChannel("404"), false, "a channel that is gone");
+  assert.equal(await w.api.discord.finalUrl("https://bit.ly/x"), "https://long.example/x");
+  assert.deepEqual(asked, [["https://bit.ly/x", "HEAD"]]);
+  await assert.rejects(w.api.discord.finalUrl("javascript:1"));
+});
+function plainCalls(w, name) { return JSON.parse(JSON.stringify(w.D.calls.filter((c) => c[0] === name))); }

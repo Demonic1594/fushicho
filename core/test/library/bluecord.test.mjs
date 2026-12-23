@@ -74,3 +74,32 @@ test("high-quality-icons: profile pictures in the chat load larger", async () =>
   const w = await world("high-quality-icons");
   assert.equal(w.row(w.message({})).message.avatarURL, "https://cdn.discordapp.com/avatars/1/a_b.webp?size=256");
 });
+
+test("reject-incoming-calls: a call neither rings nor waits", async () => {
+  const w = await world("reject-incoming-calls");
+  await w.dispatch({ type: "CALL_CREATE", channelId: "20", ringing: ["100"], ongoingRings: { 100: {} } });
+  assert.deepEqual(plain(w.D.dispatched.at(-1).ringing), []);
+  await w.pass(1000);
+  assert.deepEqual(plain(w.D.calls.filter((c) => c[0] === "stopRinging")), [["stopRinging", "20"]]);
+  assert.deepEqual(w.toasts(), ["Rejected a call from Ada"]);
+  await w.dispatch({ type: "CALL_UPDATE", channelId: "20", ringing: ["200"], ongoingRings: {} });
+  await w.pass(1000);
+  assert.equal(w.D.calls.filter((c) => c[0] === "stopRinging").length, 1, "your own call to somebody");
+});
+
+test("do-not-add: leaves groups others add you to, not your own", async () => {
+  const w = await world("do-not-add");
+  const left = () => plain(w.D.calls.filter((c) => c[0] === "http.del").map((c) => c[1].url));
+  await w.dispatch({ type: "CHANNEL_CREATE", channel: { id: "40", type: 3, ownerId: "100" } });
+  await w.dispatch({ type: "CHANNEL_CREATE", channel: { id: "41", type: 0, guild_id: "1" } });
+  await w.pass(1000);
+  assert.deepEqual(left(), []);
+  await w.dispatch({ type: "CHANNEL_CREATE", channel: { id: "42", type: 3, ownerId: "300", name: "Spam" } });
+  await w.pass(1000);
+  assert.deepEqual(left(), ["/channels/42"]);
+  assert.deepEqual(w.toasts(), ["Left the group Spam"]);
+  const friends = await world("do-not-add", { keepFriends: true });
+  await friends.dispatch({ type: "CHANNEL_CREATE", channel: { id: "43", type: 3, ownerId: "200" } });
+  await friends.pass(1000);
+  assert.equal(friends.D.calls.filter((c) => c[0] === "http.del").length, 0);
+});
