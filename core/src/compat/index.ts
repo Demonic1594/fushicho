@@ -144,15 +144,11 @@ export function createCompat(deps: CompatDeps) {
   const log = deps.log;
   const bridge = deps.bridge;
   const fetchText = deps.fetchText || makeFetchText();
-  let bridgeWarned = false;
 
   const io: FileIo = {
     read: function (path) {
-      if (!bridge.available) {
-        if (!bridgeWarned) log.warn("vendetta: the loader's bridge isn't available; storage is kept in memory only");
-        bridgeWarned = true;
-        return Promise.resolve(null);
-      }
+      // Not null: that means "no such file", and a storage would later be saved over the real one.
+      if (!bridge.available) return Promise.reject(new Error("the loader's bridge isn't available"));
       return bridge.call("fs.read", path);
     },
     write: function (path, text) {

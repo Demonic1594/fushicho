@@ -171,6 +171,7 @@ export interface Backend {
 }
 
 export interface FileIo {
+  /** The file's text, or null when there is no such file; rejects when it can't be read. */
   read(path: string): Promise<string | null>;
   write(path: string, text: string): Promise<unknown>;
 }
@@ -186,14 +187,19 @@ const SAVE_LONGEST_WAIT_MS = 10000;
 /**
  * A backend over one JSON file (home-relative path). `get` reads and parses
  * it ({} when missing); a file that isn't valid JSON is kept as `.corrupt`
- * and starts empty. `set` writes the JSON, unless the file already holds
- * exactly that text.
+ * and starts empty. A file that couldn't be read (the bridge failed or isn't
+ * there) may well hold settings: it starts empty too, but nothing is written
+ * over it until a later `get` could read it. `set` writes the JSON, unless
+ * the file already holds exactly that text.
  */
 export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: () => any): Backend {
   let inFile: string | null = null; // the file's text as read or last written
+  let unread = false; // the last read failed: what the file holds isn't known
+  let writes = 0;
   return {
     get: function () {
       return io.read(path).then(function (text) {
+        unread = false;
         if (text == null || text === "") return fallback ? fallback() : {};
         try {
           const data = JSON.parse(text);
@@ -208,11 +214,13 @@ export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: ()
         io.write(path + ".corrupt", text).then(undefined, function () {});
         return fallback ? fallback() : {};
       }, function (e) {
-        log.warn("vendetta: reading " + path + " failed (" + errorMessage(e) + "); starting empty");
+        unread = true;
+        log.warn("vendetta: reading " + path + " failed (" + errorMessage(e) + "); starting empty, and changes are not saved so the file isn't overwritten");
         return fallback ? fallback() : {};
       });
     },
     set: function (data: any) {
+      if (unread) return Promise.resolve(false);
       let text: string;
       try {
         text = JSON.stringify(rawOf(data));
@@ -223,8 +231,10 @@ export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: ()
       const next = text === undefined ? "{}" : text;
       if (next === inFile) return Promise.resolve(true);
       inFile = null; // unknown until the write is done
+      const mine = ++writes;
       return Promise.resolve(io.write(path, next)).then(function (r) {
-        inFile = next;
+        // An older write that ends while a newer one is under way says nothing about the file.
+        if (mine === writes) inFile = next;
         return r;
       });
     },

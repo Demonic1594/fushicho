@@ -592,3 +592,27 @@ test("plugin storage waiting for a quiet moment is written at once when Discord 
   await w.settle();
   assert.equal(JSON.parse(w.T.fs[storageFile()]).picked, "blue");
 });
+
+test("a plugin started before the loader's bridge could be found never writes over its real settings", async () => {
+  const first = await vdWorld();
+  first.vd.plugin.storage.picked = "blue";
+  await pump(first.w, 10, 500);
+  const file = Object.keys(first.w.T.fs).find((k) => k.startsWith("vendetta/storage/"));
+  const saved = first.w.T.fs[file];
+  assert.equal(JSON.parse(saved).picked, "blue");
+
+  const { w, vd, info } = await vdWorld({ options: { nativeModuleLocation: "nowhere" }, fs: { [file]: saved } });
+  assert.equal(vd.plugin.storage.picked, undefined, "it couldn't be read");
+  w.run("globalThis.nativeModuleProxy = { FileReaderModule: __test.fileReaderModule };"); // now the bridge is there
+  vd.plugin.storage.other = 1;
+  await pump(w, 10, 500);
+  assert.equal(w.T.fs[file], saved, "the file still holds its settings");
+  assert.ok(w.hasLog(/reading vendetta\/storage\/.* failed \(.*bridge isn't available.*not saved/), w.logs("warn").join("\n"));
+
+  // Turned off and on again, it has them back.
+  w.fushicho.plugins.setEnabled(info.id, false);
+  await pump(w, 2);
+  w.fushicho.plugins.setEnabled(info.id, true);
+  await pump(w);
+  assert.equal(w.context.__vd.plugin.storage.picked, "blue");
+});

@@ -173,6 +173,49 @@ test("a file backend doesn't write text the file already holds", async () => {
   assert.equal(files["bad.json.corrupt"], "{nope");
 });
 
+test("a file that couldn't be read is not written over: its settings stay in memory", async () => {
+  const files = { "s.json": '{"keep":"me"}' };
+  let failing = true;
+  const io = {
+    read: (p) => (failing ? Promise.reject(new Error("fs.read timed out after 15000 ms")) : Promise.resolve(files[p] ?? null)),
+    write: (p, text) => { files[p] = text; return Promise.resolve(true); },
+  };
+  const log = memLog();
+  const b = fileBackend(io, "s.json", log);
+  const stored = await loadStorage(b, log);
+  assert.deepEqual(rawOf(stored.proxy), {}, "the plugin still gets a storage to work with");
+  stored.proxy.fresh = 1;
+  await stored.flush();
+  assert.equal(files["s.json"], '{"keep":"me"}', "the real file is untouched");
+  assert.ok(log.lines.some((l) => /reading s\.json failed .*timed out.*not saved/.test(l)), log.lines.join("\n"));
+  // Read again (the plugin was turned off and on): saving works again.
+  failing = false;
+  const again = await loadStorage(b, log);
+  assert.equal(again.proxy.keep, "me");
+  again.proxy.fresh = 2;
+  await again.flush();
+  assert.equal(files["s.json"], '{"keep":"me","fresh":2}');
+});
+
+test("a value set back while an older write is still under way is written", async () => {
+  const written = [];
+  const pending = [];
+  const io = {
+    read: () => Promise.resolve(null),
+    write: (_p, text) => new Promise((resolve) => { pending.push(() => { written.push(text); resolve(true); }); }),
+  };
+  const b = fileBackend(io, "s.json", memLog());
+  await b.get();
+  b.set({ a: 1 });
+  b.set({ a: 2 });
+  pending.shift()(); // the first write ends while the second is under way
+  await flushMicrotasks();
+  b.set({ a: 1 });
+  while (pending.length) pending.shift()();
+  await flushMicrotasks();
+  assert.equal(written[written.length - 1], '{"a":1}', "the file ends with the last value set");
+});
+
 test("the emitter: a listener that removes itself or another while hearing doesn't disturb the others", () => {
   const e = createEmitter();
   const calls = [];
