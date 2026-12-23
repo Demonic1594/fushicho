@@ -250,6 +250,20 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - Share diagnostics also removes a webhook token followed by punctuation or
   written without `https://`, any `Bearer` token, and values of keys such as
   `authToken` or `csrf_token`.
+- Share diagnostics left part of a secret in the text when it had a space or a
+  quote in it, every cookie after the first in a `Cookie` header, and secrets in
+  JSON that was logged as a string. They are now removed whole, and so are lists
+  and objects under a secret's name, names with several words in front
+  (`my_bot_token`), captcha keys, sign-in tickets, private keys and passphrases.
+- Vendetta plugins: when a plugin's settings file can't be read (the loader
+  didn't answer in time, or its bridge wasn't there yet), the next change no
+  longer replaces the file with only that change. The plugin starts with empty
+  settings that aren't saved, and turning it off and on reads the file again.
+- Vendetta plugins: a setting changed and changed back while the first change
+  was still being written is no longer left at the wrong value in the file.
+- Vendetta plugins: a plugin that was waiting for something (a request, say)
+  when it was turned off can no longer start timers afterwards, so its polling
+  loop ends with it instead of running on, and twice once it is on again.
 - Switching the `rejections` tweak off and on again no longer replaces
   Discord's own rejection tracker (Sentry) when that one had taken over.
 - A failed read of `crashes.json` (not a missing file) no longer lets the next

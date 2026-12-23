@@ -18,9 +18,11 @@
 </div>
 
 > [!WARNING]
-> Fushicho is **alpha** and has **not yet been tested on a real device**.
-> Expect things to break, keep a way to reinstall the stock Discord app, and
-> read the [disclaimer](#disclaimer) before you use it.
+> Fushicho is **alpha**. It has been installed on a phone with Discord 357.17
+> on Android 17, where its core runs inside Discord; beyond that, **little has
+> been confirmed on real devices yet**. Expect things to break, keep a way to
+> reinstall the stock Discord app, and read the [disclaimer](#disclaimer)
+> before you use it.
 
 > [!IMPORTANT]
 > Discord is replacing its React Native app with **Phoenix**, a rewrite that
@@ -157,8 +159,8 @@ Samples (silent typing, silent calls, link cleaning) and how to install them:
 
 ## Screenshots
 
-No screenshots yet: Fushicho has not been run on a device. They will be added
-once it has been tested on a real phone.
+No screenshots yet. They will be added once more of it has been tested on a
+real phone.
 
 ## Building from source
 

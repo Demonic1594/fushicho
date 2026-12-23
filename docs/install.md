@@ -11,7 +11,7 @@ There are two ways to get it there:
 | Your Discord data | Kept | **Deleted once** when the official app is uninstalled, so you sign in again |
 
 > [!WARNING]
-> Fushicho is early software and has not yet been tested on a phone. Keep a way back:
+> Fushicho is early software and has hardly been tested on real phones. Keep a way back:
 > [uninstalling](#uninstall-and-restore) always gets you to the official app again.
 >
 > Client mods break [Discord's Terms of Service](https://discord.com/terms). Discord can suspend
