@@ -441,8 +441,10 @@ page and Discord keeps running.
    is, with a warning that a plugin runs with your Discord account. Under
    **What the code uses** it lists what a search of the code's text found, one
    line each: reading the login token (`getToken`, `AuthenticationStore`), its
-   own network requests (`fetch`, `XMLHttpRequest`, `WebSocket`) and the web
-   hosts the code names (up to 8), Android native modules (`NativeModules`,
+   own network requests (`fetch`, `XMLHttpRequest`, `WebSocket`), servers given
+   as a plain IP address and the web hosts the code names (up to 8 of each; an
+   address says when it is the phone itself or a local network), Android native
+   modules (`NativeModules`,
    `TurboModuleRegistry`, the file manager module) and code built at run time
    (`eval`, `new Function`). The code is never run for this, so hidden or
    obfuscated code doesn't show: the list says what was found, never that a

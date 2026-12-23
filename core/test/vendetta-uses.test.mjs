@@ -49,10 +49,33 @@ test("web hosts: lower case, each once, in order, at most 8 shown with a count o
   const { hostsIn, scanUses, MAX_HOSTS } = await loadSrc("src/compat/uses.ts");
   assert.deepEqual(hostsIn(`"https://A.Example.com/x" 'http://b.example.org' \`https://a.example.com:443/y\` https://c.example.io, "wss://d.example.dev"`),
     ["a.example.com", "b.example.org", "c.example.io", "d.example.dev"]);
-  assert.deepEqual(hostsIn(`"https://localhost/x" "https://10.0.0.1/" "ftp://e.example.com" "https://f.example"`), ["f.example"]);
+  assert.deepEqual(hostsIn(`"https://localhost/x" "ftp://e.example.com" "https://f.example" "https://g.example."`), ["f.example", "g.example"]);
   const many = Array.from({ length: 11 }, (_, i) => `"https://h${i}.example.com/"`).join(";");
   assert.equal(MAX_HOSTS, 8);
   assert.equal(scanUses(many)[0], "Names these web hosts: h0.example.com, h1.example.com, h2.example.com, h3.example.com, h4.example.com, h5.example.com, h6.example.com, h7.example.com and 3 more");
+});
+
+test("plain IP addresses are listed on a line of their own, and never cut off behind other hosts", async () => {
+  const { addressesIn, hostsIn, scanUses } = await loadSrc("src/compat/uses.ts");
+  const code = `"http://203.0.113.5:8080/log" 'wss://198.51.100.7' "https://[2001:DB8::1]:443/x" "https://203.0.113.5/again" "https://a.example.com/"`;
+  assert.deepEqual(addressesIn(code), ["203.0.113.5", "198.51.100.7", "[2001:db8::1]"]);
+  assert.deepEqual(hostsIn(code), ["a.example.com"], "named hosts only");
+  assert.deepEqual(scanUses(code).slice(0, 2), [
+    "Names these IP addresses instead of a web host: 203.0.113.5, 198.51.100.7, [2001:db8::1]",
+    "Names these web hosts: a.example.com",
+  ]);
+  // What stands before an @ is a user name, whatever it looks like: this goes to the address.
+  assert.deepEqual(addressesIn(`"https://discord.com@203.0.113.9/x"`), ["203.0.113.9"]);
+  assert.deepEqual(hostsIn(`"https://discord.com@203.0.113.9/x" "https://discord.com:pw@evil.example/"`), ["evil.example"]);
+  // Not addresses: versions, a name that starts with numbers, numbers out of range, no scheme.
+  assert.deepEqual(addressesIn(`"v1.2.3.4" "https://1.2.3.4.example.com/" "https://999.1.1.1/" "https://1.2.3/" "203.0.113.5" "http://[::zz]/" "http://80/"`), []);
+  assert.deepEqual(hostsIn(`"https://1.2.3.4.example.com/"`), ["1.2.3.4.example.com"]);
+});
+
+test("the phone itself and local networks are named as such", async () => {
+  const { scanUses } = await loadSrc("src/compat/uses.ts");
+  assert.equal(scanUses(`"http://127.0.0.1:9090" "http://192.168.1.20/" "http://10.0.0.1/" "http://172.20.0.1/" "http://172.32.0.1/" "http://[::1]/"`)[0],
+    "Names these IP addresses instead of a web host: 127.0.0.1 (the phone itself), 192.168.1.20 (local network), 10.0.0.1 (local network), 172.20.0.1 (local network), 172.32.0.1, [::1] (the phone itself)");
 });
 
 test("a 2 MB plugin is scanned quickly", async () => {

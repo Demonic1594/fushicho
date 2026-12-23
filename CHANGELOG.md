@@ -232,9 +232,10 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 - Installing a Vendetta plugin now shows **What the code uses**: whether its
   code reads your login token, makes its own network requests (and to which
-  web hosts), uses Android native modules or builds code at run time. It is a
-  search of the code's text, so it says what was found, not that a plugin is
-  safe.
+  web hosts), uses Android native modules or builds code at run time. Servers
+  given as a plain IP address get a line of their own, and the phone itself and
+  local networks are named as such. It is a search of the code's text, so it
+  says what was found, not that a plugin is safe.
 
 ### Changed
 
