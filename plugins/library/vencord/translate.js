@@ -1,0 +1,49 @@
+// Google Translate's public web address: free, no account, no key. It gets
+// the text of the message that is translated and nothing else.
+typeof fushicho === "object" && fushicho.plugins.register({
+  id: "vencord-translate",
+  name: "Translate",
+  description: "Shows a message's translation under it, and can translate what you send.",
+  version: "1.0.0",
+  authors: ["Fushicho"],
+  origin: { client: "vencord", plugin: "Translate", by: ["Ven", "AshtonMemer", "koish1"], differs: "Google only, no DeepL or Kagi. Translating what you send is a setting instead of a button by the message box." },
+  settings: {
+    items: [
+      { type: "text", key: "to", title: "Translate messages to", description: "A language code like en, de or pt-BR", default: "en", maxLength: 10 },
+      { type: "switch", key: "mine", title: "Translate what I send", default: false },
+      { type: "text", key: "sendTo", title: "Translate what I send to", default: "en", maxLength: 10 },
+      { type: "info", text: "The text goes to Google Translate." },
+    ],
+  },
+  start(api) {
+    const d = api.discord;
+    const LANGUAGES = { ar: "Arabic", cs: "Czech", da: "Danish", de: "German", el: "Greek", en: "English", es: "Spanish", fi: "Finnish", fr: "French", he: "Hebrew", hi: "Hindi", hu: "Hungarian", id: "Indonesian", it: "Italian", iw: "Hebrew", ja: "Japanese", ko: "Korean", nl: "Dutch", no: "Norwegian", pl: "Polish", pt: "Portuguese", ro: "Romanian", ru: "Russian", sv: "Swedish", th: "Thai", tr: "Turkish", uk: "Ukrainian", vi: "Vietnamese", "zh-CN": "Chinese", "zh-TW": "Chinese" };
+    const shown = new Map(); // message id -> { text, from }
+    function translate(text, to) {
+      return d.fetchJson("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl=" + encodeURIComponent(to || "en"), {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "q=" + encodeURIComponent(text),
+      }).then((r) => ({ text: r[0].map((part) => part[0] || "").join(""), from: LANGUAGES[r[2]] || r[2] || "unknown" }));
+    }
+    d.addMessageAction({
+      label: (m) => (shown.has(m.id) ? "Hide translation" : "Translate"), icon: "LanguageIcon", show: (m) => !!m.content,
+      run(m) {
+        if (shown.delete(m.id)) return d.redraw(m.channel_id, m.id);
+        return translate(m.content, api.settings.get("to")).then((t) => {
+          shown.set(m.id, t);
+          d.redraw(m.channel_id, m.id);
+        });
+      },
+    });
+    d.onRow((row, message) => {
+      const t = shown.get(message.id);
+      if (t) d.addText(row, "\n" + t.text + "\n(translated from " + t.from + ")");
+    });
+    d.onSend((message) => {
+      if (!api.settings.get("mine") || !message.content.trim()) return undefined;
+      return translate(message.content, api.settings.get("sendTo")).then((t) => { message.content = t.text; }, (e) => {
+        api.ui.toast("Not sent, translating failed: " + e.message);
+        return false;
+      });
+    });
+  },
+});

@@ -135,8 +135,8 @@ export async function discordWorld(o = {}) {
   } else {
     w.fushicho.plugins.register({ id: "probe", settings: o.page, start(api) { w.api = api; if (o.plugin) return o.plugin(api); } });
   }
-  w.boot({ extraModules: [...DISCORD_MODULES, ...(o.modules || [])], mainExtra: (o.late ? "" : REQUIRES) + (o.modules || []).map((m) => `require(${m.id});`).join("") + (o.setup || "") });
-  if (o.fetch) w.context.fetch = o.fetch; // after boot: Discord's bundle sets its own
+  if (o.fetch) w.T.fetch = o.fetch;
+  w.boot({ extraModules: [...DISCORD_MODULES, ...(o.modules || [])], mainExtra: (o.fetch ? "globalThis.fetch = __test.fetch;" : "") + (o.late ? "" : REQUIRES) + (o.modules || []).map((m) => `require(${m.id});`).join("") + (o.setup || "") });
   if (o.late) w.loadDiscord = () => w.run(REQUIRES.replace(/require/g, "__r"));
   await w.settle();
   const D = w.D = w.T.discord;

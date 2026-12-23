@@ -1,0 +1,148 @@
+// Library plugins after Aliucord ones, each against the stand-in for Discord.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { discordWorld, textOf } from "../helpers/discord.mjs";
+
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const world = (name, settings, o) => discordWorld({ library: "aliucord-" + name, settings, ...o });
+const answers = (table) => (url) => {
+  const hit = Object.keys(table).find((k) => String(url).includes(k));
+  return Promise.resolve(hit ? { status: 200, text: () => Promise.resolve(typeof table[hit] === "string" ? table[hit] : JSON.stringify(table[hit])) } : { status: 404, text: () => Promise.resolve("") });
+};
+
+test("gnuify: GNU/ before every word", async () => {
+  const w = await world("gnuify");
+  assert.deepEqual((await w.command("gnuify", { sentence: "I use  Linux" })).sent, ["GNU/I GNU/use GNU/Linux"]);
+});
+
+test("more-more-slash-commands: full width, upside down, Morse both ways, bold and small letters", async () => {
+  const w = await world("more-more-slash-commands");
+  const say = async (name, message) => (await w.command(name, { message })).sent[0];
+  assert.equal(await say("fw", "Hi 5!"), "\uFF28\uFF49\u3000\uFF15\uFF01");
+  assert.equal(await say("flip", "abc"), "\u0250q\u0254");
+  assert.equal(await say("morse", "SOS a1"), "... --- ... / .- .----");
+  assert.deepEqual(await w.command("unmorse", { message: "... --- ... / .-" }), { sent: [], local: ["sos a"] });
+  assert.equal(await say("bolder", "aZ9"), "\u{1D41A}\u{1D419}\u{1D7D7}");
+  assert.equal(await say("small", "abc"), "\u1D00\u0299\u1D04");
+  assert.equal(await say("smaller", "ab"), "\u1D43\u1D47");
+});
+
+test("texter: letters as emoji, claps, backwards, mocking and full width", async () => {
+  const w = await world("texter");
+  const say = async (name, text) => (await w.command(name, { text })).sent[0];
+  assert.equal(await say("emojify", "ab 1"), "\u{1F1E6} \u{1F1E7}   1\uFE0F\u20E3");
+  assert.equal(await say("clap", "so good"), "\u{1F44F}so\u{1F44F}good\u{1F44F}");
+  assert.equal(await say("reverse", "ab\u{1F600}"), "\u{1F600}ba");
+  assert.equal((await say("mock", "hello there")).toLowerCase(), "hello there");
+  assert.equal(await say("fullwidth", "a"), "\uFF41");
+});
+
+test("snowflake-utilities: when something with an ID was made", async () => {
+  const w = await world("snowflake-utilities");
+  assert.match((await w.command("snowflake", { snowflake: "175928847299117063" })).local[0], /<t:1462015105:F> \(<t:1462015105:R>\)/);
+  assert.match((await w.command("snowflake", { snowflake: "hello" })).local[0], /isn't an ID/);
+});
+
+test("slash-nick: changes or resets your nickname, only where you may", async () => {
+  const w = await world("slash-nick");
+  assert.match((await w.command("nick", { nickname: "Boss" })).local[0], /Boss/);
+  assert.deepEqual(plain(w.D.calls.find((c) => c[0] === "http.patch")[1]), { url: "/guilds/1/members/@me", body: { nick: "Boss" } });
+  assert.match((await w.command("nick", {})).local[0], /reset/);
+  w.D.permissions = false;
+  assert.match((await w.command("nick", { nickname: "x" })).local[0], /allowed/);
+  assert.match((await w.command("nick", { nickname: "x" }, "20")).local[0], /server/);
+  assert.equal(w.D.calls.filter((c) => c[0] === "http.patch").length, 2);
+});
+
+test("first-message: the link to a channel's or a person's first message", async () => {
+  const w = await world("first-message");
+  w.D.http = (verb, o) => ({ ok: true, body: o.url.includes("search") ? { messages: [[{ id: "7", channel_id: "11" }]] } : [{ id: "3", channel_id: o.url.split("/")[2] }] });
+  assert.deepEqual((await w.command("firstmessage")).local, ["https://discord.com/channels/1/10/3"]);
+  assert.deepEqual((await w.command("firstmessage", { send: true })).sent, ["https://discord.com/channels/1/10/3"]);
+  assert.deepEqual((await w.command("firstmessage", { user: "200" })).local, ["https://discord.com/channels/1/11/7"]);
+  const search = w.D.calls.filter((c) => c[0] === "http.get").at(-1)[1];
+  assert.equal(search.url, "/guilds/1/messages/search");
+  assert.deepEqual(plain(search.query), { author_id: "200", sort_by: "timestamp", sort_order: "asc", offset: 0 });
+  assert.deepEqual((await w.command("firstmessage", {}, "20")).local, ["https://discord.com/channels/@me/20/3"]);
+  w.D.http = () => ({ ok: true, body: { messages: [] } });
+  assert.match((await w.command("firstmessage", { user: "300" })).local[0], /no message/i);
+});
+
+test("whois: what Discord tells about a user, also one you share nothing with", async () => {
+  const w = await world("whois");
+  w.D.http = (verb, o) => (o.url === "/users/175928847299117063" ? { ok: true, body: { id: "175928847299117063", username: "stranger", global_name: "Some One", public_flags: 64, bot: false } } : new Error("Unknown User"));
+  const out = (await w.command("whois", { id: "175928847299117063" })).local[0];
+  assert.match(out, /Some One/);
+  assert.match(out, /stranger/);
+  assert.match(out, /<t:1462015105:F>/);
+  assert.match(out, /Bravery/);
+  w.D.http = () => ({ ok: true, body: { id: "200", username: "ada", global_name: "Ada" } });
+  const ada = (await w.command("whois", { user: "200" })).local[0];
+  assert.match(ada, /Countess/);
+  assert.match(ada, /Mods/);
+  assert.match(ada, /<t:1577934245:F>/, "joined");
+  assert.match((await w.command("whois", { id: "abc" })).local[0], /ID/);
+});
+
+test("friends-exporter: your friends' names and IDs as text", async () => {
+  const w = await world("friends-exporter");
+  assert.match((await w.command("friendsexport")).local[0], /1 friend/);
+  assert.equal(w.D.copied, "ada (200)");
+});
+
+test("xkcd: a comic by number, or the newest", async () => {
+  const comic = (num) => ({ num, safe_title: "Title " + num, alt: "Hover text", img: "https://imgs.xkcd.com/comics/x.png", day: "1", month: "2", year: "2020" });
+  const w = await world("xkcd", {}, { fetch: answers({ "/353/info.0.json": comic(353), "xkcd.com/info.0.json": comic(3000) }) });
+  assert.match((await w.command("xkcd", { num: 353 })).local[0], /Title 353[\s\S]*Hover text[\s\S]*https:\/\/imgs\.xkcd\.com/);
+  assert.match((await w.command("xkcd")).local[0], /Title 3000/);
+  assert.match((await w.command("xkcd", { num: 999999 })).local[0], /couldn't/i);
+});
+
+test("aur-search: the first five packages found", async () => {
+  const results = [1, 2, 3, 4, 5, 6].map((n) => ({ Name: "pkg" + n, Description: "Number " + n, Version: "1." + n }));
+  const w = await world("aur-search", {}, { fetch: answers({ "aur.archlinux.org": { resultcount: 6, results } }) });
+  const out = (await w.command("aur", { query: "a b" })).local[0];
+  assert.match(out, /pkg1[\s\S]*Number 5/);
+  assert.doesNotMatch(out, /pkg6/);
+  assert.match(out, /K=a%20b/);
+});
+
+test("role-members: who has a role, among the members this phone knows", async () => {
+  const w = await world("role-members");
+  const out = (await w.command("rolemembers", { role: "77" })).local[0];
+  assert.match(out, /Mods.*1/);
+  assert.match(out, /Countess \(ada\)/);
+  assert.match((await w.command("rolemembers", { role: "1" })).local[0], /everyone/);
+});
+
+const RULES = { providers: {
+  shop: { urlPattern: "^https?:\\/\\/(?:[a-z0-9-]+\\.)*?shop\\.example", rules: ["trk_[a-z]+", "ref"], rawRules: ["\\/ref=[^/?]*"], exceptions: ["^https?:\\/\\/shop\\.example\\/keep"] },
+  all: { urlPattern: ".*", rules: ["utm_[a-z]*"], rawRules: [], exceptions: [] },
+  bad: { urlPattern: "(", rules: ["("], rawRules: [], exceptions: [] },
+} };
+test("clear-urls: cleans links by the ClearURLs rules it downloads; without them nothing is touched", async () => {
+  const w = await world("clear-urls", {}, { fetch: answers({ "ClearURLs/Rules": RULES }) });
+  await w.settle();
+  w.tick(1);
+  await w.settle();
+  await w.send("warm up");
+  assert.equal(await w.send("https://shop.example/a/ref=1?trk_id=1&x=2&utm_source=q#h now"), "https://shop.example/a?x=2#h now");
+  assert.equal(await w.send("https://shop.example/keep?ref=1"), "https://shop.example/keep?ref=1");
+  assert.equal(await w.send("https://other.example/?ref=1&utm_medium=x."), "https://other.example/?ref=1.");
+  const off = await world("clear-urls", {}, { fetch: answers({}) });
+  assert.equal(await off.send("https://a.example/?utm_source=1"), "https://a.example/?utm_source=1");
+});
+
+test("translate: the translation takes the message's place until you tap again; /translate sends one", async () => {
+  const w = await world("translate", { to: "en" }, { fetch: (url) => answers({ "tl=fr": [[["Bonjour", "Hello"]], null, "en"], "tl=en": [[["Hello", "Hallo"]], null, "de"] })(url) });
+  const m = w.message({ content: "Hallo" });
+  await w.menu(m);
+  await w.press("Translate message");
+  assert.match(w.rowText(m), /^Hello/);
+  assert.doesNotMatch(w.rowText(m), /Hallo/);
+  await w.menu(m);
+  await w.press("Show original");
+  assert.equal(w.rowText(m), "Hallo");
+  assert.deepEqual((await w.command("translate", { text: "Hello", to: "fr" })).local, ["Bonjour"]);
+  assert.deepEqual((await w.command("translate", { text: "Hello", to: "fr", send: true })).sent, ["Bonjour"]);
+});

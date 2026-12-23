@@ -220,6 +220,11 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     user: function (id: string) { return fromStore("UserStore", "getUser", [id]); },
     channel: function (id: string) { return fromStore("ChannelStore", "getChannel", [id]); },
     guild: function (id: string) { return fromStore("GuildStore", "getGuild", [id]); },
+    /** A server's roles by id, @everyone (the server's own id) included. */
+    roles: function (guildId: string): Record<string, any> {
+      const g = lookups.guild(guildId);
+      return fromStore("GuildRoleStore", "getRolesSnapshot", [guildId]) || (g && g.roles) || {};
+    },
     member: function (guildId: string, userId: string) { return fromStore("GuildMemberStore", "getMember", [guildId, userId]); },
     message: function (channelId: string, id: string) { return fromStore("MessageStore", "getMessage", [channelId, id]); },
     /** The open channel's id. */
@@ -576,10 +581,14 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     // ------------------------------------------------------------ commands
-    function addCommand(c: { name: string; description: string; options?: any[]; run: (args: any, ctx: any) => any }): void {
+    /** Returns a function that takes the command away again. */
+    function addCommand(c: { name: string; description: string; options?: any[]; run: (args: any, ctx: any) => any }): () => void {
       if (!c || typeof c.name !== "string" || typeof c.run !== "function") throw new TypeError("addCommand needs { name, description, run }");
+      let undo: (() => unknown) | null = null;
+      let removed = false;
       scope.waitFor(f.byProps("getBuiltInCommands"), function () {
-        createCommands({ find: metro.find, filters: f } as any, scope.patcher, log, deps.toast, "").registerCommand({
+        if (removed) return;
+        undo = createCommands({ find: metro.find, filters: f } as any, scope.patcher, log, deps.toast, "").registerCommand({
           name: c.name, description: c.description,
           options: (c.options || []).map(function (o) {
             const option: any = { name: o.name, description: o.description || o.name, type: OPTION_TYPES[o.type || "text"] || 3, required: !!o.required };
@@ -599,6 +608,11 @@ export function createDiscordHelpers(deps: DiscordDeps) {
           },
         });
       });
+      return function () {
+        removed = true;
+        if (undo) undo();
+        undo = null;
+      };
     }
 
     // ---------------------------------------------------------------- flux

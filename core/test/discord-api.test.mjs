@@ -263,3 +263,20 @@ test("send resolves once Discord took the message, so several can go out in orde
   w.run(`__r(5001).sendMessage = function () { return Promise.reject(new Error("no")); }`);
   assert.equal(await w.api.discord.send("10", "three"), false);
 });
+
+test("addCommand returns a function that takes the command away; roles by id", async () => {
+  let gone;
+  const w = await discordWorld({ plugin(api) { gone = api.discord.addCommand({ name: "x", description: "x", run() { return "hi"; } }); api.discord.addCommand({ name: "y", description: "y", run() {} }); } });
+  assert.deepEqual(w.commands(), ["x", "y"]);
+  gone();
+  gone();
+  assert.deepEqual(w.commands(), ["y"]);
+  assert.equal(w.api.discord.roles("1")["77"].name, "Mods");
+  assert.deepEqual(Object.keys(w.api.discord.roles("404")), []);
+  let early;
+  const late = await discordWorld({ late: true, plugin(api) { early = api.discord.addCommand({ name: "x", description: "x", run() {} }); } });
+  early();
+  late.loadDiscord();
+  await late.settle();
+  assert.equal(late.run(`(function(){ return fushicho.metro.findByProps("getBuiltInCommands").getBuiltInCommands(1).length; })()`), 1);
+});
