@@ -17,7 +17,13 @@ on Android 17; the core runs inside Discord (its start notice shows).
   compile 350 KB of it at every start. In the same engine on a PC, loading the
   core went from 56 ms to 1.1 ms; it is not measured on a phone yet. The loader
   checks which bytecode version Discord runs (now 98) and uses the plain core
-  for any other, in safe mode, and after two starts in a row that didn't finish.
+  for any other, in safe mode, and when the core didn't start from it twice.
+- Vendetta plugins that manage plugins (browsers, sync, install buttons in
+  chat) can now work: `installPlugin`, `fetchPlugin` and `removePlugin` ask you
+  first, in a dialog that names the plugin that asks and shows the same facts as
+  the Add Vendetta plugin page. Nothing is installed or removed without your
+  tap, and a new plugin still starts after a reload. Before, these calls always
+  failed.
 - **Catch bad values from plugins** (on by default): a plugin that gives Discord
   a picture address that is a number, or a size or colour that can't exist, could
   close the whole app. Those values are now fixed or left out before they reach

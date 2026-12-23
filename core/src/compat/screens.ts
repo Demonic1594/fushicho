@@ -61,7 +61,7 @@ function count(n: number, one: string, many: string): string {
   return n + " " + (n === 1 ? one : many);
 }
 
-function kib(bytes: number): string {
+export function kib(bytes: number): string {
   return (Math.round(bytes / 102.4) / 10) + " KiB";
 }
 

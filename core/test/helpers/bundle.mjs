@@ -132,7 +132,7 @@ const MODULES = {
   [IDS.globalExport]: `module.exports = global;`,
   [IDS.lazy]: `module.exports = { lazyThing: true };`,
   [IDS.alert]: `
-    module.exports = { alert: function (title, message, buttons) { __test.alerts.push({ title: title, message: message, buttons: buttons }); } };`,
+    module.exports = { alert: function (title, message, buttons, options) { __test.alerts.push({ title: title, message: message, buttons: buttons, options: options }); } };`,
   [IDS.accessibility]: `
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.default = { isReduceMotionEnabled: function () { return Promise.resolve(false); }, addEventListener: function () {} };`,

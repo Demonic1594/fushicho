@@ -582,7 +582,8 @@ Vendetta's, written for Fushicho:
 | Pages a plugin opens: `navigation.push("VendettaCustomPage", { title, render })` (or `navigate`) | Works. Fushicho adds a hidden `VendettaCustomPage` route next to its own settings pages (no row shows it): the page is the plugin's `render` component inside Fushicho's error boundary, and the other params (`title`, `headerRight` and the like) go to the header. `noErrorBoundary` is ignored: the page always gets the boundary. If Discord's navigator doesn't take that route, a page opened from the plugin's settings page shows inside that settings page instead, with a Back row (the phone's back button works too). Only the `NavigationNative` from `vendetta.metro.common` knows this fallback. `loader.log` says which way pages open. |
 | `plugins.startPlugin`, `stopPlugin`, `getSettings`, `plugins` | Work on installed Vendetta plugins. `plugins.plugins` is a read-only map of installed Vendetta plugins (source URL to `{ id, manifest, enabled, update, js }`; `js` is empty) whose storage emitter (`Symbol.for("vendetta.storage.emitter")`) sends `SET` when a plugin is turned on or off (also from Fushicho's settings, or by Fushicho after failures) and `DEL` when it is removed. Writing to it changes nothing; the log says so. |
 | `themes.themes` | An empty read-only map: Fushicho has no Vendetta themes. |
-| `plugins.installPlugin`, `fetchPlugin`, `removePlugin`; `themes.installTheme` and the other theme actions; `debug.connectToDebugger` | Not supported: they reject or throw with a message that says so. Install and remove plugins in Fushicho's settings. |
+| `plugins.installPlugin(source, enabled)`, `fetchPlugin(source)`, `removePlugin(source)` | Fushicho asks the user first, in a dialog that names the plugin that asks and shows what the Add Vendetta plugin page shows: name, authors, source, size, what the code uses and the warning. The call resolves once it is done, and rejects when the user says no or closes the dialog. A new plugin is in `plugins.plugins` at once but **starts after a reload** (Vendetta starts it right away). `fetchPlugin` updates an installed plugin (nothing is asked when it is up to date) or adds a new one switched off. One question at a time; after three refusals in a row a plugin isn't heard until Discord restarts. |
+| `themes.installTheme` and the other theme actions; `debug.connectToDebugger` | Not supported: they reject or throw with a message that says so. |
 
 What each fallback chose is written to the log once, with a line that starts
 `vendetta:`. The checks above run against Fushicho's own test modules; Discord
@@ -617,6 +618,10 @@ in any mod. Its error shows on its page and in the log; Discord keeps running.
   with its source URL, manifest and the SHA-256 of its code. That hash is what
   Check for update compares with. Nothing is downloaded at start-up: what runs
   is always the code you installed or updated with a tap.
+- A plugin that asks to install, update or remove plugins (a plugin browser, a
+  sync plugin) gets a dialog that you answer, never a silent install. That is
+  for honest plugins: one that wants to do harm already runs as you (above) and
+  doesn't have to ask.
 - Safe mode turns Vendetta plugins off with the others: their files aren't
   even loaded.
 - Crash-loop protection counts Vendetta plugins too: Fushicho tells the loader

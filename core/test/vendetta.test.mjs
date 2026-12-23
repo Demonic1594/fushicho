@@ -861,11 +861,8 @@ test("ui, utils, storage and the other parts of the vendetta object, with fallba
   // what Fushicho doesn't do
   let themeError;
   vd.themes.installTheme("https://example.org/t.json").then(() => {}, (e) => { themeError = e; });
-  let pluginError;
-  vd.plugins.installPlugin("https://example.org/p/").then(() => {}, (e) => { pluginError = e; });
   await w.settle();
   assert.match(themeError.message, /Themes aren't supported/);
-  assert.match(pluginError.message, /Settings > Fushicho > Plugins/);
   assert.equal(vd.debug.getDebugInfo().discord.version, "300.0");
   assert.equal(vd.loader.identity.type, "fushicho");
 });

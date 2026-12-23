@@ -15,6 +15,7 @@ import {
 } from "./install";
 import { createGuard, sharedGuard, type PluginRun, type RunHealth } from "./guard";
 import { createVdPatcher } from "./patcher";
+import { createPluginRequests } from "./requests";
 import { createVdScreens } from "./screens";
 import { createStartGuard } from "./startGuard";
 import {
@@ -302,28 +303,53 @@ export function createCompat(deps: CompatDeps) {
     createFileBackend: function (path: string) { return fileBackend(io, "vendetta/files/" + safeName(path), log); },
   });
 
+  // Vendetta's own calls take a source with or without its last "/".
+  function isSource(meta: VdMeta, source: unknown): boolean {
+    return meta.source === source || meta.id === source || (typeof source === "string" && meta.source === source + "/");
+  }
   function bySource(source: unknown): Defined | undefined {
     let hit: Defined | undefined;
-    defs.forEach(function (d) { if (d.meta.source === source || d.meta.id === source) hit = d; });
+    defs.forEach(function (d) { if (isSource(d.meta, source)) hit = d; });
     return hit;
   }
-
-  function notHere(what: string) {
-    return function () { return Promise.reject(new Error(what + " isn't supported by Fushicho: install and remove Vendetta plugins in Settings > Fushicho > Plugins.")); };
+  /** One installed this session: its file is there, and it runs after a reload. */
+  function newBySource(source: unknown): Candidate | undefined {
+    let hit: Candidate | undefined;
+    sessionInstalls.forEach(function (c) { if (isSource(c, source)) hit = c; });
+    return hit;
+  }
+  // New ones that start switched off, or were switched off since.
+  const newOff = new Set<string>();
+  function switchNew(c: Candidate, on: boolean): void {
+    if (on) newOff.delete(c.id);
+    else newOff.add(c.id);
+    try {
+      deps.plugins.setEnabled(c.id, on);
+    } catch (e) {
+      log.warn("vendetta: switching " + c.manifest.name + (on ? " on" : " off") + " failed:", e);
+    }
+    sourceChanged(c.source);
   }
 
   const pluginsApi: any = {
-    fetchPlugin: notHere("vendetta.plugins.fetchPlugin"),
-    installPlugin: notHere("vendetta.plugins.installPlugin"),
-    removePlugin: notHere("vendetta.plugins.removePlugin"),
     startPlugin: function (id: string) {
       const d = bySource(id);
+      const c = d && !d.removed ? undefined : newBySource(id);
+      if (c) {
+        switchNew(c, true);
+        return Promise.resolve();
+      }
       if (!d) return Promise.reject(new Error("No Vendetta plugin " + String(id)));
       later(function () { deps.plugins.setEnabled(d.meta.id, true); }, 0);
       return Promise.resolve();
     },
     stopPlugin: function (id: string, disable?: boolean) {
       const d = bySource(id);
+      const c = d && !d.removed ? undefined : newBySource(id);
+      if (c) {
+        if (disable !== false) switchNew(c, false);
+        return;
+      }
       if (!d) return;
       // Later, so a plugin stopping itself from onLoad isn't stopped half way through starting.
       later(function () {
@@ -345,6 +371,9 @@ export function createCompat(deps: CompatDeps) {
       const info = infos.filter(function (p) { return p.id === d.meta.id; })[0];
       out[d.meta.source] = { id: d.meta.source, manifest: manifestOf(d), enabled: !!(info && info.enabled), update: false, js: "" };
     });
+    sessionInstalls.forEach(function (c) {
+      if (!out[c.source]) out[c.source] = { id: c.source, manifest: c.manifest, enabled: !newOff.has(c.id), update: false, js: "" };
+    });
     return out;
   }
   const pluginsMap = makeReadOnlyMap(pluginEntries, "vendetta.plugins.plugins", log);
@@ -352,9 +381,10 @@ export function createCompat(deps: CompatDeps) {
   // plugin's switch in Fushicho's settings or a stop by the guard is heard too.
   const lastSent: Record<string, string> = Object.create(null);
   function pluginChanged(d: Defined | undefined): void {
-    if (!d) return;
+    if (d) sourceChanged(d.meta.source);
+  }
+  function sourceChanged(source: string): void {
     later(function () {
-      const source = d.meta.source;
       const e = pluginEntries()[source];
       const now = e ? (e.enabled ? "on" : "off") : "gone";
       if (lastSent[source] === now) return; // nothing a listener can see changed
@@ -364,7 +394,26 @@ export function createCompat(deps: CompatDeps) {
     }, 0);
   }
   pluginsApi.plugins = pluginsMap.proxy;
-  Object.freeze(pluginsApi);
+  // Installing, updating and removing: always the user's own yes or no (requests.ts).
+  const requestsFor = createPluginRequests({
+    check: check,
+    install: installAs,
+    checkUpdate: checkUpdate,
+    update: update,
+    uninstall: uninstall,
+    find: function (source) {
+      const d = bySource(source);
+      const meta = d && !d.removed ? d.meta : newBySource(source);
+      return meta ? { id: meta.id, name: meta.manifest.name } : null;
+    },
+    ReactNative: commonParts.ReactNative,
+    toast: function (t) { deps.toast(t); },
+    log: log,
+  });
+  /** `vendetta.plugins` for one plugin: its own name is in the questions. */
+  function pluginsApiFor(asker: string): any {
+    return Object.freeze(Object.assign({}, pluginsApi, requestsFor(asker)));
+  }
 
   function rejectThemes() { return Promise.reject(new Error("Themes aren't supported by Fushicho.")); }
   const themesMap = makeReadOnlyMap(function () { return {}; }, "vendetta.themes.themes", log);
@@ -392,7 +441,7 @@ export function createCompat(deps: CompatDeps) {
       connectToDebugger: function () { log.warn("vendetta: connectToDebugger isn't supported by Fushicho"); },
     }),
     ui: uiParts.ui,
-    plugins: pluginsApi,
+    plugins: pluginsApiFor("A script"),
     themes: Object.freeze({
       themes: themesMap.proxy,
       fetchTheme: rejectThemes, installTheme: rejectThemes, selectTheme: rejectThemes, removeTheme: rejectThemes, updateThemes: rejectThemes,
@@ -441,6 +490,7 @@ export function createCompat(deps: CompatDeps) {
     const o: any = {};
     Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
     o.patcher = Object.freeze(createVdPatcher(api.patcher, run));
+    o.plugins = pluginsApiFor(d.meta.manifest.name);
     o.commands = Object.freeze(guardedCommands(createCommands(eager, api.patcher, plog, uiParts.showToast), run));
     o.plugin = Object.freeze({ id: d.meta.source, manifest: manifestOf(d), storage: storage });
     o.logger = Object.freeze({
@@ -936,6 +986,11 @@ export function createCompat(deps: CompatDeps) {
    * written.
    */
   function install(urlOrCandidate: unknown): Promise<VdPluginSummary> {
+    return installAs(urlOrCandidate, true);
+  }
+
+  /** `on`: whether it starts at the next reload. */
+  function installAs(urlOrCandidate: unknown, on: boolean): Promise<VdPluginSummary> {
     const shown = urlOrCandidate !== null && typeof urlOrCandidate === "object" && typeof (urlOrCandidate as any).source === "string"
       ? urlOrCandidate as { source: string; hash?: unknown }
       : null;
@@ -948,12 +1003,8 @@ export function createCompat(deps: CompatDeps) {
       return writeFile(c.file, c.wrapper).then(function () {
         sessionInstalls.set(c.id, c);
         removedIds.delete(c.id);
-        try {
-          deps.plugins.setEnabled(c.id, true);
-        } catch (_) {
-          /* only clears an old "off" switch */
-        }
-        log.info("vendetta: installed " + c.manifest.name + " from " + c.source + " (" + c.size + " bytes, sha256 " + c.hash.slice(0, 12) + "…) as " + c.file + "; it starts after a reload");
+        switchNew(c, on); // also clears an old "off" switch
+        log.info("vendetta: installed " + c.manifest.name + " from " + c.source + " (" + c.size + " bytes, sha256 " + c.hash.slice(0, 12) + "…) as " + c.file + (on ? "; it starts after a reload" : "; it is off"));
         return summaryOf(c, defs.has(c.id));
       });
     });
@@ -1014,8 +1065,9 @@ export function createCompat(deps: CompatDeps) {
       removedIds.add(id);
       pendingUpdates.delete(id);
       sessionInstalls.delete(id);
+      newOff.delete(id);
       startGuard.forget(id);
-      pluginChanged(d);
+      sourceChanged(meta.source);
       log.info("vendetta: uninstalled " + meta.manifest.name + " (" + id + ")");
       return true;
     });
