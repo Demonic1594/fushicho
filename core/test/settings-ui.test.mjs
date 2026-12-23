@@ -200,7 +200,7 @@ test("plugin settings: values are stored under the plugin's storage, with defaul
   assert.deepEqual(log, [["enabled", false, 2]]);
   m.rerender();
   assert.equal(find(m.tree, "TableSwitchRow", (e) => e.props.label === "Do the thing").props.value, false);
-  assert.equal(w.fushicho.plugins.list().length, 1);
+  assert.equal(Array.from(w.fushicho.plugins.list()).filter((p) => !p.builtIn).length, 1);
   w.tick(2000);
   assert.equal(w.savedConfig().plugins.settings.demo.enabled, false);
 
@@ -336,7 +336,8 @@ test("plugins page search filters by name, author and description", () => {
   w.fushicho.plugins.register({ id: "broken", name: "Broken", start() { throw new Error("nope"); } });
   w.boot();
   const m = openPage(w, "plugins");
-  const rows = () => collectElements(m.tree).filter((e) => e.type === "TableRow" && /^p:/.test(e.props.key)).map((e) => e.props.label);
+  // The built-in plugins (test/library) have ids like vencord-….
+  const rows = () => collectElements(m.tree).filter((e) => e.type === "TableRow" && /^p:(?!vencord-|aliucord-)/.test(e.props.key)).map((e) => e.props.label);
   assert.deepEqual(rows(), ["Alpha", "Beta", "Broken"]);
   assert.ok(labelsOf(m.tree).includes("3 plugins · 2 running · 1 failed"));
   assert.match(byKey(m.tree, "p:broken", "TableRow").props.subLabel, /Failed: nope/);

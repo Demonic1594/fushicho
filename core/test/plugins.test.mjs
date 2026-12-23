@@ -11,8 +11,7 @@ function nativeWith(config, extra = {}) {
 test("plugins/hello.js registers, starts after boot and shows a toast", () => {
   const w = createWorld().loadCore().loadPlugin(join(repoRoot, "plugins", "hello.js"));
   const list = w.fushicho.plugins.list();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].id, "hello");
+  assert.deepEqual(Array.from(list).filter((p) => !p.builtIn).map((p) => p.id), ["hello"]);
   assert.equal(list[0].running, false, "not started before Discord booted");
   w.boot();
   assert.equal(w.fushicho.plugins.list()[0].running, true);
@@ -101,8 +100,7 @@ test("duplicate ids keep the first copy; invalid definitions throw", () => {
   const P = w.fushicho.plugins;
   assert.equal(P.register({ id: "dup", start() {} }), true);
   assert.equal(P.register({ id: "dup", name: "second", start() {} }), false);
-  assert.equal(P.list().length, 1);
-  assert.equal(P.list()[0].name, "dup");
+  assert.deepEqual(Array.from(P.list()).filter((p) => p.id === "dup").map((p) => p.name), ["dup"]);
   assert.throws(() => P.register(null), /needs a plugin object/);
   assert.throws(() => P.register({ id: "", start() {} }), /plugin id/);
   assert.throws(() => P.register({ id: "../evil", start() {} }), /plugin id/);

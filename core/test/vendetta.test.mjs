@@ -106,7 +106,7 @@ test("install: the plugin folder is fetched over https, checked and written as a
   assert.ok(text.includes("sha256 " + sha(COUNTER)));
   // the plugin's code is inside, unchanged except for its leading comment lines
   assert.ok(text.includes(COUNTER.slice(COUNTER.indexOf("(function (exports"))));
-  assert.equal(w.fushicho.plugins.list().length, 0, "nothing runs before the restart");
+  assert.equal(w.fushicho.plugins.count, 0, "nothing runs before the restart");
   assert.deepEqual(plain(w.fushicho.plugins.listVendetta().map((p) => [p.name, p.restartNeeded])), [["Counter", true]]);
 });
 
