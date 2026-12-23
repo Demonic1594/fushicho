@@ -184,3 +184,77 @@ test("a Bearer token of any shape and secret keys with a word in front (authToke
     assert.equal(redact(line), line);
   }
 });
+
+test("a whole secret goes, also with spaces, quotes or escapes in it, and in JSON inside a log line", async () => {
+  const redact = await R();
+  for (const [input, want] of [
+    ['{"password":"my secret pass","user":"x"}', '{"password":"<redacted>","user":"x"}'],
+    ['{"password":"pa\\"ss word","user":"x"}', '{"password":"<redacted>","user":"x"}'],
+    ['{"password":"ends in \\\\","user":"x"}', '{"password":"<redacted>","user":"x"}'],
+    ["password='it is' ok", "password='<redacted>' ok"],
+    ["password='it's mine' ok", "password='<redacted>' ok"],
+    ['password="cut off in the mid', 'password="<redacted>'],
+    // JSON.stringify of text that is JSON itself, once and twice.
+    ['body "{\\"password\\":\\"hunter2 x\\",\\"n\\":1}"', 'body "{\\"password\\":\\"<redacted>\\",\\"n\\":1}"'],
+    ['"\\\\\\"token\\\\\\":\\\\\\"abc def\\\\\\",1"', '"\\\\\\"token\\\\\\":\\\\\\"<redacted>\\\\\\",1"'],
+    ['"sent password=hunter2","n":1', '"sent password=<redacted>","n":1'],
+    ['{\\"msg\\":\\"password=hunter2\\"}', '{\\"msg\\":\\"password=<redacted>\\"}'],
+    // Lists and objects under a secret key.
+    ['{"token":["abc","d e"],"n":1}', '{"token":<redacted>,"n":1}'],
+    ['{"password":{"old":"b }c","new":["d"]},"n":1}', '{"password":<redacted>,"n":1}'],
+    ['{\n  "secret": [\n    "abc"\n  ],\n  "n": 1\n}', '{\n  "secret": <redacted>,\n  "n": 1\n}'],
+    // Nothing there to hide.
+    ['{"token":"","n":1}', '{"token":"","n":1}'],
+  ]) {
+    assert.equal(redact(input), want, input);
+    assert.equal(redact(want), want, "twice: " + want);
+  }
+});
+
+test("every cookie of a Cookie header goes, and an Authorization header with parameters", async () => {
+  const redact = await R();
+  for (const [input, want] of [
+    ["Cookie: a=b; __dcfduid=abcdef123; locale=en\nnext line", "Cookie: <redacted>\nnext line"],
+    ["set-cookie: sid=1; Path=/, other=22; Secure", "set-cookie: <redacted>"],
+    ["curl -H 'Cookie: sid=1; tok=22' https://example.com/a", "curl -H 'Cookie: <redacted>' https://example.com/a"],
+    ['{"h":["Cookie: sid=1; tok=22","x"]}', '{"h":["Cookie: <redacted>","x"]}'],
+    ['{"cookies":"sid=1; tok=22","n":1}', '{"cookies":"<redacted>","n":1}'],
+    ['{"set-cookie":["sid=1; Path=/","tok=22"],"n":1}\nnext', '{"set-cookie":<redacted>\nnext'],
+    ['"set-cookie": [\n  "sid=1",\n  "tok=22"\n],\n"n": 1', '"set-cookie": <redacted>\n"n": 1'],
+    ['authorization: Digest username="bob", response="abc"\nnext', "authorization: <redacted>\nnext"],
+    ["Authorization: Basic dXNlcjpwYXNz -> 401", "Authorization: <redacted> -> 401"],
+  ]) {
+    assert.equal(redact(input), want, input);
+    assert.equal(redact(want), want, "twice: " + want);
+  }
+});
+
+test("more names of secrets: several words in front, captcha keys, sign-in tickets, private keys and passphrases", async () => {
+  const redact = await R();
+  for (const [input, want] of [
+    ["my_app_bot_token=abc", "my_app_bot_token=<redacted>"],
+    ["two-factor-auth-token: abc", "two-factor-auth-token: <redacted>"],
+    ['{"captcha_key":"P1_ey.x","ticket":"abc.def"}', '{"captcha_key":"<redacted>","ticket":"<redacted>"}'],
+    ["private_key=abc", "private_key=<redacted>"],
+    ["passphrase: abc", "passphrase: <redacted>"],
+  ]) {
+    assert.equal(redact(input), want, input);
+    assert.equal(redact(want), want, "twice: " + want);
+  }
+});
+
+test("text made to slow the scrubber down is still scrubbed quickly", async () => {
+  const redact = await R();
+  for (const [name, text] of [
+    ["open lists", "token:[".repeat(20000)],
+    ["open strings", 'token:"'.repeat(20000)],
+    ["backslashes", "token=" + "\\".repeat(100000)],
+    ["escaped quotes", "token=\"" + '\\"'.repeat(100000)],
+    ["words and dashes", "a-b_".repeat(50000)],
+    ["cookies", 'x"cookie: a '.repeat(20000)],
+  ]) {
+    const t0 = Date.now();
+    redact(text);
+    assert.ok(Date.now() - t0 < 1000, name + " took " + (Date.now() - t0) + " ms");
+  }
+});
