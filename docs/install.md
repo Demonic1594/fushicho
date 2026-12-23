@@ -268,9 +268,14 @@ Discord updates through the Play Store as usual. Builds signed with Fushicho's f
 over each other. If Android refuses (the old loader came from an earlier build with a throwaway
 key), uninstall it first, install the new one and enable it again in LSPosed (or Vector).
 
-**Manager, new Fushicho version.** Install the new manager over the old one. It shows
-*(update available)* next to the loader. Tap **Update loader**. Discord is patched again with the
-same key and updated in place, so you stay signed in.
+**Manager, new Fushicho version.** Install the new manager over the old one; don't uninstall the
+old one first, because that deletes the key that lets your patched Discord be updated. The new
+manager shows *(update available)* next to the loader. Tap **Update loader**. Discord is patched
+again with the same key and updated in place, so you stay signed in.
+
+The manager compares the loader's file, not only its version number, so this also works for
+development builds, which all carry the same version. (Managers built before December 23, 2026 said
+"Nothing to update" there; tapping **Patch again** on Discord's card did the same thing.)
 
 > [!NOTE]
 > Published builds are signed with Fushicho's fixed key; the release notes show its certificate

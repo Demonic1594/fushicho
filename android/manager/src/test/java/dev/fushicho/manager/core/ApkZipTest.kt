@@ -4,6 +4,7 @@ package dev.fushicho.manager.core
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +60,20 @@ class ApkZipTest {
         assertTrue(ApkZip.extractModule(patched, Fushicho.LOADER_PACKAGE, mod))
         assertArrayEquals(loader, mod.readBytes())
         assertFalse(ApkZip.extractModule(patched, "not.there", File(tmp.root, "x.apk")))
+    }
+
+    /** A loader inside a patched Discord and the same loader inside the manager have the same id. */
+    @Test fun entryIdNamesAFilesContent() {
+        val a = TestZips.write(tmp.newFile("a.apk"), linkedMapOf("x/loader.apk" to byteArrayOf(1, 2, 3), "other" to byteArrayOf(9)))
+        val b = TestZips.write(tmp.newFile("b.apk"), linkedMapOf("assets/fushicho-loader.apk" to byteArrayOf(1, 2, 3)))
+        val c = TestZips.write(tmp.newFile("c.apk"), linkedMapOf("x/loader.apk" to byteArrayOf(1, 2, 4)))
+        val id = ApkZip.entryId(a, "x/loader.apk")
+        assertEquals("3-55bc801d", id)
+        assertEquals(id, ApkZip.entryId(b, "assets/fushicho-loader.apk"))
+        assertFalse(id == ApkZip.entryId(c, "x/loader.apk"))
+        assertNull(ApkZip.entryId(a, "not.there"))
+        assertNull(ApkZip.entryId(File(tmp.root, "missing.apk"), "x"))
+        assertNull(ApkZip.entryId(tmp.newFile("empty.apk"), "x"))
     }
 
     @Test fun legacyOriginalName() {

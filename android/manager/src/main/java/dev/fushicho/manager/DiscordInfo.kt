@@ -83,6 +83,8 @@ object DiscordInfo {
                 embeddedLoaderVersion = loaderVersion,
                 signerSha256 = signers.map { Checksums.sha256(it.toByteArray()) }.toSet(),
                 originalPackage = original,
+                embeddedLoaderId = if (loaderVersion == null || base == null) null
+                else ApkZip.entryId(base, LSPatchLayout.MODULES_DIR + Fushicho.LOADER_PACKAGE + ".apk"),
             ),
             app,
         )

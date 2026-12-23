@@ -68,6 +68,20 @@ object ApkZip {
     }
 
     /**
+     * What tells the content of the entry [name] apart from other files: its size and CRC-32, read
+     * from the zip's directory without unpacking anything. LSPatch embeds a module as it is, so a
+     * loader inside Discord and the same loader inside the manager have the same id. Null if the
+     * entry isn't there or [file] can't be read.
+     */
+    fun entryId(file: File, name: String): String? = try {
+        ZipFile(file).use { zip ->
+            zip.getEntry(name)?.takeIf { it.size >= 0 && it.crc >= 0 }?.let { "${it.size}-${it.crc.toString(16)}" }
+        }
+    } catch (e: IOException) {
+        null
+    }
+
+    /**
      * Copies the original APK that LSPatch stored inside [patched] to [dest].
      * @throws IOException if [patched] is not an LSPatch output.
      */

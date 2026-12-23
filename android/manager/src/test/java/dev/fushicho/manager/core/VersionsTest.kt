@@ -2,6 +2,7 @@
 package dev.fushicho.manager.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,12 +32,27 @@ class VersionsTest {
         assertTrue(v("1.0.0-beta") > v("1.0.0-alpha.9"))
     }
 
+    private fun build(version: String, id: String? = null) = LoaderBuild(version, id)
+
     @Test fun loaderUpdateStates() {
-        assertEquals(LoaderUpdate.NOT_INSTALLED, Versions.loaderUpdate(null, "0.1.0"))
-        assertEquals(LoaderUpdate.UP_TO_DATE, Versions.loaderUpdate("0.1.0", "0.1.0"))
-        assertEquals(LoaderUpdate.UPDATE_AVAILABLE, Versions.loaderUpdate("0.1.0", "0.2.0"))
-        assertEquals(LoaderUpdate.INSTALLED_IS_NEWER, Versions.loaderUpdate("0.3.0", "0.2.0"))
-        assertEquals(LoaderUpdate.UNKNOWN, Versions.loaderUpdate("weird", "0.2.0"))
-        assertEquals(LoaderUpdate.UNKNOWN, Versions.loaderUpdate("0.1.0", null))
+        assertEquals(LoaderUpdate.NOT_INSTALLED, Versions.loaderUpdate(null, build("0.1.0")))
+        assertEquals(LoaderUpdate.UP_TO_DATE, Versions.loaderUpdate(build("0.1.0"), build("0.1.0")))
+        assertEquals(LoaderUpdate.UPDATE_AVAILABLE, Versions.loaderUpdate(build("0.1.0"), build("0.2.0")))
+        assertEquals(LoaderUpdate.INSTALLED_IS_NEWER, Versions.loaderUpdate(build("0.3.0"), build("0.2.0")))
+        assertEquals(LoaderUpdate.UNKNOWN, Versions.loaderUpdate(build("weird"), build("0.2.0")))
+        assertEquals(LoaderUpdate.UNKNOWN, Versions.loaderUpdate(build("0.1.0"), null))
+    }
+
+    /** Development builds all carry the same version, so only the loader's file tells them apart. */
+    @Test fun anotherBuildOfTheSameVersionIsAnUpdate() {
+        assertEquals(LoaderUpdate.OTHER_BUILD, Versions.loaderUpdate(build("0.1.0", "10-aa"), build("0.1.0", "12-bb")))
+        assertEquals(LoaderUpdate.UP_TO_DATE, Versions.loaderUpdate(build("0.1.0", "10-aa"), build("0.1.0", "10-aa")))
+        // The same file is up to date even when Android can't read its version.
+        assertEquals(LoaderUpdate.UP_TO_DATE, Versions.loaderUpdate(build("unknown", "10-aa"), build("0.1.0", "10-aa")))
+        // A higher version decides before the file does; a file that can't be read says nothing.
+        assertEquals(LoaderUpdate.INSTALLED_IS_NEWER, Versions.loaderUpdate(build("0.3.0", "10-aa"), build("0.2.0", "12-bb")))
+        assertEquals(LoaderUpdate.UP_TO_DATE, Versions.loaderUpdate(build("0.1.0", null), build("0.1.0", "12-bb")))
+        assertTrue(LoaderUpdate.OTHER_BUILD.offered && LoaderUpdate.UPDATE_AVAILABLE.offered)
+        assertFalse(LoaderUpdate.UP_TO_DATE.offered || LoaderUpdate.INSTALLED_IS_NEWER.offered || LoaderUpdate.UNKNOWN.offered)
     }
 }

@@ -52,18 +52,40 @@ data class Version(val parts: List<Int>, val preRelease: String?) : Comparable<V
     }
 }
 
+/**
+ * One build of the loader APK: its version, and what tells its file apart from other builds
+ * ([ApkZip.entryId]; null when that isn't known).
+ */
+data class LoaderBuild(val version: String, val fileId: String? = null)
+
 /** How the loader inside an installed, patched Discord compares with the one in this manager. */
-enum class LoaderUpdate { NOT_INSTALLED, UP_TO_DATE, UPDATE_AVAILABLE, INSTALLED_IS_NEWER, UNKNOWN }
+enum class LoaderUpdate(
+    /** The manager offers to put its own loader into Discord. */
+    val offered: Boolean,
+) {
+    NOT_INSTALLED(false),
+    UP_TO_DATE(false),
+    UPDATE_AVAILABLE(true),
+
+    /** The same version, but not the same file: this manager carries another build of it. */
+    OTHER_BUILD(true),
+    INSTALLED_IS_NEWER(false),
+    UNKNOWN(false),
+}
 
 object Versions {
-    fun loaderUpdate(installed: String?, bundled: String?): LoaderUpdate {
+    fun loaderUpdate(installed: LoaderBuild?, bundled: LoaderBuild?): LoaderUpdate {
         if (installed == null) return LoaderUpdate.NOT_INSTALLED
-        val i = Version.parse(installed) ?: return LoaderUpdate.UNKNOWN
-        val b = Version.parse(bundled) ?: return LoaderUpdate.UNKNOWN
+        if (bundled == null) return LoaderUpdate.UNKNOWN
+        val filesKnown = installed.fileId != null && bundled.fileId != null
+        if (filesKnown && installed.fileId == bundled.fileId) return LoaderUpdate.UP_TO_DATE
+        val i = Version.parse(installed.version) ?: return LoaderUpdate.UNKNOWN
+        val b = Version.parse(bundled.version) ?: return LoaderUpdate.UNKNOWN
         val c = i.compareTo(b)
         return when {
             c < 0 -> LoaderUpdate.UPDATE_AVAILABLE
             c > 0 -> LoaderUpdate.INSTALLED_IS_NEWER
+            filesKnown -> LoaderUpdate.OTHER_BUILD
             else -> LoaderUpdate.UP_TO_DATE
         }
     }

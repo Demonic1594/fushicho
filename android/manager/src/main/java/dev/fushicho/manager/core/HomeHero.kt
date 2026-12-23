@@ -45,7 +45,7 @@ object HomeHero {
         targetState: DiscordState,
         beside: Boolean,
         separatePackage: String,
-        bundledLoader: String?,
+        bundledLoader: LoaderBuild?,
     ): Hero {
         if (busy) return Hero(HeroKind.WORKING, "Working…", "The steps below show what the manager is doing.", null)
         if (pendingPackage != null) {
@@ -62,9 +62,12 @@ object HomeHero {
                 "Makes a second, patched Discord ($separatePackage). The official app stays. Experimental.", "Install Fushicho")
         }
         return when (targetState) {
-            DiscordState.FUSHICHO_OURS -> when (Versions.loaderUpdate(target?.embeddedLoaderVersion, bundledLoader)) {
+            DiscordState.FUSHICHO_OURS -> when (Versions.loaderUpdate(target?.embeddedLoader, bundledLoader)) {
                 LoaderUpdate.UPDATE_AVAILABLE -> Hero(HeroKind.UPDATE_LOADER, "Update available",
-                    "Updates the loader to ${bundledLoader ?: "?"} in place. You stay logged in.", "Update loader")
+                    "Updates the loader to ${bundledLoader?.version ?: "?"} in place. You stay logged in.", "Update loader")
+                LoaderUpdate.OTHER_BUILD -> Hero(HeroKind.UPDATE_LOADER, "Update available",
+                    "Puts this manager's build of loader ${bundledLoader?.version ?: "?"} into Discord, in place. You stay logged in.",
+                    "Update loader")
                 else -> Hero(HeroKind.UP_TO_DATE, "Fushicho is installed",
                     "Discord $version with loader ${target?.embeddedLoaderVersion ?: "?"}. Nothing to update.", "Open Discord")
             }

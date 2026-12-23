@@ -44,22 +44,22 @@ object HomeCards {
     fun card(
         installed: InstalledDiscord,
         state: DiscordState,
-        bundledLoader: String?,
+        bundledLoader: LoaderBuild?,
         patchSource: Boolean,
         separate: Boolean,
         label: String?,
     ): DiscordCard {
-        val update = Versions.loaderUpdate(installed.embeddedLoaderVersion, bundledLoader)
+        val update = Versions.loaderUpdate(installed.embeddedLoader, bundledLoader)
         val ours = state == DiscordState.FUSHICHO_OURS
         val primary = when {
             !patchSource && !separate -> null
-            ours && update == LoaderUpdate.UPDATE_AVAILABLE -> "Update loader"
+            ours && update.offered -> "Update loader"
             ours -> "Patch again"
             separate -> "Patch again"
             else -> "Install Fushicho"
         }
         val badge = when {
-            state != DiscordState.OFFICIAL && update == LoaderUpdate.UPDATE_AVAILABLE -> "Update available"
+            state != DiscordState.OFFICIAL && update.offered -> "Update available"
             state == DiscordState.FUSHICHO_OURS || state == DiscordState.FUSHICHO_OTHER_KEY -> "Fushicho"
             state == DiscordState.OTHER_PATCH -> "Other mod"
             else -> null
@@ -85,13 +85,14 @@ object HomeCards {
     }
 
     /** "Loader in this manager: 1.2.0 (update available)". */
-    fun loaderLine(bundled: String?, installedLoader: String?): String {
+    fun loaderLine(bundled: LoaderBuild?, installedLoader: LoaderBuild?): String {
         val suffix = when (Versions.loaderUpdate(installedLoader, bundled)) {
             LoaderUpdate.UPDATE_AVAILABLE -> " (update available)"
+            LoaderUpdate.OTHER_BUILD -> " (update available: another build of the same version)"
             LoaderUpdate.INSTALLED_IS_NEWER -> " (Discord has a newer loader)"
             else -> ""
         }
-        return "Loader in this manager: ${bundled ?: "missing"}$suffix"
+        return "Loader in this manager: ${bundled?.version ?: "missing"}$suffix"
     }
 }
 

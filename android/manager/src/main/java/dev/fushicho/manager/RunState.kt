@@ -4,12 +4,14 @@ package dev.fushicho.manager
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import dev.fushicho.manager.core.ApkZip
 import dev.fushicho.manager.core.DiscordState
 import dev.fushicho.manager.core.Fushicho
 import dev.fushicho.manager.core.InstallLogFormat
 import dev.fushicho.manager.core.InstallLogStore
 import dev.fushicho.manager.core.InstallPlans
 import dev.fushicho.manager.core.KnownSigners
+import dev.fushicho.manager.core.LoaderBuild
 import dev.fushicho.manager.core.LogEnvironment
 import dev.fushicho.manager.core.RunOutcome
 import dev.fushicho.manager.core.RunSteps
@@ -248,7 +250,7 @@ object RunRecorder {
         val state = InstallPlans.state(found?.summary, keySha)
         return LogEnvironment(
             managerVersion = managerVersion(context),
-            loaderVersion = runCatching { LoaderInfo.bundledVersion(context) }.getOrNull() ?: "missing",
+            loaderVersion = runCatching { LoaderInfo.bundled(context)?.version }.getOrNull() ?: "missing",
             discord = StatusText.forLog(found?.summary, state),
             device = "${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})",
             android = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}, patch ${Build.VERSION.SECURITY_PATCH})",
@@ -345,23 +347,25 @@ data class Pending(
 }
 
 object LoaderInfo {
-    @Volatile private var cached: Pair<Long, String?>? = null
+    @Volatile private var cached: Pair<Long, LoaderBuild?>? = null
 
-    /** Version of the loader APK in the assets (cached until the manager is updated). */
-    fun bundledVersion(context: Context): String? {
+    /** The loader APK in the assets, or null if it is missing or unreadable (cached until the manager is updated). */
+    fun bundled(context: Context): LoaderBuild? {
         @Suppress("DEPRECATION")
         val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-        cached?.let { (s, v) -> if (s == stamp) return v }
+        cached?.let { (s, build) -> if (s == stamp) return build }
         val tmp = File(context.cacheDir, "bundled-loader-${System.nanoTime()}.apk")
-        val version = try {
+        val build = try {
             context.assets.open(Fushicho.LOADER_ASSET).use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            DiscordInfo.archiveVersion(context.packageManager, tmp)
+            DiscordInfo.archiveVersion(context.packageManager, tmp)?.let {
+                LoaderBuild(it, ApkZip.entryId(File(context.applicationInfo.sourceDir), "assets/${Fushicho.LOADER_ASSET}"))
+            }
         } catch (e: Exception) {
             null
         } finally {
             tmp.delete()
         }
-        cached = stamp to version
-        return version
+        cached = stamp to build
+        return build
     }
 }

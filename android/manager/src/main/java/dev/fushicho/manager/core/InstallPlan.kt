@@ -18,7 +18,12 @@ data class InstalledDiscord(
      * Null for Discord's own packages.
      */
     val originalPackage: String? = null,
-)
+    /** Tells the embedded loader's file apart from other builds ([ApkZip.entryId]), null if unknown. */
+    val embeddedLoaderId: String? = null,
+) {
+    /** The embedded loader, null if there is none. */
+    val embeddedLoader: LoaderBuild? get() = embeddedLoaderVersion?.let { LoaderBuild(it, embeddedLoaderId) }
+}
 
 enum class DiscordState {
     /** No Discord package is installed. */

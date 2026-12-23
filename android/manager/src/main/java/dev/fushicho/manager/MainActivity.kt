@@ -54,7 +54,7 @@ import dev.fushicho.manager.core.StepState
 import dev.fushicho.manager.core.Themes
 import dev.fushicho.manager.core.Tone
 import dev.fushicho.manager.core.Versions
-import dev.fushicho.manager.core.LoaderUpdate
+import dev.fushicho.manager.core.LoaderBuild
 import dev.fushicho.manager.ui.ButtonStyle
 import dev.fushicho.manager.ui.CardTone
 import dev.fushicho.manager.ui.Icon
@@ -727,7 +727,7 @@ class MainActivity : ScreenActivity() {
         val target: InstalledDiscord?,
         val targetState: DiscordState,
         val choices: PatchChoices,
-        val bundledLoader: String?,
+        val bundledLoader: LoaderBuild?,
         val pending: Pending?,
         val icons: Map<String, Drawable>,
     )
@@ -764,7 +764,7 @@ class MainActivity : ScreenActivity() {
             }.toMap()
             val snap = Snapshot(
                 apps, found?.summary, target?.summary, InstallPlans.state(target?.summary, keySha), choices,
-                runCatching { LoaderInfo.bundledVersion(app) }.getOrNull(), Pending.load(app), icons,
+                runCatching { LoaderInfo.bundled(app) }.getOrNull(), Pending.load(app), icons,
             )
             main.post {
                 if (isFinishing || isDestroyed) return@post
@@ -854,7 +854,7 @@ class MainActivity : ScreenActivity() {
     private fun renderStatus() {
         if (!::cardsBox.isInitialized) return
         val snap = snapshot ?: return
-        versionText.text = "Manager ${ManagerDialogs.appVersion(this)} · loader ${snap.bundledLoader ?: "missing"}"
+        versionText.text = "Manager ${ManagerDialogs.appVersion(this)} · loader ${snap.bundledLoader?.version ?: "missing"}"
         renderBanner()
         heroKey = null
         renderHero()
@@ -1014,8 +1014,8 @@ class MainActivity : ScreenActivity() {
             if (app.filesAccess) chips += ui.chip("Files access", Tone.NEUTRAL, Icon.FOLDER)
             ui.buttons(card, *chips.toTypedArray(), top = Space.M)
             ui.body(card, model.stateLine, top = Space.M)
-            app.info.embeddedLoaderVersion?.let { loader ->
-                val update = Versions.loaderUpdate(loader, snap.bundledLoader) == LoaderUpdate.UPDATE_AVAILABLE
+            app.info.embeddedLoader?.let { loader ->
+                val update = Versions.loaderUpdate(loader, snap.bundledLoader).offered
                 ui.body(card, HomeCards.loaderLine(snap.bundledLoader, loader), secondary = true, type = Type.CAPTION)
                     .apply { if (update) setTextColor(ui.c.warning) }
             }

@@ -73,7 +73,8 @@ class TimelineAndHomeTest {
         state: DiscordState = DiscordState.OFFICIAL,
         beside: Boolean = false,
         bundled: String? = "1.2.0",
-    ) = HomeHero.decide(busy, pending, official, target, state, beside, "dev.fushicho.discord", bundled)
+        bundledId: String? = null,
+    ) = HomeHero.decide(busy, pending, official, target, state, beside, "dev.fushicho.discord", bundled?.let { LoaderBuild(it, bundledId) })
 
     @Test
     fun heroPicksTheNextStep() {
@@ -90,6 +91,11 @@ class TimelineAndHomeTest {
         assertEquals("Update loader", hero(official = ours, state = DiscordState.FUSHICHO_OURS).action)
         val current = discord(loader = "1.2.0")
         assertEquals(HeroKind.UP_TO_DATE, hero(official = current, state = DiscordState.FUSHICHO_OURS).kind)
+        // The same version, but another build of it: offered too.
+        val rebuilt = hero(official = current.copy(embeddedLoaderId = "a"), state = DiscordState.FUSHICHO_OURS, bundledId = "b")
+        assertEquals(HeroKind.UPDATE_LOADER, rebuilt.kind)
+        assertEquals("Puts this manager's build of loader 1.2.0 into Discord, in place. You stay logged in.", rebuilt.line)
+        assertEquals(HeroKind.UP_TO_DATE, hero(official = current.copy(embeddedLoaderId = "a"), state = DiscordState.FUSHICHO_OURS, bundledId = "a").kind)
         assertEquals(HeroKind.REINSTALL, hero(official = ours, state = DiscordState.FUSHICHO_OTHER_KEY).kind)
     }
 
