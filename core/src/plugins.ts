@@ -77,6 +77,8 @@ export interface PluginsInternals {
   noteHookError(id: string, error: unknown): void;
   /** Shows `message` as the plugin's error (null clears it); the next start clears it too. */
   setError(id: string, message: string | null): void;
+  /** True while at least one plugin runs. */
+  anyRunning(): boolean;
 }
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -262,6 +264,11 @@ export function createPlugins(host: PluginHost): PluginsInternals {
     setError: function (id, message) {
       const entry = entries.get(id);
       if (entry) entry.error = message;
+    },
+    anyRunning: function () {
+      let any = false;
+      entries.forEach(function (entry) { if (entry.running) any = true; });
+      return any;
     },
     noteHookError: function (id, error) {
       const entry = entries.get(id);

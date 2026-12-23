@@ -21,7 +21,7 @@ export type AfterHook = (this: any, args: any[], result: any) => any;
 export type InsteadHook = (this: any, args: any[], original: (...args: any[]) => any) => any;
 export type Unpatch = () => boolean;
 
-type Kind = "before" | "after" | "instead";
+type Kind = "before" | "after" | "instead" | "last";
 
 interface Entry {
   fn: Function;
@@ -43,6 +43,8 @@ interface PatchRecord {
   before: Entry[];
   after: Entry[];
   instead: Entry[];
+  /** After-hooks that run after all of `after` (Fushicho's own checks of what plugins made). */
+  last: Entry[];
   /** False once someone else replaced our hook on the object. */
   attached: boolean;
   restore: () => void;
@@ -107,11 +109,25 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
     };
   }
 
+  function runAfter(rec: PatchRecord, hooks: Entry[], self: any, args: any[], result: any): any {
+    for (let i = 0; i < hooks.length; i++) {
+      if (hooks[i].removed) continue;
+      try {
+        const out = hooks[i].fn.call(self, args, result);
+        if (out !== undefined) result = out;
+      } catch (e) {
+        hookFailed(rec, "after", hooks[i], e);
+      }
+    }
+    return result;
+  }
+
   function run(rec: PatchRecord, self: any, args: any[], newTarget: any): any {
     // The arrays are never changed in place (copy-on-write), so no copy here.
     const before = rec.before;
     const instead = rec.instead;
     const after = rec.after;
+    const last = rec.last;
     let i: number;
 
     for (i = 0; i < before.length; i++) {
@@ -134,16 +150,8 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
     for (i = 0; i < instead.length; i++) next = makeLayer(rec, instead[i], self, next);
 
     let result = next(args);
-
-    for (i = 0; i < after.length; i++) {
-      if (after[i].removed) continue;
-      try {
-        const out = after[i].fn.call(self, args, result);
-        if (out !== undefined) result = out;
-      } catch (e) {
-        hookFailed(rec, "after", after[i], e);
-      }
-    }
+    if (after.length) result = runAfter(rec, after, self, args, result);
+    if (last.length) result = runAfter(rec, last, self, args, result);
     return result;
   }
 
@@ -255,6 +263,7 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
         before: [],
         after: [],
         instead: [],
+        last: [],
         attached: true,
         restore: null as any,
       };
@@ -283,7 +292,7 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
         copy.splice(i, 1);
         record[kind] = copy;
       }
-      if (!record.before.length && !record.after.length && !record.instead.length) {
+      if (!record.before.length && !record.after.length && !record.instead.length && !record.last.length) {
         if (record.attached) {
           record.attached = false;
           try {
@@ -307,5 +316,9 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
     };
   }
 
-  return { create: create };
+  return {
+    create: create,
+    /** An after-hook that runs after every other one, also those added later. Not offered to plugins. */
+    afterLast: function (owner: string, o: any, n: PropertyKey, f: AfterHook): Unpatch { return addHook("last", o, n, f, owner); },
+  };
 }

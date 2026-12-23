@@ -95,14 +95,14 @@ test("report: waiting before the deadline, then found/missing and a state per tw
   const summary = w.logs().filter((t) => /\] tweaks: /.test(t));
   assert.equal(summary.length, 1);
   assert.equal(summary[0], "[Fushicho] tweaks: noTrack=partial sentryOff=notFound tweakGuard=active crashLog=partial crashRecover=notFound " +
-    "rejections=notFound startupTimings=partial quietStartup=active startNotice=off pinReactNative=unknown blockCrashReporting=unknown blockAttribution=unknown fastCore=unknown");
+    "rejections=notFound badValues=notFound startupTimings=partial quietStartup=active startNotice=off pinReactNative=unknown blockCrashReporting=unknown blockAttribution=unknown fastCore=unknown");
   w.tick(1000);
   await w.settle();
   w.tick(1000);
   assert.ok(w.T.loaderLog.some((l) => / I \[Fushicho\] tweaks: noTrack=partial /.test(l)), "the summary reaches loader.log");
   w.tick(DEADLINE * 3);
   assert.equal(w.logs().filter((t) => /\] tweaks: /.test(t)).length, 1, "once per start");
-  assert.equal(w.fushicho.tweaks.list().length, 13);
+  assert.equal(w.fushicho.tweaks.list().length, 14);
 });
 
 test("report: the summary waits for every tweak's deadline, even when ready callbacks take time", () => {
@@ -126,7 +126,7 @@ test("report: every target present makes the tweaks active", () => {
   for (const id of ["noTrack", "sentryOff", "crashLog", "crashRecover", "rejections", "startupTimings", "quietStartup", "tweakGuard"]) {
     assert.equal(tweak(w, id).state, "active", id + ": " + tweak(w, id).stateText);
   }
-  assert.ok(w.hasLog(/\] tweaks: noTrack=active sentryOff=active tweakGuard=active crashLog=active crashRecover=active rejections=active startupTimings=active quietStartup=active /));
+  assert.ok(w.hasLog(/\] tweaks: noTrack=active sentryOff=active tweakGuard=active crashLog=active crashRecover=active rejections=active badValues=notFound startupTimings=active quietStartup=active /));
   assert.deepEqual([...tweak(w, "sentryOff").found], ["initSentry", "sentryUtils", "navigation", "liveCrashReport"]);
 });
 

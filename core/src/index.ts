@@ -19,6 +19,7 @@ import { createPlugins } from "./plugins";
 import { createAppActions, type RestartKind } from "./restart";
 import { createScope } from "./scope";
 import { createStorage, SHARED_NAMESPACE } from "./storage";
+import { createBadValues } from "./tweaks/badValues";
 import { createCrashLog } from "./tweaks/crashLog";
 import { createCrashRecover } from "./tweaks/crashRecover";
 import { createTweaks } from "./tweaks/index";
@@ -231,6 +232,11 @@ function main(): void {
   tweaks.register(createCrashRecover({ metro: metro, restart: function () { restart("js"); } }));
   // Async errors nobody handled, named by plugin file; on before Discord's bundle runs.
   tweaks.register(createRejections({ plugins: function () { return plugins.api.list(); } }));
+  // Values from plugins that crash Discord's native code.
+  tweaks.register(createBadValues({
+    pluginsRun: function () { return plugins.anyRunning(); },
+    afterLast: function (o, n, f) { return patcherCore.afterLast("tweak badValues", o, n, f); },
+  }));
   tweaks.register(createStartupTimings({
     loaderStartedAt: native.startedAt,
     coreStartedAt: coreStartedAt,

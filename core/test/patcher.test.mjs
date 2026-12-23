@@ -242,3 +242,8 @@ test("symbol keys work", () => {
   u();
   assert.equal(obj[k](), 1);
 });
+
+test("the hook that runs after all others is Fushicho's own: plugins aren't offered it", () => {
+  const { w } = setup();
+  assert.deepEqual(Object.keys(w.fushicho.patcher).sort(), ["after", "before", "instead"]);
+});
