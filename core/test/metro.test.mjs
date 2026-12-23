@@ -303,3 +303,86 @@ test("the probe started by both the timer path and the bridge answer runs once",
   await w.settle();
   assert.equal(w.T.timers.length, 0, "no second probe loop left running");
 });
+
+// Every module Discord loads passes through here, so work per wait is multiplied by thousands.
+test("a new module is prepared once, however many waits there are", () => {
+  const w = booted();
+  w.run(`
+    __test.reads = { def: 0, probe: 0 };
+    for (var i = 0; i < 20; i++) fushicho.metro.waitFor(function (e) { return e && e.neverThere === true; }, function () {});
+    __d(function (g, r, d, a, m, x) {
+      Object.defineProperty(x, "__esModule", { value: true });
+      Object.defineProperty(x, "default", { enumerable: true, get: function () { __test.reads.def++; return function Counted() {}; } });
+    }, 9101, []);
+    __d(function (g, r, d, a, m) {
+      m.exports = new Proxy({}, { get: function (t, k) { if (String(k).indexOf("fushicho") !== -1) __test.reads.probe++; return t[k]; } });
+    }, 9102, []);
+    __r(9101); __r(9102);
+  `);
+  assert.ok(w.T.reads.def <= 2, "default export read " + w.T.reads.def + " times");
+  assert.ok(w.T.reads.probe <= 1, "catch-all check ran " + w.T.reads.probe + " times");
+});
+
+test("waits added or cancelled while a module is being handed out", () => {
+  const w = booted();
+  w.run(`
+    __test.seen = [];
+    var m = fushicho.metro, isNew = function (e) { return !!e && e.handedOut === true; };
+    var cancelB;
+    m.onEach(isNew, function () {
+      __test.seen.push("a");
+      cancelB();
+      m.onEach(isNew, function (e) { __test.seen.push("late " + e.n); });
+    });
+    cancelB = m.onEach(isNew, function () { __test.seen.push("b"); });
+    m.waitFor(isNew, function (e) { __test.seen.push("once " + e.n); });
+    __d(function (g, r, d, a, mod) { mod.exports = { handedOut: true, n: 1 }; }, 9111, []);
+    __d(function (g, r, d, a, mod) { mod.exports = { handedOut: true, n: 2 }; }, 9112, []);
+    __r(9111); __r(9112);
+  `);
+  // The wait added in the callback sees module 1 once (it is already loaded), and 2 when it loads; b is cancelled in time.
+  assert.deepEqual([...w.T.seen], ["a", "late 1", "once 1", "a", "late 1", "late 2", "late 2"]);
+});
+
+test("byProps finds what it found before the hints: inherited, getter and default props; null and undefined ones", () => {
+  const w = booted();
+  w.run(`
+    __d(function (g, r, d, a, m) { function K() {} K.prototype.inheritedOne = function () {}; m.exports = new K(); }, 9121, []);
+    __d(function (g, r, d, a, m, x) { x.__esModule = true; x.default = { onDefaultOnly: 1 }; }, 9122, []);
+    __d(function (g, r, d, a, m) { m.exports = { isNull: null, isUndefined: undefined }; }, 9123, []);
+    __d(function (g, r, d, a, m) { m.exports = Object.defineProperty({ other: 1 }, "throwsOnRead", { get: function () { throw new Error("no"); } }); }, 9124, []);
+    __test.waited = [];
+    ["inheritedOne", "onDefaultOnly", "isNull", "isUndefined", "throwsOnRead"].forEach(function (p) {
+      fushicho.metro.waitFor(fushicho.metro.filters.byProps(p), function () { __test.waited.push(p); });
+    });
+    [9121, 9122, 9123, 9124].forEach(__r);
+    __test.found = ["inheritedOne", "onDefaultOnly", "isNull", "isUndefined", "throwsOnRead"].filter(function (p) { return !!fushicho.metro.findByProps(p); });
+  `);
+  assert.deepEqual([...w.T.waited], ["inheritedOne", "onDefaultOnly", "isNull"]);
+  assert.deepEqual([...w.T.found], ["inheritedOne", "onDefaultOnly", "isNull"]);
+});
+
+// A plugin made for another Discord version may search for a missing module on every render.
+test("a search that found nothing isn't repeated over every module until something changed", () => {
+  const w = booted();
+  w.run(`
+    __test.reads = 0;
+    __test.clock = 1000000;
+    Date.now = function () { return __test.clock; };
+    __d(function (g, r, d, a, m) { m.exports = { get soonThere() { __test.reads++; return __test.value; } }; }, 9131, []);
+    __d(function (g, r, d, a, m) { m.exports = { alsoLate: 1 }; }, 9132, []);
+    __r(9131);
+    __test.reads = 0;
+  `);
+  const find = (p) => w.run(`fushicho.metro.findByProps(${JSON.stringify(p)})`);
+  for (let i = 0; i < 100; i++) assert.equal(find("soonThere"), undefined);
+  assert.equal(w.T.reads, 1, "looked once");
+  // Another search isn't affected, and a newly loaded module is found at once.
+  assert.equal(find("alsoLate"), undefined);
+  w.run("__r(9132)");
+  assert.equal(find("alsoLate").alsoLate, 1);
+  // An export that gets its value later is found, at most a second late.
+  w.T.value = 7;
+  w.T.clock += 1001;
+  assert.equal(find("soonThere").soonThere, 7);
+});

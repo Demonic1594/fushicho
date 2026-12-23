@@ -134,6 +134,13 @@ needs it.
 A filter is a function `(export) => boolean`; you can write your own. The
 core also tries a module's `default` export, and ignores filters that throw.
 
+Every module Discord loads (thousands at start) is offered to every waiting filter, so write your
+own filters to say no quickly. Two optional hints on the function let Fushicho skip most modules
+without calling it: `filter.needs = "propName"` (only exports that have this property) and
+`filter.only = "object"` or `"function"` (only exports of this type). `byProps` does this by itself.
+A `find` with `byProps`, `byName` or `byStoreName` that found nothing is not repeated for one second
+unless Discord loaded another module, so calling it on every render is cheap, but `waitFor` is better.
+
 Prefer `waitFor` over `find`: a module that is not loaded yet when your plugin
 starts may load a few seconds later, or only when the user opens a screen.
 

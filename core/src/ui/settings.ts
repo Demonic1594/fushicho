@@ -1,4 +1,4 @@
-import type { Metro } from "../metro";
+import { hinted, type Metro } from "../metro";
 import type { Scope } from "../scope";
 import { later } from "../util";
 import { createKit } from "./kit";
@@ -362,13 +362,13 @@ export function createSettingsUi(deps: SettingsDeps) {
     log.info("settings: createList patched");
   }
 
-  const isOverviewModule = function (e: any): boolean {
-    if (e == null || (typeof e !== "object" && typeof e !== "function")) return false;
+  const isOverviewModule = hinted({ needs: "default" }, function (e: any): boolean {
+    if (typeof e !== "object" && typeof e !== "function") return false;
     const d = e.default;
     if (!d) return false;
     const fn = typeof d === "function" ? d : d.type;
     return typeof fn === "function" && (fn.name === "SettingsOverviewScreen" || fn.displayName === "SettingsOverviewScreen");
-  };
+  });
 
   function install(): void {
     if (installed) return;

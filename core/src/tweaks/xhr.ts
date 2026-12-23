@@ -1,3 +1,4 @@
+import { hinted } from "../metro";
 import { G } from "../env";
 import { later } from "../util";
 import type { TweakContext } from "./index";
@@ -54,6 +55,15 @@ export function looksLikeXhrClass(e: any): boolean {
   return !!p && typeof p.open === "function" && typeof p.send === "function" &&
     typeof p.setRequestHeader === "function" && typeof p.getAllResponseHeaders === "function";
 }
+
+/**
+ * [looksLikeXhrClass] as a search over the modules Discord loads. It is asked about every function
+ * they export, and reading `prototype` makes Hermes create that object, so something cheap comes
+ * first: React Native's class has the standard's constants and its name.
+ */
+const xhrClasses = hinted({ only: "function" }, function (e) {
+  return (e.DONE === 4 || e.name === "XMLHttpRequest") && looksLikeXhrClass(e);
+});
 
 let fakeRequestId = -1;
 
@@ -140,7 +150,7 @@ export function watchXhr(
   }
 
   // React Native's XMLHttpRequest module(s), as Discord loads them...
-  ctx.onEach(looksLikeXhrClass, function (cls: any) { patchClass(cls, "React Native's XMLHttpRequest module"); });
+  ctx.onEach(xhrClasses, function (cls: any) { patchClass(cls, "React Native's XMLHttpRequest module"); });
   // ...and whatever ends up as the global (covers a bundle that ran before us).
   ctx.onReady(function () {
     let cls: unknown;

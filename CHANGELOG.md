@@ -256,12 +256,26 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Changed
 
+- **Fushicho adds less than half the time it did to Discord's start.** Each
+  module Discord loads is now prepared once instead of once per waiting search,
+  searches say up front what they need so most modules are skipped, and module
+  definitions are wrapped without copying their arguments. With 15,000 modules,
+  7,000 of them loaded at start, in Discord's engine on a PC: 105 ms before,
+  49 ms now (not measured on a phone).
+- A plugin that keeps searching for something Discord doesn't have no longer
+  slows Discord down: a search that found nothing is remembered for a second
+  unless a new module loads. Each repeat took 5 ms on a PC before.
 - The core file is about 30% smaller (469 KB to 328 KB): it is now built
   without spaces and comments. Nothing is renamed, so errors in the log still
   name the functions they came from.
 
 ### Fixed
 
+- **The manager now notices a new build of the same version.** Development builds
+  all say 0.1.0, so after installing a new manager over the old one it said
+  "Nothing to update" and the old Fushicho stayed inside Discord. It now
+  compares the loader file itself and offers **Update loader**, which updates
+  Discord in place: no uninstall, no new sign-in.
 - A Discord module whose exports throw on every read no longer makes
   Fushicho log "module tracking failed" at error level while it looks for
   Discord's module path tracker.

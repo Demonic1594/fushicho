@@ -1,3 +1,4 @@
+import { hinted } from "../metro";
 import type { Unpatch } from "../patcher";
 import type { TweakContext, TweakDef } from "./index";
 
@@ -143,7 +144,7 @@ export function createBadValues(deps: BadValuesDeps): TweakDef {
       });
       ctx.waitForTarget("rowManager", [{
         how: "RowManager.prototype.generate",
-        filter: function (e: any) { return typeof e === "function" && e.name === "RowManager" && !!e.prototype && typeof e.prototype.generate === "function"; },
+        filter: hinted({ only: "function" }, function (e) { return e.name === "RowManager" && !!e.prototype && typeof e.prototype.generate === "function"; }),
       }], function (RowManager) {
         ctx.onDispose(deps.afterLast(RowManager.prototype, "generate", function (_args, row) {
           if (!deps.pluginsRun()) return;

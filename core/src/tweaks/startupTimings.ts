@@ -1,4 +1,4 @@
-import type { MetroStats } from "../metro";
+import { hinted, type MetroStats } from "../metro";
 import { later } from "../util";
 import { TARGET_DEADLINE_MS, type TweakDef } from "./index";
 
@@ -73,7 +73,7 @@ export function createStartupTimings(src: TimingSources): TweakDef {
 
       ctx.found("moduleTimings", "Fushicho's module wrapper");
 
-      ctx.waitForTarget("dispatcher", [{ how: "Flux dispatcher (dispatch, subscribe)", filter: isDispatcher }], function (d: any) {
+      ctx.waitForTarget("dispatcher", [{ how: "Flux dispatcher (dispatch, subscribe)", filter: hinted({ only: "object", needs: "dispatch" }, isDispatcher) }], function (d: any) {
         if (connectionOpenAt !== null) return;
         const onOpen = ctx.guard(function () {
           if (connectionOpenAt === null) connectionOpenAt = Date.now();
@@ -96,7 +96,7 @@ export function createStartupTimings(src: TimingSources): TweakDef {
 
       ctx.waitForTarget("AppStartPerformance", [{
         how: "props mark, markAndLog",
-        filter: function (e: any) { return e != null && typeof e === "object" && typeof e.mark === "function" && typeof e.markAndLog === "function"; },
+        filter: hinted({ only: "object", needs: "markAndLog" }, function (e) { return typeof e.mark === "function" && typeof e.markAndLog === "function"; }),
       }], function (m: any) {
         // A mark in Discord's own timing log (its debug log export), to show where Fushicho sits.
         try {

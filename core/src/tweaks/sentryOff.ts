@@ -1,3 +1,4 @@
+import { hinted } from "../metro";
 import type { TweakDef } from "./index";
 
 /**
@@ -79,7 +80,7 @@ export function createSentryOff(): TweakDef {
       if (!ctx.atStart) ctx.partly("Switched on after Discord started, so Sentry had already started: restart Discord for the full effect");
 
       ctx.waitForTarget("initSentry", [
-        { how: "props initSentry", filter: function (e: any) { return fn(e, "initSentry"); } },
+        { how: "props initSentry", filter: hinted({ needs: "initSentry" }, function (e) { return fn(e, "initSentry"); }) },
         { how: "path modules/errors/native/SentryInitUtils.tsx", path: "modules/errors/native/SentryInitUtils.tsx", check: function (e: any) { return fn(e, "initSentry"); } },
       ], function (m: any) {
         ctx.patcher.instead(m, "initSentry", function () {
@@ -106,7 +107,7 @@ export function createSentryOff(): TweakDef {
       }
 
       ctx.waitForTarget("sentryUtils", [
-        { how: "props profiledRootComponent, addBreadcrumb", filter: isSentryUtils },
+        { how: "props profiledRootComponent, addBreadcrumb", filter: hinted({ needs: "profiledRootComponent" }, isSentryUtils) },
         { how: "path utils/SentryUtils.native.tsx", path: "utils/SentryUtils.native.tsx", check: isSentryUtils, otherShape: hasSentryHelpers },
       ], function (m: any) {
         if (isSentryUtils(m)) {
@@ -143,7 +144,7 @@ export function createSentryOff(): TweakDef {
         ctx.patcher.instead(integration, "registerNavigationContainer", function () { return undefined; });
       }
       ctx.waitForTarget("navigation", [
-        { how: "props getReactNavigationIntegration", filter: isNavigationModule },
+        { how: "props getReactNavigationIntegration", filter: hinted({ needs: "getReactNavigationIntegration" }, isNavigationModule) },
       ], function (m: any) {
         ctx.patcher.after(m, "getReactNavigationIntegration", function (_args: any[], result: any) {
           quietIntegration(result);
@@ -156,7 +157,7 @@ export function createSentryOff(): TweakDef {
       });
 
       ctx.waitForTarget("liveCrashReport", [
-        { how: "props submitLiveCrashReport", filter: function (e: any) { return fn(e, "submitLiveCrashReport"); } },
+        { how: "props submitLiveCrashReport", filter: hinted({ needs: "submitLiveCrashReport" }, function (e) { return fn(e, "submitLiveCrashReport"); }) },
       ], function (m: any) {
         ctx.patcher.instead(m, "submitLiveCrashReport", function () { return undefined; });
       });

@@ -1,3 +1,4 @@
+import { hinted } from "../metro";
 import { G } from "../env";
 import type { TweakDef } from "./index";
 import { isDiscordHost, parseUrl, watchXhr } from "./xhr";
@@ -72,10 +73,10 @@ export function createNoTrack(): TweakDef {
       // queued events. Dropping them there stops most events before any request.
       ctx.waitForTarget("analyticsHandler", [{
         how: "AnalyticsActionHandlers.handleTrack",
-        filter: function (e: any) {
-          return e != null && typeof e === "object" && e.AnalyticsActionHandlers != null &&
-            typeof e.AnalyticsActionHandlers === "object" && typeof e.AnalyticsActionHandlers.handleTrack === "function";
-        },
+        filter: hinted({ only: "object", needs: "AnalyticsActionHandlers" }, function (e) {
+          return e.AnalyticsActionHandlers != null && typeof e.AnalyticsActionHandlers === "object" &&
+            typeof e.AnalyticsActionHandlers.handleTrack === "function";
+        }),
       }], function (mod: any) {
         ctx.patcher.instead(mod.AnalyticsActionHandlers, "handleTrack", function (args: any[]) {
           droppedEvents++;
@@ -95,7 +96,7 @@ export function createNoTrack(): TweakDef {
       });
 
       // The metrics collector at the source: no bookkeeping, no flush timer.
-      ctx.waitForTarget("metrics", [{ how: "increment/distribution with a batch", filter: isMetricsCollector }], function (m: any) {
+      ctx.waitForTarget("metrics", [{ how: "increment/distribution with a batch", filter: hinted({ only: "object", needs: "distribution" }, isMetricsCollector) }], function (m: any) {
         ctx.patcher.instead(m, "increment", function () { return undefined; });
         ctx.patcher.instead(m, "distribution", function () { return undefined; });
         const timer = m._intervalId;
@@ -112,7 +113,7 @@ export function createNoTrack(): TweakDef {
 
       ctx.waitForTarget("networkActions", [{
         how: "trackNetworkAction",
-        filter: function (e: any) { return e != null && typeof e === "object" && typeof e.trackNetworkAction === "function"; },
+        filter: hinted({ only: "object", needs: "trackNetworkAction" }, function (e) { return typeof e.trackNetworkAction === "function"; }),
       }], function (m: any) {
         ctx.patcher.instead(m, "trackNetworkAction", function () { return undefined; });
       });

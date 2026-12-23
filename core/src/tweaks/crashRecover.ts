@@ -1,6 +1,6 @@
 import type { Metro } from "../metro";
 import { describeError } from "./crashLog";
-import { boundaryError, isErrorBoundary } from "./errorBoundary";
+import { boundaryError, errorBoundaries } from "./errorBoundary";
 import type { TweakDef } from "./index";
 
 /**
@@ -98,7 +98,7 @@ export function createCrashRecover(deps: { metro: Metro; restart(): void }): Twe
       }
 
       const patched: object[] = [];
-      ctx.onEach(isErrorBoundary, function (cls: any) {
+      ctx.onEach(errorBoundaries, function (cls: any) {
         const proto = cls.prototype;
         if (patched.indexOf(proto) !== -1) return;
         patched.push(proto);

@@ -1,3 +1,5 @@
+import { hinted, type Filter } from "../metro";
+
 /**
  * Discord's crash screen: a React class component named ErrorBoundary that
  * keeps the error in `this.state.error` (ideas: Revenge's patchErrorBoundary,
@@ -15,6 +17,9 @@ export function isErrorBoundary(e: any): boolean {
   const p = e.prototype;
   return !!p && typeof p.render === "function";
 }
+
+/** [isErrorBoundary] as a search over the modules Discord loads. */
+export const errorBoundaries: Filter = hinted({ only: "function" }, isErrorBoundary);
 
 export function boundaryError(self: any): unknown {
   try {

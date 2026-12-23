@@ -19,7 +19,21 @@ import { noop, type Cancel } from "./util";
  * covered too. We never change what Metro does with a module.
  */
 
-export type Filter = ((exports: any) => boolean) & { filterKey?: string };
+/**
+ * A search for a module. `filterKey` lets a found module be remembered. The
+ * hints are for speed only: a value of another type than `only`, or without
+ * the property `needs`, is skipped without calling the filter (which would
+ * have said no), and every module Discord loads is offered to every wait.
+ */
+export type Filter = ((exports: any) => boolean) & { filterKey?: string; needs?: string; only?: "function" | "object" };
+
+/** Adds the hints of [Filter] to a filter. */
+export function hinted(hints: { needs?: string; only?: "function" | "object" }, filter: (exports: any) => boolean): Filter {
+  const f = filter as Filter;
+  if (hints.needs !== undefined) f.needs = hints.needs;
+  if (hints.only !== undefined) f.only = hints.only;
+  return f;
+}
 
 interface ModuleObject {
   exports: any;
@@ -33,6 +47,9 @@ interface Match {
 
 interface Waiter {
   filter: Filter;
+  // The filter's hints, checked in notify's loop without a call.
+  needs: string | undefined;
+  only: string | undefined;
   callback: (value: any) => void;
   once: boolean;
   done: boolean;
@@ -69,12 +86,18 @@ function isOurs(fn: any): boolean {
   }
 }
 
+/** True when a filter's hints rule `value` out. Throws when reading the property does. */
+function skips(needs: string | undefined, only: string | undefined, value: any): boolean {
+  return (only !== undefined && typeof value !== only) || (needs !== undefined && value[needs] === undefined);
+}
+
 // How many filter calls ran (startupTimings reports it).
 let filterCalls = 0;
 
 function safeTest(filter: Filter, value: any): boolean {
-  filterCalls++;
   try {
+    if (skips(filter.needs, filter.only, value)) return false;
+    filterCalls++;
     return !!filter(value);
   } catch (_) {
     return false;
@@ -82,46 +105,60 @@ function safeTest(filter: Filter, value: any): boolean {
 }
 
 const NO_SUCH_EXPORT = "__fushicho_no_such_export__";
-const catchAllSeen = new WeakMap<object, boolean>();
+// The catch-all objects met so far (Discord has a few). Only those are remembered: remembering
+// every module's exports cost more at start than checking them.
+const MAX_CATCH_ALLS = 32;
+const catchAlls: object[] = [];
 
 /**
  * True for objects that claim to have any property, such as React Native's
  * bridgeless NativeModules proxy: they would match every byProps filter, and
  * writing to them throws ("Tried to insert a NativeModule into the bridge's
- * NativeModule proxy"). Checked once per object.
+ * NativeModule proxy"). Such an object is asked only once, since asking it can
+ * be slow or have side effects.
  */
 export function isCatchAll(value: any): boolean {
   if (value == null || (typeof value !== "object" && typeof value !== "function")) return false;
-  const known = catchAllSeen.get(value);
-  if (known !== undefined) return known;
+  if (catchAlls.length && catchAlls.indexOf(value) !== -1) return true;
   let result: boolean;
   try {
     result = NO_SUCH_EXPORT in value || value[NO_SUCH_EXPORT] !== undefined;
   } catch (_) {
     result = true;
   }
-  try {
-    catchAllSeen.set(value, result);
-  } catch (_) {
-    /* not cacheable; checked again next time */
-  }
+  if (result && catchAlls.length < MAX_CATCH_ALLS) catchAlls.push(value);
   return result;
 }
 
-/** The export that matched: the module's exports, or its ES-module default. */
-function matchExports(filter: Filter, exports: any): Match | undefined {
-  if (exports == null) return undefined;
-  // A module that exports the global object would match almost every filter.
-  if (exports === G || isCatchAll(exports)) return undefined;
-  if (safeTest(filter, exports)) return { value: exports, parent: exports };
+/** False for exports no filter is asked about: nothing, or an object that would match almost every filter. */
+function isSearchable(value: any): boolean {
+  return value != null && value !== G && !isCatchAll(value);
+}
+
+/** The default export of an ES module, or undefined when there is none to search. */
+function searchableDefault(exports: any): any {
   let def: any;
   try {
     def = (typeof exports === "object" || typeof exports === "function") && exports.__esModule ? exports.default : undefined;
   } catch (_) {
     def = undefined;
   }
-  if (def != null && def !== G && !isCatchAll(def) && safeTest(filter, def)) return { value: def, parent: exports };
-  return undefined;
+  return isSearchable(def) ? def : undefined;
+}
+
+/** The export that matched: the module's exports, or its ES-module default. */
+function matchExports(filter: Filter, exports: any): Match | undefined {
+  if (exports == null || exports === G) return undefined;
+  // Most modules fail the filter, so whether the exports may be searched at all is asked last.
+  if (safeTest(filter, exports) && !isCatchAll(exports)) return { value: exports, parent: exports };
+  let def: any;
+  try {
+    def = (typeof exports === "object" || typeof exports === "function") && exports.__esModule ? exports.default : undefined;
+  } catch (_) {
+    return undefined;
+  }
+  if (def == null || def === G || !safeTest(filter, def) || isCatchAll(def) || isCatchAll(exports)) return undefined;
+  return { value: def, parent: exports };
 }
 
 function readExports(mod: ModuleObject): any {
@@ -164,7 +201,7 @@ export interface Metro {
 export interface MetroStats {
   /** Modules whose init Fushicho saw. */
   modules: number;
-  /** Milliseconds spent in Fushicho's work after each module's init (filters and callbacks). */
+  /** Milliseconds spent in Fushicho's work after each module's init: callbacks as measured, the rest estimated from a sample. */
   ms: number;
   filterCalls: number;
   /** Date.now() of the first `__d` (the bundle began defining modules), or null. */
@@ -237,6 +274,12 @@ export function createMetro(log: Logger): MetroInternals {
   const modules = new Map<unknown, ModuleObject>(); // id -> module object, in init order
   let waiters: Waiter[] = [];
   const cache = new Map<string, unknown>(); // filterKey -> module id
+  // filterKey -> when it was last searched for in vain, and how many modules there were. A plugin
+  // may search for something Discord no longer has on every render, and each search passes over
+  // every module. Forgotten after MISS_MS, since an export can get its value after its module ran.
+  const MISS_MS = 1000;
+  const MAX_MISSES = 200;
+  const misses = new Map<string, { at: number; modules: number }>();
   let globalRequireListener: (() => void) | null = null;
   // Source paths, from Discord's fileFinishedImporting(path) calls.
   let initialising: unknown[] = []; // ids of the module factories running now, innermost last
@@ -245,45 +288,76 @@ export function createMetro(log: Logger): MetroInternals {
   let pathWaiters: { path: string; callback: (exports: any) => void; done: boolean }[] = [];
   let importTrackerHooked = false;
   // startupTimings: Fushicho's own cost per module and the bundle's first calls.
-  let costMs = 0;
+  // Reading the clock is a call into native code, so only every COST_SAMPLE-th
+  // module is timed; callbacks (few, and some do real work) are always timed.
+  const COST_SAMPLE = 8;
+  let sampledMs = 0;
+  let callbackMs = 0;
   let initsSeen = 0;
   let firstDefineAt: number | null = null;
   let firstRequireDoneAt: number | null = null;
   let moduleErrorListeners: Array<(id: unknown, error: unknown, forced: boolean) => void> = [];
   let forcedDepth = 0; // > 0 while loadModule forces a module (and its dependencies)
   // Every defined module id (compat/eager.ts), and Metro's own require.
-  const definedIds: unknown[] = [];
-  const definedSeen = new Set<unknown>();
+  const definedSeen = new Set<unknown>(); // in the order they were defined
+  let definedIds: unknown[] = []; // the same as an array, made when asked
   const singleDeps = new Map<unknown, unknown>(); // id -> its one dependency (asset modules, compat/ui.ts)
   let rawRequire: Function | null = null;
 
   function notify(mod: ModuleObject): void {
-    if (!waiters.length) return;
+    // This runs for every module Discord loads (thousands at start), so what
+    // doesn't depend on the filter is done once, outside the loop.
+    const list = waiters; // never changed in place: adding and removing make a new array
+    const count = list.length;
+    if (!count) return;
     const exports = readExports(mod);
-    if (exports == null) return;
-    const snapshot = waiters.slice();
-    for (let i = 0; i < snapshot.length; i++) {
-      const w = snapshot[i];
+    if (!isSearchable(exports)) return;
+    const def = searchableDefault(exports);
+    const kind = typeof exports;
+    const defKind = typeof def;
+    for (let i = 0; i < count; i++) {
+      const w = list[i];
       if (w.done) continue;
-      const hit = matchExports(w.filter, exports);
-      if (!hit) continue;
+      const needs = w.needs;
+      const only = w.only;
+      // The same as skips(), written out: this line runs waits x modules times.
+      let maybe: boolean;
+      let maybeDef: boolean;
+      try {
+        maybe = (only === undefined || kind === only) && (needs === undefined || exports[needs] !== undefined);
+      } catch (_) {
+        maybe = false;
+      }
+      try {
+        maybeDef = def !== undefined && (only === undefined || defKind === only) && (needs === undefined || def[needs] !== undefined);
+      } catch (_) {
+        maybeDef = false;
+      }
+      if (!maybe && !maybeDef) continue;
+      let value: any;
+      if (maybe && safeTest(w.filter, exports)) value = exports;
+      else if (maybeDef && safeTest(w.filter, def)) value = def;
+      else continue;
       if (w.once) {
         w.done = true;
         waiters = waiters.filter(function (x) { return x !== w; });
       }
+      const started = clock();
       try {
-        w.callback(hit.value);
+        w.callback(value);
       } catch (e) {
         log.error("a module callback failed:", e);
       }
+      callbackMs += clock() - started;
     }
   }
 
-  // Module exports (and default exports), for isModuleExports; null until first asked.
-  let exportSet: WeakSet<object> | null = null;
+  // Module exports (and default exports), for isModuleExports. Asked rarely
+  // (when something is patched), so modules only queue up until the next ask.
+  const exportSet = new WeakSet<object>();
+  let notRemembered: ModuleObject[] = [];
   function rememberExports(mod: ModuleObject): void {
     const set = exportSet;
-    if (!set) return;
     try {
       const e = readExports(mod);
       if (e == null || (typeof e !== "object" && typeof e !== "function")) return;
@@ -296,9 +370,10 @@ export function createMetro(log: Logger): MetroInternals {
   }
   function isModuleExports(value: unknown): boolean {
     if (value == null || (typeof value !== "object" && typeof value !== "function")) return false;
-    if (!exportSet) {
-      exportSet = new WeakSet<object>();
-      modules.forEach(rememberExports);
+    if (notRemembered.length) {
+      const queue = notRemembered;
+      notRemembered = [];
+      queue.forEach(rememberExports);
     }
     return exportSet.has(value as object);
   }
@@ -307,7 +382,7 @@ export function createMetro(log: Logger): MetroInternals {
     if (!mod || typeof mod !== "object") return;
     const key = id === undefined ? mod.id : id;
     modules.set(key, mod);
-    if (exportSet) rememberExports(mod);
+    notRemembered.push(mod);
     if (!importTrackerHooked) hookImportTracker(mod);
     const path = pendingPath.get(key);
     if (path !== undefined) {
@@ -327,11 +402,13 @@ export function createMetro(log: Logger): MetroInternals {
     pathWaiters = pathWaiters.filter(function (w) { return hits.indexOf(w) === -1; });
     for (let i = 0; i < hits.length; i++) {
       hits[i].done = true;
+      const started = clock();
       try {
         hits[i].callback(exports);
       } catch (e) {
         log.error("a module callback failed:", e);
       }
+      callbackMs += clock() - started;
     }
   }
 
@@ -367,11 +444,13 @@ export function createMetro(log: Logger): MetroInternals {
 
   function wrapFactory(factory: Function, id: unknown): Function {
     // Metro calls: factory(global, require, importDefault, importAll, module, exports, dependencyMap)
-    return function fushichoFactory(this: unknown) {
+    // Named parameters: collecting `arguments` for thousands of calls is what costs here.
+    return function fushichoFactory(this: unknown, g: unknown, req: unknown, importDefault: unknown, importAll: unknown, mod: any, exports: unknown, deps: unknown) {
       initialising.push(id);
       let result: unknown;
       try {
-        result = factory.apply(this, arguments);
+        result = arguments.length > 7 ? factory.apply(this, arguments)
+          : factory.call(this, g, req, importDefault, importAll, mod, exports, deps);
       } catch (e) {
         // A module that throws keeps Metro's own error handling and is not
         // tracked; listeners (crashLog) only hear about it.
@@ -380,14 +459,15 @@ export function createMetro(log: Logger): MetroInternals {
       } finally {
         initialising.pop();
       }
-      const started = clock();
+      const timed = initsSeen++ % COST_SAMPLE === 0;
+      const callbacksBefore = callbackMs;
+      const started = timed ? clock() : 0;
       try {
-        onModuleInitialised(id, arguments[4]);
+        onModuleInitialised(id, mod);
       } catch (e) {
         log.error("module tracking failed for", String(id), e);
       }
-      costMs += clock() - started;
-      initsSeen++;
+      if (timed) sampledMs += clock() - started - (callbackMs - callbacksBefore);
       return result;
     };
   }
@@ -406,20 +486,24 @@ export function createMetro(log: Logger): MetroInternals {
   function wrapDefine(define: unknown): unknown {
     if (typeof define !== "function" || isOurs(define)) return define;
     const original = define;
-    return markOurs(function fushichoDefine(this: unknown) {
+    return markOurs(function fushichoDefine(this: unknown, factory: unknown, id: unknown, deps: any) {
       if (firstDefineAt === null) firstDefineAt = Date.now();
-      const args = Array.prototype.slice.call(arguments);
-      if (typeof args[0] === "function") args[0] = wrapFactory(args[0], args[1]);
-      if (args.length > 1 && !definedSeen.has(args[1])) {
-        definedSeen.add(args[1]);
-        definedIds.push(args[1]);
-        try {
-          const dm = args[2];
-          if (dm != null && dm.length === 1) singleDeps.set(args[1], dm[0]);
-        } catch (_) {
-          /* an odd dependency map: not an asset module */
+      const count = arguments.length;
+      const wrapped = typeof factory === "function" ? wrapFactory(factory, id) : factory;
+      if (count > 1) {
+        const before = definedSeen.size;
+        definedSeen.add(id);
+        if (definedSeen.size !== before) {
+          try {
+            if (deps != null && deps.length === 1) singleDeps.set(id, deps[0]);
+          } catch (_) {
+            /* an odd dependency map: not an asset module */
+          }
         }
       }
+      if (count === 3) return original.call(this, wrapped, id, deps);
+      const args = Array.prototype.slice.call(arguments);
+      if (count) args[0] = wrapped;
       return original.apply(this, args);
     });
   }
@@ -621,6 +705,11 @@ export function createMetro(log: Logger): MetroInternals {
       if (hit) return hit;
       cache.delete(key);
     }
+    const now = key === undefined ? 0 : Date.now();
+    if (key !== undefined) {
+      const miss = misses.get(key);
+      if (miss && miss.modules === modules.size && now >= miss.at && now - miss.at < MISS_MS) return undefined;
+    }
     let result: Match | undefined;
     modules.forEach(function (mod, id) {
       if (result) return;
@@ -630,6 +719,13 @@ export function createMetro(log: Logger): MetroInternals {
         if (key !== undefined) cache.set(key, id);
       }
     });
+    if (key !== undefined) {
+      if (result) misses.delete(key);
+      else {
+        if (misses.size >= MAX_MISSES) misses.clear();
+        misses.set(key, { at: now, modules: modules.size });
+      }
+    }
     return result;
   }
 
@@ -651,7 +747,7 @@ export function createMetro(log: Logger): MetroInternals {
   function addWaiter(filter: Filter, callback: (value: any) => void, once: boolean): Cancel {
     if (typeof filter !== "function") throw new TypeError("metro: filter must be a function");
     if (typeof callback !== "function") throw new TypeError("metro: callback must be a function");
-    const w: Waiter = { filter: filter, callback: callback, once: once, done: false };
+    const w: Waiter = { filter: filter, needs: filter.needs, only: filter.only, callback: callback, once: once, done: false };
     const cancel = function () {
       w.done = true;
       waiters = waiters.filter(function (x) { return x !== w; });
@@ -678,7 +774,7 @@ export function createMetro(log: Logger): MetroInternals {
       }
       if (w.done) return noop; // cancelled from inside the callback
     }
-    waiters.push(w);
+    waiters = waiters.concat([w]);
     return cancel;
   }
 
@@ -689,11 +785,11 @@ export function createMetro(log: Logger): MetroInternals {
 
   const filters = {
     byProps: function (...props: string[]): Filter {
-      return keyed(function (e: any) {
+      return keyed(hinted({ needs: props[0] }, function (e: any) {
         if (!props.length || e == null || (typeof e !== "object" && typeof e !== "function")) return false;
         for (let i = 0; i < props.length; i++) if (!(props[i] in e) || e[props[i]] === undefined) return false;
         return true;
-      }, "props:" + props.join(","));
+      }), "props:" + props.join(","));
     },
     byName: function (name: string): Filter {
       return keyed(function (e: any) {
@@ -710,9 +806,9 @@ export function createMetro(log: Logger): MetroInternals {
     },
     // Discord's Flux stores expose getName() (returns the store's display name).
     byStoreName: function (name: string): Filter {
-      return keyed(function (e: any) {
+      return keyed(hinted({ only: "object", needs: "getName" }, function (e: any) {
         return e != null && typeof e === "object" && typeof e.getName === "function" && e.getName.length === 0 && e.getName() === name;
-      }, "store:" + name);
+      }), "store:" + name);
     },
   };
 
@@ -819,7 +915,10 @@ export function createMetro(log: Logger): MetroInternals {
   return {
     api: api,
     defined: {
-      ids: function () { return definedIds; },
+      ids: function () {
+        if (definedIds.length !== definedSeen.size) definedIds = Array.from(definedSeen);
+        return definedIds;
+      },
       initialised: function (id) { return modules.has(id); },
       exportsOf: function (id) {
         const mod = modules.get(id);
@@ -831,7 +930,7 @@ export function createMetro(log: Logger): MetroInternals {
     },
     stats: function () {
       return {
-        modules: initsSeen, ms: Math.round(costMs * 10) / 10, filterCalls: filterCalls,
+        modules: initsSeen, ms: Math.round((sampledMs * COST_SAMPLE + callbackMs) * 10) / 10, filterCalls: filterCalls,
         firstDefineAt: firstDefineAt, firstRequireDoneAt: firstRequireDoneAt,
       };
     },

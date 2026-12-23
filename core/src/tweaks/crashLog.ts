@@ -1,6 +1,6 @@
 import { pluginFromStack, reactErrorCode, reactErrorNote } from "../crashes";
 import { errorMessage, type Cancel } from "../util";
-import { boundaryError, isErrorBoundary } from "./errorBoundary";
+import { boundaryError, errorBoundaries } from "./errorBoundary";
 import type { TweakDef } from "./index";
 
 /**
@@ -59,7 +59,7 @@ export function createCrashLog(deps: {
       const logged = new WeakSet<object>();
       let lastPrimitive: unknown;
       const patched: object[] = [];
-      ctx.onEach(isErrorBoundary, function (cls: any) {
+      ctx.onEach(errorBoundaries, function (cls: any) {
         const proto = cls.prototype;
         if (patched.indexOf(proto) !== -1) return;
         patched.push(proto);
