@@ -406,6 +406,42 @@ test("leaks: Flux subscriptions and interceptors, timers and replaced globals ar
     w.logs().filter((l) => /Leaky stopped/.test(l)).join("\n"));
 });
 
+test("a plugin that sets timers after it stopped (a polling loop waiting on a request) doesn't keep running", async () => {
+  const code = `({
+    onLoad: function () {
+      function poll() {
+        __test.polls = (__test.polls || 0) + 1;
+        return new Promise(function (resolve) { __test.answer = resolve; }).then(function () {
+          setTimeout(poll, 1000);
+          setInterval(function () { __test.lateTicks = (__test.lateTicks || 0) + 1; }, 1000);
+        });
+      }
+      poll();
+    },
+  })`;
+  const { file, text } = await install(code, "Poller", "poller");
+  const w = await startWith({ [file]: text });
+  assert.equal(one(w).running, true, one(w).error);
+  assert.equal(w.T.polls, 1);
+  w.fushicho.plugins.setEnabled(one(w).id, false);
+  await pump(w, 2);
+  w.T.answer(); // the request it was waiting for ends after the stop
+  await w.settle();
+  w.tick(5000);
+  await w.settle();
+  assert.equal(w.T.polls, 1, "its loop ended with it");
+  assert.equal(w.T.lateTicks, undefined, "no interval either");
+  // Turned on again, one loop runs, not two.
+  w.fushicho.plugins.setEnabled(one(w).id, true);
+  await pump(w);
+  assert.equal(w.T.polls, 2);
+  w.T.answer();
+  await w.settle();
+  w.tick(1000);
+  await w.settle();
+  assert.equal(w.T.polls, 3);
+});
+
 test("a FluxDispatcher Discord starts only after the plugin started is still followed", async () => {
   const dispatcher = MODULES.find((m) => m.id === 210);
   const modules = MODULES.filter((m) => m.id !== 210 && m.id !== 211).concat([{ id: 900, code: dispatcher.code }]);

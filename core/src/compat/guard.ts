@@ -17,7 +17,8 @@ import { errorMessage, later } from "../util";
  *  - leaks: Flux subscriptions and interceptors it added, timers it started
  *    through the timer functions its wrapper file hands it, and globals it
  *    replaced while its code first ran are undone when it stops, also when it
- *    stops because it failed. Globals it added are left: other plugins may use them.
+ *    stops because it failed. Timers it asks for after that are not started.
+ *    Globals it added are left: other plugins may use them.
  *  - health: how long its start took, how many patches it holds, its errors.
  *
  * Attribution: while the plugin's own code runs (its top level, onLoad, its
@@ -129,6 +130,8 @@ export interface PluginRun extends CallbackGuard {
 }
 
 const NO_PLUGIN = {};
+/** What a stopped plugin's setTimeout and setInterval give back: no timer has it, so clearing it does nothing. */
+const NO_TIMER = 0;
 let current: any = null;
 
 /** The run whose code is running now, or null. */
@@ -543,6 +546,8 @@ export function createGuard(host: GuardHost) {
 
     // Timers handed to the plugin's code (its wrapper file's parameters).
     // Discord's modules initialised meanwhile keep the real ones untracked.
+    // Once the plugin stopped, its code starts no more of them: a loop that
+    // was waiting on a request at the stop would otherwise run on for good.
     function wrapCallback(fn: any, kind: string, done: () => void): any {
       return function (this: any) {
         done();
@@ -565,7 +570,8 @@ export function createGuard(host: GuardHost) {
       setTimeout: function (fn: any, ms?: number) {
         const st = real("setTimeout");
         const rest = Array.prototype.slice.call(arguments, 2);
-        if (typeof fn !== "function" || host.initialising() || !alive) return st.apply(G, arguments as any);
+        if (typeof fn !== "function" || host.initialising()) return st.apply(G, arguments as any);
+        if (!alive) return NO_TIMER;
         let handle: any;
         const wrapped = wrapCallback(fn, "timer", function () { timeouts.delete(handle); });
         handle = st.apply(G, [wrapped, ms].concat(rest));
@@ -575,7 +581,8 @@ export function createGuard(host: GuardHost) {
       setInterval: function (fn: any, ms?: number) {
         const si = real("setInterval");
         const rest = Array.prototype.slice.call(arguments, 2);
-        if (typeof fn !== "function" || host.initialising() || !alive) return si.apply(G, arguments as any);
+        if (typeof fn !== "function" || host.initialising()) return si.apply(G, arguments as any);
+        if (!alive) return NO_TIMER;
         const handle = si.apply(G, [wrapCallback(fn, "interval", function () {}), ms].concat(rest));
         intervals.add(handle);
         return handle;
