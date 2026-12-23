@@ -79,11 +79,17 @@ dependencies {
 /**
  * Copies core/dist/fushicho.js (built by `npm run build` in core/) into a generated assets folder,
  * so the APK contains assets/fushicho.js. Fails with a clear message when the core isn't built.
+ * The same core as Hermes bytecode (core/dist/fushicho.<version>.hbc, made by the same build) goes
+ * along when it is there; without it the loader runs the plain core.
  */
 abstract class CopyCoreBundleTask : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val bundle: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val bytecode: ConfigurableFileCollection
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
@@ -101,15 +107,22 @@ abstract class CopyCoreBundleTask : DefaultTask() {
         out.deleteRecursively()
         out.mkdirs()
         source.copyTo(out.resolve("fushicho.js"), overwrite = true)
+        val compiled = bytecode.files.filter { it.isFile && it.lastModified() >= source.lastModified() }
+        compiled.forEach { it.copyTo(out.resolve(it.name), overwrite = true) }
+        if (compiled.isEmpty()) {
+            logger.warn("No precompiled core next to ${source.path} (or it is older): Discord will compile the core at every start. Run npm ci && npm run build in core/.")
+        }
     }
 }
 
 val coreBundle = rootProject.layout.projectDirectory.file("../core/dist/fushicho.js")
+val coreBytecode = rootProject.fileTree("../core/dist") { include("fushicho.*.hbc") }
 
 androidComponents {
     onVariants { variant ->
         val copy = tasks.register<CopyCoreBundleTask>("copy${variant.name.replaceFirstChar(Char::uppercase)}CoreBundle") {
             bundle.from(coreBundle)
+            bytecode.from(coreBytecode)
         }
         variant.sources.assets?.addGeneratedSourceDirectory(copy, CopyCoreBundleTask::outputDir)
     }

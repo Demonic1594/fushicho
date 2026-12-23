@@ -22,7 +22,7 @@ object CoreExtractor {
             if (entry.size >= 0 && entry.crc >= 0 && isSame(target, entry.size, entry.crc)) return true
             val bytes = zip.getInputStream(entry).use { it.readBytes() }
             AtomicFiles.write(target, bytes)
-            Logger.i("Extracted the core (${bytes.size} bytes)")
+            Logger.i("Extracted ${target.name} (${bytes.size} bytes)")
             return true
         }
     }
@@ -34,6 +34,18 @@ object CoreExtractor {
         AtomicFiles.write(target, bytes)
         Logger.i("Extracted the core from a resource stream (${bytes.size} bytes)")
         return true
+    }
+
+    /** The first [count] bytes of [input], or fewer when it ends before that. */
+    fun firstBytes(input: InputStream, count: Int): ByteArray {
+        val buf = ByteArray(count)
+        var got = 0
+        while (got < count) {
+            val n = input.read(buf, got, count - got)
+            if (n < 0) break
+            got += n
+        }
+        return buf.copyOf(got)
     }
 
     fun crc(bytes: ByteArray): Long = CRC32().apply { update(bytes) }.value

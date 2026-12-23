@@ -240,8 +240,8 @@ function firstLine(text: string): string {
   return i === -1 ? text : text.slice(0, i);
 }
 
-/** The state as the short line the Tweaks page shows. */
-export function stateText(state: TweakState, r: { found: string[]; missing: string[]; note: string | null; error: string | null }, discordVersion: string | null): string {
+/** The state as the short line the Tweaks page shows. `why`: the loader's reason for a native tweak that did nothing. */
+export function stateText(state: TweakState, r: { found: string[]; missing: string[]; note: string | null; error: string | null; why?: string | null }, discordVersion: string | null): string {
   switch (state) {
     case "off": return "Off";
     case "waiting": return "Waiting for Discord…";
@@ -251,7 +251,7 @@ export function stateText(state: TweakState, r: { found: string[]; missing: stri
       const head = total && r.missing.length ? "Partly active: " + r.found.length + " of " + total + " (missing: " + r.missing.join(", ") + ")" : "Partly active";
       return r.note ? head + ". " + r.note : head;
     }
-    case "notFound": return "Not found in Discord" + (discordVersion ? " " + discordVersion : "") + ": this tweak does nothing here";
+    case "notFound": return r.why ? "Not in use: " + r.why : "Not found in Discord" + (discordVersion ? " " + discordVersion : "") + ": this tweak does nothing here";
     case "error": return "Error: " + firstLine(r.error || r.note || "unknown");
     case "disabledByGuard": return "Turned off after errors (tries again next start)";
     case "restartNeeded": return "Applies after a restart" + (r.note ? ". " + r.note : "");
@@ -337,7 +337,7 @@ export function createTweaks(deps: TweaksDeps): TweaksInternals {
       group: def.group || "other",
       native: !!def.native,
       state: c.state,
-      stateText: stateText(c.state, { found: c.found, missing: c.missing, note: c.note, error: entry.error }, deps.discordVersion),
+      stateText: stateText(c.state, { found: c.found, missing: c.missing, note: c.note, error: entry.error, why: def.native ? c.note : null }, deps.discordVersion),
       found: c.found,
       missing: c.missing,
       note: c.note,

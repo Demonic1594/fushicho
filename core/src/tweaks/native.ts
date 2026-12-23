@@ -39,5 +39,14 @@ export function createNativeTweaks(): TweakDef[] {
       native: true,
       apply: nothing,
     },
+    {
+      id: "fastCore",
+      name: "Start Fushicho precompiled",
+      description: "Fushicho's own code comes compiled for Discord's JavaScript engine, so Discord doesn't have to compile it at every start. When Discord's engine needs another version, or two starts with it didn't finish, the plain code runs instead. Takes effect after you restart Discord.",
+      default: true,
+      group: "speed",
+      native: true,
+      apply: nothing,
+    },
   ];
 }

@@ -100,7 +100,7 @@ class ScriptInjector(private val prepare: () -> List<ScriptPlan.Script>) {
 
     /** Tells [DiscordBundle] what is being loaded: a file path (first argument) or an asset URL (second). */
     private fun noteBundle(fromFile: Boolean, args: Array<Any?>) {
-        DiscordBundle.loading(fromFile, args.getOrNull(if (fromFile) 0 else 1))
+        DiscordBundle.loading(fromFile, args.getOrNull(if (fromFile) 0 else 1), args.getOrNull(0) as? AssetManager)
     }
 
     private fun runScripts(load: (String) -> Unit) {

@@ -1,6 +1,9 @@
 package dev.fushicho.loader
 
+import android.content.res.AssetManager
+import dev.fushicho.loader.io.CoreExtractor
 import dev.fushicho.loader.logic.BundleIdentity
+import dev.fushicho.loader.logic.FastCorePlan
 import dev.fushicho.loader.logic.Logger
 import java.io.File
 
@@ -22,6 +25,10 @@ object DiscordBundle {
 
     @Volatile
     private var location: String? = null
+
+    /** The assets [location] is in, for a bundle in the APK. */
+    @Volatile
+    private var assets: AssetManager? = null
 
     @Volatile
     private var commit: String? = null
@@ -60,9 +67,22 @@ object DiscordBundle {
     }
 
     /** Called by the script loader hooks: React Native is about to load [location] from a file or the APK's assets. */
-    fun loading(fromFile: Boolean, location: Any?) {
+    fun loading(fromFile: Boolean, location: Any?, assets: AssetManager? = null) {
         source = if (fromFile) BundleIdentity.FILE else BundleIdentity.ASSETS
         this.location = location as? String
+        this.assets = assets
+    }
+
+    /** The Hermes bytecode version of the bundle being loaded, which is what this Discord runs; null when unknown. */
+    fun bytecodeVersion(): Int? {
+        val loc = location ?: return null
+        return try {
+            val input = if (source == BundleIdentity.FILE) File(loc).inputStream() else assets?.open(loc.removePrefix("assets://"))
+            input?.use { FastCorePlan.versionOf(CoreExtractor.firstBytes(it, FastCorePlan.HEADER_BYTES)) }
+        } catch (t: Throwable) {
+            Logger.w("Could not read the start of Discord's bundle ($loc)", t)
+            null
+        }
     }
 
     /** The bundle being loaded now, or null when the loader didn't see which. Logs one `bundle:` line. */

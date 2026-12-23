@@ -16,7 +16,8 @@ Requirements: JDK 21 (the pinned LSPatch jar that the manager links needs Java 2
 (`sdk.dir` in `android/local.properties` or `ANDROID_HOME`), Node.js 22 for the core.
 
 ```sh
-# 1. Build the core; the loader packages core/dist/fushicho.js as assets/fushicho.js
+# 1. Build the core; the loader packages core/dist/fushicho.js (and the same core as
+#    Hermes bytecode, fushicho.<version>.hbc) as assets
 cd core && npm ci && npm run build && cd ..
 
 # 2. Tests and debug APKs

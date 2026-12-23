@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as acorn from "acorn";
+import * as compiled from "../scripts/bytecode.mjs";
 import { checkHermesSyntax } from "../scripts/check-syntax.mjs";
 import { makeBundle } from "./helpers/bundle.mjs";
 import { coreRoot, coreSource, createWorld, DEFAULT_NATIVE, distPath, repoRoot } from "./helpers/harness.mjs";
@@ -34,27 +35,28 @@ test("dist/fushicho.js is minified but keeps every name (stack traces and functi
   assert.doesNotMatch(code, /__name\(/);
 });
 
+function functionNames(code) {
+  const out = [];
+  (function walk(node) {
+    if (!node || typeof node.type !== "string") return;
+    if ((node.type === "FunctionDeclaration" || node.type === "FunctionExpression") && node.id) out.push(node.id.name);
+    for (const key of Object.keys(node)) {
+      const v = node[key];
+      if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v.type === "string") walk(v);
+    }
+  })(acorn.parse(code, { ecmaVersion: 2016, sourceType: "script" }));
+  return out;
+}
+
 test("every function in dist/fushicho.js has the same name as in the unminified build", async () => {
   const { build } = await import("esbuild");
   const { coreBuildOptions } = await import("../scripts/build-options.mjs");
   const dir = mkdtempSync(join(tmpdir(), "fushicho-names-"));
   const plain = join(dir, "plain.js");
   await build(coreBuildOptions(plain, "none"));
-  const names = (code) => {
-    const out = [];
-    (function walk(node) {
-      if (!node || typeof node.type !== "string") return;
-      if ((node.type === "FunctionDeclaration" || node.type === "FunctionExpression") && node.id) out.push(node.id.name);
-      for (const key of Object.keys(node)) {
-        const v = node[key];
-        if (Array.isArray(v)) v.forEach(walk);
-        else if (v && typeof v.type === "string") walk(v);
-      }
-    })(acorn.parse(code, { ecmaVersion: 2016, sourceType: "script" }));
-    return out;
-  };
-  const before = names(readFileSync(plain, "utf8"));
-  const after = names(coreSource());
+  const before = functionNames(readFileSync(plain, "utf8"));
+  const after = functionNames(coreSource());
   assert.ok(before.length > 500, "functions " + before.length);
   assert.deepEqual(after, before);
 });
@@ -240,6 +242,24 @@ test("Hermes shell: an unhandled promise rejection reaches the core's log once, 
   const result = JSON.parse(out.trim().split("\n").pop());
   assert.deepEqual(result.state, ["rejection tracker"]);
   assert.deepEqual(result.lines, ["[Fushicho:tweak:rejections] unhandled promise rejection: Error: smoke rejection"]);
+});
+
+test("npm run build also writes the core as Hermes bytecode, made from this dist/fushicho.js", () => {
+  const { bytecodeVersion, bytecodeVersions } = compiled;
+  assert.deepEqual(bytecodeVersions, [98]);
+  for (const version of bytecodeVersions) {
+    const path = join(coreRoot, "dist", "fushicho." + version + ".hbc");
+    const bytes = readFileSync(path);
+    assert.equal(bytecodeVersion(bytes), version);
+    assert.ok(statSync(path).mtimeMs >= statSync(distPath).mtimeMs, "not left over from an earlier build");
+    // Names and places stay readable in stack traces: the file name the core has as plain JavaScript.
+    assert.ok(bytes.includes("fushicho.js"), "keeps the source's name");
+    const lost = functionNames(coreSource()).filter((n) => !bytes.includes(n));
+    assert.deepEqual(lost, [], "keeps every function's name");
+    assert.ok(!bytes.includes(coreRoot), "no path of the computer it was built on");
+  }
+  assert.equal(bytecodeVersion(readFileSync(distPath)), null, "JavaScript is not bytecode");
+  assert.equal(bytecodeVersion(Buffer.alloc(4)), null);
 });
 
 test("hermesc compiles dist/fushicho.js to bytecode", { skip: hermesc ? false : "set HERMESC_BIN to run" }, () => {

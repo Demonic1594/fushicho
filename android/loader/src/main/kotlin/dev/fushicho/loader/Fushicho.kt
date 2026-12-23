@@ -9,6 +9,7 @@ import dev.fushicho.loader.io.CounterFile
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
 import dev.fushicho.loader.io.ExitReasons
+import dev.fushicho.loader.io.FastCoreFiles
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.io.NativeStartGuard
 import android.os.Build
@@ -27,7 +28,9 @@ import dev.fushicho.loader.logic.RestartPlan
 import dev.fushicho.loader.logic.SafeModePolicy
 import dev.fushicho.loader.logic.ScriptPlan
 import dev.fushicho.loader.logic.TweakReport
+import dev.fushicho.loader.logic.TweakResult
 import dev.fushicho.loader.logic.TweakRunner
+import dev.fushicho.loader.tweaks.FastCore
 import dev.fushicho.loader.tweaks.NativeTweaks
 import dev.fushicho.loader.tweaks.PinReactNative
 import java.io.File
@@ -50,7 +53,8 @@ class Fushicho(
     private val devCoreFile = File(home, "dev/fushicho.js")
 
     private val configStore = ConfigStore(File(home, "config.json"))
-    private val bootGuard = BootGuard(File(home, "boot-count"), ExitReasons)
+    private val fastCore = FastCoreFiles(home, modulePath?.let(::File))
+    private val bootGuard = BootGuard(File(home, "boot-count"), ExitReasons, onOk = fastCore::confirm)
 
     /** `System.currentTimeMillis()` when the loader started in this process (the payload's `startedAt`). */
     private val startedAt = System.currentTimeMillis()
@@ -228,7 +232,8 @@ class Fushicho(
 
         // Safe mode still loads the packaged core so the user can turn safe mode off in Discord;
         // the core keeps plugins and JS tweaks off. The dev core is never used in safe mode.
-        val corePath = SafeModePolicy.chooseCore(devCore, packagedCore, decision.safeMode)
+        val chosenCore = SafeModePolicy.chooseCore(devCore, packagedCore, decision.safeMode)
+        val corePath = precompiled(chosenCore, decision.safeMode) ?: chosenCore
         if (corePath == null) Logger.e("No core available; Discord loads without Fushicho")
 
         val versions = DiscordInfo.versions(packageName)
@@ -251,6 +256,25 @@ class Fushicho(
 
         val pluginNames = if (corePath == null || decision.safeMode) emptyList() else pluginsDir.list()?.filter { File(pluginsDir, it).isFile }.orEmpty()
         return ScriptPlan.build(nativeFile.absolutePath, corePath, pluginsDir.absolutePath, pluginNames, decision.safeMode)
+    }
+
+    /**
+     * The precompiled core to run in place of the packaged one ([core]), or null to run [core]
+     * itself. Safe mode and the dev core always run plain JavaScript.
+     */
+    private fun precompiled(core: String?, safeMode: Boolean): String? {
+        if (!FastCore.wanted(nativeOutcomes)) {
+            // Switched off (not skipped after failed starts): the next time it is on it tries again.
+            if (nativeOutcomes.any { it.id == FastCore.id && !it.enabled }) fastCore.forget()
+            return null
+        }
+        if (safeMode || core != coreFile.absolutePath) {
+            FastCore.result = TweakResult(note = if (safeMode) "safe mode runs the plain core" else "the dev core runs instead")
+            return null
+        }
+        val path = fastCore.choose(DiscordBundle.bytecodeVersion())
+        FastCore.result = fastCore.result
+        return path
     }
 
     /** `home/dev/fushicho.js` when devCore is on and the file exists, else null. */

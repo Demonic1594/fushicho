@@ -46,7 +46,8 @@ In a *before* hook, once per React instance, it runs these scripts, then lets Di
 
 1. `home/native.js` – generated payload (section 2)
 2. `home/fushicho.js` – the core, extracted from the loader APK asset `assets/fushicho.js`
-   (or `home/dev/fushicho.js` if `config.devCore` is true, for local testing)
+   (or `home/dev/fushicho.js` if `config.devCore` is true, for local testing). When the APK also
+   has the core as bytecode for the version Discord runs, `home/fushicho.hbc` runs instead (below)
 3. every `home/plugins/*.js`, sorted by file name
 
 The core file is built minified without renaming (`core/scripts/build-options.mjs`): only
@@ -64,9 +65,26 @@ environment. Hermes 0.12 CLI on a PC, median of 31 runs, core only:
 | fully minified, `keepNames` | 270 099 | 91 340 | 13 ms | 318 ms | 49 ms |
 
 The file is 30% smaller (less to extract and read on each start), but parse and compile time
-doesn't change measurably: Hermes' cost is compiling the code, not reading its text. Compiled to
-bytecode with the matching `hermesc`, the same core loads in about 3 ms; that is the next step
-(not done yet: the loader would have to match Discord's exact bytecode version and keep the plain file as a fallback).
+doesn't change measurably: Hermes' cost is compiling the code, not reading its text.
+
+**Precompiled core** (native tweak `fastCore`, default on). So the build also compiles that file to
+Hermes bytecode, `core/dist/fushicho.<version>.hbc` (`core/scripts/bytecode.mjs`, with the pinned
+`hermes-compiler` package; now version 98), and the loader APK carries it as an asset. Measured with
+the Hermes 0.12 CLI on a PC (whole process, median of 25 runs): 110 ms from source with `-lazy`, 7.5 ms
+from bytecode, 3.5 ms for an empty script. On a phone it is not measured yet; the `startupTimings`
+tweak shows the difference. Inlining is off (`-fno-inline`), so stack traces keep every function's
+name, and they still say `fushicho.js:line:column`.
+
+Bytecode runs only on the exact version it was made for, so the loader never guesses:
+
+- It reads the version from the first 12 bytes of the bundle Discord is loading (magic
+  `C6 1F BC 03 C1 03 19 1F`, then the version as a little-endian u32) and takes
+  `assets/fushicho.<version>.hbc`. No such asset, or a bundle that isn't bytecode: the plain core.
+- It extracts it to `home/fushicho.hbc` and checks that file's header too. Any error: the plain core.
+- `home/fast-core` notes the try (`<core id> <failures> <1 while trying>`) before the core runs;
+  `boot.ok` clears it. After 2 starts in a row that never got that far, the plain core runs until
+  Fushicho or Discord's bytecode version changes, or the tweak is switched off and on.
+- Safe mode and the dev core always run plain JavaScript.
 
 In safe mode (`config.safeMode` true, reason `"user"`; crash-loop safe mode, or an unreadable `config.json`, from section 5) the
 loader runs `native.js` and the **packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
@@ -89,7 +107,8 @@ globalThis.__fushicho_native = {
     pinReactNative:      { state: "active", found: ["launch_client=legacy"], missing: [], note: "..." },
     blockCrashReporting: { state: "partial", found: ["SentryInitProvider.onCreate"],
                            missing: ["CrashReporting.isDisabled"], note: "..." | null },
-    blockAttribution:    { state: "active", found: ["AppsFlyerLib.getInstance"], missing: [], note: null }
+    blockAttribution:    { state: "active", found: ["AppsFlyerLib.getInstance"], missing: [], note: null },
+    fastCore:            { state: "active", found: ["bytecode 98"], missing: [], note: null }
   },
   startedAt: 1765000000123,             // System.currentTimeMillis() when the loader started in this process
   syscolors: {                          // Android 12+ only; left out otherwise
@@ -716,6 +735,9 @@ is not blocked.
   - Adjust: the static `com.adjust.sdk.Adjust.onCreate`, `initSdk`, `trackEvent`, `onResume`,
     `onPause` and similar calls are blocked.
   - `not found` when Discord ships neither.
+- `fastCore` (default on): runs Fushicho's core as Hermes bytecode (section 1). Hooks nothing.
+  `not found` with a note when the plain core ran instead, which the Tweaks page shows as
+  "Not in use: <why>".
 
 The core shows each native tweak as a row in Settings with no JS effect, reading its state from
 `nativeTweaks`; the switch is stored in `config.json` like any tweak.
@@ -730,7 +752,7 @@ tweaks are skipped for that start and each enabled one reports `error` ("skipped
 
 Log lines (`loader.log`): one `Tweak <id>: <state> (<found>; missing: <missing>) - <note>` per
 tweak (again if it hooks more later) and one summary per start,
-`native tweaks: blockCrashReporting=partial blockAttribution=active`.
+`native tweaks: blockCrashReporting=partial blockAttribution=active fastCore=active`.
 
 
 JS (core) – applied when the core loads, each can be switched off live:
@@ -774,7 +796,7 @@ Every tweak has a state:
   and the tweak logs `tweak <id>: <state> (found …; missing …) on Discord <version>`. A target that
   loads later flips it back ("found … after all").
 - One summary line per start, 30 s after ready, in `core.log` and `loader.log`:
-  `tweaks: noTrack=active sentryOff=partial tweakGuard=active … blockCrashReporting=partial blockAttribution=active`.
+  `tweaks: noTrack=active sentryOff=partial tweakGuard=active … blockCrashReporting=partial blockAttribution=active fastCore=active`.
 - `fushicho.tweaks.list()` returns, per tweak: `id`, `name`, `description`, `default`, `enabled`,
   `active`, `status` (a counter line), `error`, `group`, `native`, `state`, `stateText`, `found`,
   `missing`, `note`, `options`. `fushicho.tweaks.setOption(id, key, on)` sets a sub-switch.

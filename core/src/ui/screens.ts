@@ -471,7 +471,8 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       ];
       if (t.found.length) rows.push(k.row({ key: "found", label: "Found in Discord", subLabel: t.found.join(", ") }));
       if (t.missing.length) rows.push(k.row({ key: "missing", label: "Not found", subLabel: t.missing.join(", ") }));
-      if (t.note && t.state !== "partial" && t.state !== "error") rows.push(k.row({ key: "note", label: "Note", subLabel: t.note }));
+      // The state line has the note already for these.
+      if (t.note && t.state !== "partial" && t.state !== "error" && !(t.native && t.state === "notFound")) rows.push(k.row({ key: "note", label: "Note", subLabel: t.note }));
       if (t.state === "restartNeeded") {
         // Native tweaks are applied by the loader as the process starts; JavaScript tweaks on each load.
         rows.push(t.native || !deps.reload

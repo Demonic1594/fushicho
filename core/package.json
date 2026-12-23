@@ -12,6 +12,7 @@
   "devDependencies": {
     "acorn": "8.19.2",
     "esbuild": "0.28.2",
+    "hermes-compiler": "250829098.0.19",
     "typescript": "7.0.2"
   }
 }

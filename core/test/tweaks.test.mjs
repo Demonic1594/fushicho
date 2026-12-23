@@ -95,14 +95,14 @@ test("report: waiting before the deadline, then found/missing and a state per tw
   const summary = w.logs().filter((t) => /\] tweaks: /.test(t));
   assert.equal(summary.length, 1);
   assert.equal(summary[0], "[Fushicho] tweaks: noTrack=partial sentryOff=notFound tweakGuard=active crashLog=partial crashRecover=notFound " +
-    "rejections=notFound startupTimings=partial quietStartup=active startNotice=off pinReactNative=unknown blockCrashReporting=unknown blockAttribution=unknown");
+    "rejections=notFound startupTimings=partial quietStartup=active startNotice=off pinReactNative=unknown blockCrashReporting=unknown blockAttribution=unknown fastCore=unknown");
   w.tick(1000);
   await w.settle();
   w.tick(1000);
   assert.ok(w.T.loaderLog.some((l) => / I \[Fushicho\] tweaks: noTrack=partial /.test(l)), "the summary reaches loader.log");
   w.tick(DEADLINE * 3);
   assert.equal(w.logs().filter((t) => /\] tweaks: /.test(t)).length, 1, "once per start");
-  assert.equal(w.fushicho.tweaks.list().length, 12);
+  assert.equal(w.fushicho.tweaks.list().length, 13);
 });
 
 test("report: the summary waits for every tweak's deadline, even when ready callbacks take time", () => {
@@ -144,7 +144,7 @@ test("report: safe mode shows JS tweaks off; native tweaks keep the loader's sta
   w.tick(DEADLINE + 5);
   assert.equal(tweak(w, "noTrack").state, "off");
   assert.equal(tweak(w, "blockAttribution").state, "active");
-  assert.ok(w.hasLog(/\] tweaks: noTrack=off sentryOff=off .* blockAttribution=active$/));
+  assert.ok(w.hasLog(/\] tweaks: noTrack=off sentryOff=off .* blockAttribution=active fastCore=unknown$/));
 });
 
 test("report: a JS tweak switched on after start gets its own deadline; off is off", () => {
@@ -184,6 +184,25 @@ test("native payload: nativeTweaks is read with validation", () => {
   assert.equal(a.name, "Block install tracking");
   assert.equal(a.default, true);
   assert.equal(a.active, false, "native tweaks never run in JS");
+});
+
+test("native payload: a tweak that did nothing says why, when the loader does", () => {
+  const why = "Discord runs bytecode 99, which this Fushicho has no precompiled core for; the plain core is used";
+  const w = createWorld({
+    native: nativeWith({
+      nativeTweaks: {
+        fastCore: { state: "not found", found: [], missing: [], note: why },
+        blockAttribution: { state: "not found", found: [], missing: ["AppsFlyerLib"], note: null },
+      },
+    }),
+  }).loadCore().boot();
+  const f = tweak(w, "fastCore");
+  assert.equal(f.state, "notFound");
+  assert.equal(f.stateText, "Not in use: " + why);
+  assert.equal(f.group, "speed");
+  assert.equal(f.native, true);
+  assert.equal(f.default, true);
+  assert.match(tweak(w, "blockAttribution").stateText, /^Not found in Discord .*: this tweak does nothing here$/, "no reason given: as before");
 });
 
 test("native payload: a missing field, a missing id or a bad entry is unknown; a switch changed since start needs a restart", () => {

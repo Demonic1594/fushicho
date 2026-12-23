@@ -9,13 +9,15 @@ The contract with the loader (load order, native payload, `config.json`, bridge 
 Requires Node.js 22 or newer. There are no runtime dependencies: everything bundles into one file.
 
 ```sh
-npm ci              # install dev tools (esbuild, typescript, acorn)
-npm run build       # writes dist/fushicho.js and checks its syntax
+npm ci              # install dev tools (esbuild, typescript, acorn, hermes-compiler)
+npm run build       # writes dist/fushicho.js, checks its syntax, then compiles it to dist/fushicho.98.hbc
 npm run typecheck   # tsc --noEmit
 npm test            # build, then run every test in test/ against dist/
 ```
 
-`npm run build` fails if the output contains syntax that Hermes may reject (see below).
+`npm run build` fails if the output contains syntax that Hermes may reject (see below). The `.hbc` file is the same core as
+Hermes bytecode, one per bytecode version in `scripts/bytecode.mjs`; the loader runs it when Discord's bundle has that version
+and `fushicho.js` otherwise. On a computer `hermes-compiler` has no build for, the step is skipped with a message.
 
 ### Optional checks with real Hermes binaries
 

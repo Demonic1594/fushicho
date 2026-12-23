@@ -14,6 +14,8 @@ import java.io.File
 class BootGuard(
     val counterFile: File,
     private val exits: SafeModePolicy.ExitSource = SafeModePolicy.NoExitSource,
+    /** Called after each `boot.ok`. */
+    private val onOk: () -> Unit = {},
 ) {
     private val startFile = File(counterFile.absoluteFile.parentFile, "boot-start")
 
@@ -110,6 +112,7 @@ class BootGuard(
     @Synchronized
     fun markOk() {
         writeCount(0)
+        onOk()
     }
 
     private fun writeCount(count: Int) {

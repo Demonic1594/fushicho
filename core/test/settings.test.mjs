@@ -90,7 +90,7 @@ test("the tweaks page groups tweaks with a switch and a state line each; switche
   assert.deepEqual(rows.map((e) => e.props.label), [
     "Block tracking", "Turn off Sentry in Discord's JavaScript", "Block crash reporting", "Block install tracking",
     "Tweak guard", "Log Discord's crashes", "Try again on Discord's crash screen", "Log unhandled promise rejections", "Keep Discord on React Native",
-    "Log start-up timings", "Quiet start-up", "Start notice",
+    "Log start-up timings", "Quiet start-up", "Start Fushicho precompiled", "Start notice",
   ]);
   const noTrack = byKey(m.tree, "t:noTrack", "TableRow");
   assert.match(noTrack.props.subLabel, /\n(Waiting for Discord…|Active|Partly active)/);

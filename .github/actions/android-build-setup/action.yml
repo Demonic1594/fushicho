@@ -20,6 +20,7 @@ runs:
         if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
         npm run build
         test -s dist/fushicho.js || { echo "::error::core/dist/fushicho.js was not produced"; exit 1; }
+        ls dist/fushicho.*.hbc || { echo "::error::the precompiled core (core/dist/fushicho.<version>.hbc) was not produced"; exit 1; }
 
     - name: Set up JDK 21
       uses: actions/setup-java@v6
