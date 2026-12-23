@@ -262,6 +262,8 @@ on Android 17; the core runs inside Discord (its start notice shows).
   definitions are wrapped without copying their arguments. With 15,000 modules,
   7,000 of them loaded at start, in Discord's engine on a PC: 105 ms before,
   49 ms now (not measured on a phone).
+- Patched functions cost about 40% less per call (0.7 µs before, 0.4 µs now, in
+  Discord's engine on a PC), for every plugin's and Fushicho's own patches.
 - A plugin that keeps searching for something Discord doesn't have no longer
   slows Discord down: a search that found nothing is remembered for a second
   unless a new module loads. Each repeat took 5 ms on a PC before.

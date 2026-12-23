@@ -122,6 +122,13 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
     return result;
   }
 
+  function callOriginal(rec: PatchRecord, self: any, args: any[], newTarget: any): any {
+    if (newTarget !== undefined) {
+      return Reflect.construct(rec.original, args, newTarget === rec.hook ? rec.original : newTarget);
+    }
+    return rec.original.apply(self, args);
+  }
+
   function run(rec: PatchRecord, self: any, args: any[], newTarget: any): any {
     // The arrays are never changed in place (copy-on-write), so no copy here.
     const before = rec.before;
@@ -140,16 +147,16 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
       }
     }
 
-    let next = function (a: any[]): any {
-      if (newTarget !== undefined) {
-        return Reflect.construct(rec.original, a, newTarget === rec.hook ? rec.original : newTarget);
-      }
-      return rec.original.apply(self, a);
-    };
-    // The newest instead-hook is the outermost one.
-    for (i = 0; i < instead.length; i++) next = makeLayer(rec, instead[i], self, next);
-
-    let result = next(args);
+    let result: any;
+    if (!instead.length) {
+      // Most patched calls: no functions to build.
+      result = callOriginal(rec, self, args, newTarget);
+    } else {
+      let next = function (a: any[]): any { return callOriginal(rec, self, a, newTarget); };
+      // The newest instead-hook is the outermost one.
+      for (i = 0; i < instead.length; i++) next = makeLayer(rec, instead[i], self, next);
+      result = next(args);
+    }
     if (after.length) result = runAfter(rec, after, self, args, result);
     if (last.length) result = runAfter(rec, last, self, args, result);
     return result;
@@ -267,8 +274,9 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
         attached: true,
         restore: null as any,
       };
-      created.hook = function (this: any) {
-        return run(created, this, Array.prototype.slice.call(arguments), new.target);
+      // A rest parameter: Hermes fills it natively, much faster than copying `arguments`.
+      created.hook = function (this: any, ...args: any[]) {
+        return run(created, this, args, new.target);
       };
       copyStatics(current, created.hook);
       created.restore = install(object, key, current, created.hook);
