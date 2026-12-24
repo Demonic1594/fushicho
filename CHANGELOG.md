@@ -31,6 +31,14 @@ on Android 17; the core runs inside Discord (its start notice shows).
   after a message, like Discord's own "(edited)", `addSmallText` small lines
   above it, and `onRow(fn, true)` runs before other plugins' functions, for a
   plugin that replaces something others add to, such as the time.
+- More from the originals: Message logger also keeps files somebody takes out of a
+  message ("file deleted"), Custom RPC has links, a party and your own times, IRC
+  colors can deal the colours anew, Blur NSFW has exceptions, Reverse image search
+  has Bing, Server info shows language and verification level, and Unindent also
+  tidies code blocks you read.
+- For plugin authors: `api.discord` has `onRequest`, `onSettings`, `changesChat` and
+  `redrawChat`, an order for `onSend`, and `dropMessages` also clears what is on
+  screen. A library plugin that needs them says `api: 2`.
 - **Many more Vendetta, Bunny, Revenge and Kettu plugins start.** Newer ones also
   use a global named `bunny`, which Fushicho didn't have; it now has the parts
   that published plugins use. Tried with every plugin in the public list at
@@ -300,6 +308,15 @@ on Android 17; the core runs inside Discord (its start notice shows).
   gets a small muted "(deleted)" at its end, where "(edited)" stands. A
   background instead of red text is a setting. It and Anti message edit keep the
   last 20 earlier texts of a message.
+- Custom commands take `{{word}}` and `{{word=text}}` in a command's text, like the
+  original. Commands you made with `$word` are changed for you.
+- Silent message toggle only counts in the channel where you turned it on, until
+  you leave it (a setting changes that). /preview shows the text as your own message.
+  Commands that send something answer the message you are replying to.
+- High quality icons asks for pictures of 1024 pixels: Discord already asks for 480.
+  It and I love spam now say plainly how little is left for them to do on Android.
+- The loader reads 44% less of its own files at each start of Discord, and a Vendetta
+  plugin's start no longer waits for the disk.
 - Exact timestamps and Show edit timestamp take about half the time per message
   (77 µs before, 41 µs now, in Discord's engine on a PC).
 - For plugin authors: a settings item with `visible` is hidden unless it returns
@@ -363,6 +380,19 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - First message, Whois and Link unshortener answer right when Discord can't
   search yet, a request fails, or a link is followed by a full stop.
 
+- Relationship notifier no longer says that somebody removed you when you removed
+  them yourself.
+- Media spoilers and Auto spoiler attachments really cover what you send, and Reveal
+  all spoilers also finds covered pictures.
+- No blocked messages, Client side block, Custom RPC, Image link and User messages
+  pronouns show a change at once. Turning a message logger or Anti reaction delete
+  off takes away what it kept. People you no longer hide come back.
+- Split messages cuts after other plugins have changed the text, and its parts wait
+  for slow mode.
+- Call join confirmation no longer asks when you answer a call.
+- Clear URLs finds where a link ends. System messages no longer get a name or time
+  they never had.
+
 **Vendetta plugins**
 
 - Settings changed in the last two seconds are no longer lost by Reload Discord
@@ -378,9 +408,19 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - Updating, uninstalling, reinstalling and turning on after a crash no longer
   leave a plugin half there or need a second try.
 - An error in a plugin's alert button or its late cleanup stays with that plugin.
+- **Reloading or leaving Discord just after a plugin started no longer turns the
+  plugin off "after a crash".**
+- Plugins that add to a message's menu the old way show their rows again.
+- Looking for a part of Discord no longer changes the language of message times,
+  breaks a screen, or loads a second copy of React's renderer.
+- Some plugins that change messages made the open chat redraw every two seconds
+  without end.
 
 **Fushicho itself**
 
+- A changed plugin setting could take two seconds to show in the open chat, and an
+  edited message could stay old right after switching channels.
+- An error while telling Discord about a change could close Discord.
 - Settings could be lost while a plugin saved all the time, or when leaving
   Discord right after a change.
 - The Plugins list showed old switches after going back from a plugin's page.
@@ -416,6 +456,16 @@ on Android 17; the core runs inside Discord (its start notice shows).
   "Working", and an old install result no longer counts again when you return.
 - The Plugins screen finds the right folder when the patched app is named
   "fushicho" or "plugins".
+- An install that Play Protect or Android's check of the developer blocked no longer
+  shows as "Cancelled": the manager says what to do, and Help explains it.
+- An install that finished after you swiped the manager away is noticed instead of
+  offered again.
+- A Discord that came with the phone is no longer uninstalled for nothing; the
+  manager points to installing beside it.
+- The manager says so when the permission to install apps is still off, when its last
+  run was cut off, when storage ran full, and when a picked file's download was cut
+  off. **Get Discord** no longer crashes it on a phone without a Play Store or browser.
+- No loader or manager is published whose signature doesn't verify.
 - The scripts patch an already patched Discord from its original, stop on damaged
   input, and never overwrite the password of a missing keystore.
 
