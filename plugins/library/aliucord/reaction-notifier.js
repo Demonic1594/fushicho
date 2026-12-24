@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-reaction-notifier",
   name: "Reaction notifier",
   description: "Tells you when someone reacts to a message of yours.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "ReactionNotifier", by: ["Nyako"], differs: "For messages Discord has loaded, and as a short note you can't tap." },
   settings: {
@@ -19,10 +19,10 @@ typeof fushicho === "object" && fushicho.plugins.register({
       const message = d.message(event.channelId, event.messageId);
       if (!message || message.author.id !== me.id || event.userId === me.id || event.channelId === d.channelId()) return;
       const user = d.user(event.userId);
-      if (!user || (user.bot && api.settings.get("ignoreBots")) || !api.settings.get(removed ? "removed" : "added")) return;
+      if ((user && user.bot && api.settings.get("ignoreBots")) || !api.settings.get(removed ? "removed" : "added")) return;
       const text = (message.content || "a message without text").replace(/\s+/g, " ");
       const emoji = (event.emoji || {}).name || "an emoji";
-      api.ui.toast(d.nameOf(user) + (removed ? " took back " + emoji + " from: " : " reacted with " + emoji + " to: ") + (text.length > 60 ? text.slice(0, 59) + "…" : text));
+      api.ui.toast((user ? d.nameOf(user) : "Someone") + (removed ? " took back " + emoji + " from: " : " reacted with " + emoji + " to: ") + (text.length > 60 ? text.slice(0, 59) + "…" : text));
     };
     d.on("MESSAGE_REACTION_ADD", tell(false));
     d.on("MESSAGE_REACTION_REMOVE", tell(true));

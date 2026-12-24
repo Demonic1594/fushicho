@@ -401,3 +401,10 @@ test("better-spoiler: threads count as the channel they are in, channels not as 
   assert.equal(await covered({ nsfw: true }, { type: 11, parent_id: "10" }), false);
   assert.equal(await covered({ channels: "11" }, { type: 0, parent_id: "11" }), false);
 });
+
+test("reaction-notifier: also for people this phone doesn't know yet", async () => {
+  const w = await world("reaction-notifier");
+  w.message({ author: "100", channel_id: "11", content: "my message" });
+  await w.dispatch({ type: "MESSAGE_REACTION_ADD", channelId: "11", messageId: "500", userId: "999", emoji: { name: "x" } });
+  assert.deepEqual(w.toasts(), ["Someone reacted with x to: my message"]);
+});
