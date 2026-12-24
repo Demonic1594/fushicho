@@ -350,3 +350,13 @@ test("clear-urls: a removed parameter goes with its last sign, and rules for the
   assert.equal(await w.send("[a](https://a.example/?utm_source=1) (https://a.example/?utm_source=1)."), "[a](https://a.example/) (https://a.example/).");
   assert.equal(await w.send("https://lead.example/topic/1#lead_abc"), "https://lead.example/topic/1");
 });
+
+test("startup-channel: a channel picked today isn't opened when Discord connects again", async () => {
+  const w = await world("startup-channel");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(1000);
+  await w.command("startupchannel", {}, "11");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(1000);
+  assert.equal(w.D.calls.filter((c) => c[0] === "transitionToChannel").length, 0);
+});
