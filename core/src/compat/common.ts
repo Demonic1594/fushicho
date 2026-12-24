@@ -141,7 +141,7 @@ export function createCommon(deps: CommonDeps) {
    * (`runtimeHashMessageKey`) in Discord's message table (`t`) and read with
    * `intl.string` (or `formatToPlainString`). A key that can't be resolved
    * reads as the key itself, so plugins never get undefined or an exception
-   * for a label. Results are cached per key.
+   * for a label. Texts are kept per key until Discord's language changes.
    *
    * UNVERIFIED ON A DEVICE: the intl module shapes (a module with `intl` and
    * `t`, one with `runtimeHashMessageKey`) follow what maintained plugins read
@@ -150,6 +150,7 @@ export function createCommon(deps: CommonDeps) {
   let i18nStub: any = null;
   let intlState: { intl: any; t: any; hash: (k: string) => string } | null | undefined;
   let intlLogged = false;
+  let textsFor: unknown; // the language the kept texts are in
   function intlParts(): { intl: any; t: any; hash: (k: string) => string } | null {
     if (intlState) return intlState;
     let m: any;
@@ -177,9 +178,14 @@ export function createCommon(deps: CommonDeps) {
     return null; // looked up again next time: the modules may load later
   }
   function message(key: string, cache: Record<string, string>): string {
-    if (cache[key] !== undefined) return cache[key];
     const parts = intlParts();
     if (!parts) return key;
+    const locale = parts.intl.currentLocale;
+    if (locale !== textsFor) {
+      textsFor = locale;
+      Object.keys(cache).forEach(function (k) { delete cache[k]; });
+    }
+    if (cache[key] !== undefined) return cache[key];
     let text: any;
     try {
       const msg = parts.t[parts.hash(key)];
@@ -190,9 +196,9 @@ export function createCommon(deps: CommonDeps) {
     } catch (_) {
       text = undefined;
     }
-    const out = typeof text === "string" ? text : key;
-    cache[key] = out;
-    return out;
+    if (typeof text !== "string") return key; // not kept: Discord may load the message later
+    cache[key] = text;
+    return text;
   }
   function i18n(): any {
     // Discord's old i18n module has Messages and getLocale; another module

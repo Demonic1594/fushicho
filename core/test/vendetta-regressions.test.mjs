@@ -44,6 +44,13 @@ const settled = (promise) => {
   return out;
 };
 
+/** What `code` (a module inside core/) prints as JSON in the real Hermes. */
+async function inHermes(code) {
+  const file = join(mkdtempSync(join(tmpdir(), "fushicho-hermes-")), "code.js");
+  await build({ stdin: { contents: code, resolveDir: coreRoot }, bundle: true, target: "es2016", format: "iife", outfile: file, logLevel: "silent" });
+  return JSON.parse(execFileSync(process.env.HERMES_BIN, [file], { encoding: "utf8" }));
+}
+
 // ---------------------------------------------------------------- one start's end reaching the next one
 
 const SLOW_LOAD = `(function () {
@@ -332,23 +339,26 @@ test("thousands of comment lines in front of a plugin's code don't hold up the c
 
 // Hermes copies a string each time it is cut, which V8 doesn't: 40 000 lines took 15 s there.
 test("Hermes: a long comment in front of a plugin's code is skipped at once", { skip: process.env.HERMES_BIN ? false : "set HERMES_BIN to run" }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "fushicho-comments-"));
-  const file = join(dir, "comments.js");
-  await build({
-    stdin: {
-      contents: `import { codeBody } from "./src/compat/install.ts";
-        var text = ("// a licence line\\n".repeat(10000) + "(1)" + "x".repeat(300000)).split("").join("");
-        var t = Date.now(); var body = codeBody(text); print(JSON.stringify([Date.now() - t, body.length]));`,
-      resolveDir: coreRoot,
-    },
-    bundle: true, target: "es2016", format: "iife", outfile: file, logLevel: "silent",
-  });
-  const [ms, length] = JSON.parse(execFileSync(process.env.HERMES_BIN, [file], { encoding: "utf8" }));
+  const [ms, length] = await inHermes(`import { codeBody } from "./src/compat/install.ts";
+    var text = ("// a licence line\\n".repeat(10000) + "(1)" + "x".repeat(300000)).split("").join("");
+    var t = Date.now(); var body = codeBody(text); print(JSON.stringify([Date.now() - t, body.length]));`);
   assert.equal(length, 300003);
   assert.ok(ms < 400, "took " + ms + " ms");
 });
 
 // ---------------------------------------------------------------- what plugins get
+
+test("assets carry their id, as in Vendetta: getAssetByName, getAssetByID, find and all", async () => {
+  const { vd } = await vdWorld();
+  const a = vd.ui.assets;
+  const name = Object.keys(a.all)[0];
+  const id = a.getAssetIDByName(name);
+  assert.equal(typeof id, "number");
+  assert.deepEqual([a.getAssetByName(name).id, a.getAssetByID(id).id, a.all[name].id], [id, id, id]);
+  assert.equal(a.getAssetByID(a.find((x) => x.name === name).id).name, name);
+  assert.equal(a.getAssetByID(id), a.getAssetByID(id), "the same object each time");
+  assert.equal(a.getAssetByID(999999), undefined);
+});
 
 test("a settings component made with React.memo is shown", async () => {
   const code = `({ onLoad: function () {}, settings: (function () {
@@ -359,3 +369,95 @@ test("a settings component made with React.memo is shown", async () => {
   assert.equal(w.fushicho.plugins.list().find((p) => p.id === info.id).hasSettings, true);
   assert.ok(!w.hasLog(/returned no onLoad and no settings/));
 });
+
+test("a lazy finder's class can be made with new and extended", async () => {
+  const { createEager } = await loadSrc("src/compat/eager.ts");
+  const eager = createEager({ ids: () => [], initialised: () => false }, memLog(), "1", null);
+  class Real { constructor(v) { this.v = v; } twice() { return this.v * 2; } }
+  const L = eager.lazy(() => Real, "Real");
+  assert.equal(new L(4).twice(), 8);
+  assert.ok(new L(1) instanceof Real);
+  class Sub extends L { more() { return this.twice() + 1; } }
+  assert.equal(new Sub(3).more(), 7);
+  assert.deepEqual([typeof L, "name" in L, L.name, Object.keys(L)], ["function", true, "Real", []]);
+});
+
+test("Hermes: a lazy module can be made with new, listed, copied and searched for keys", { skip: process.env.HERMES_BIN ? false : "set HERMES_BIN to run" }, async () => {
+  const out = await inHermes(`import { createEager } from "./src/compat/eager.ts";
+    var eager = createEager({ ids: function () { return []; } }, {}, "1", null);
+    function Real(v) { this.v = v; }
+    Real.prototype.twice = function () { return this.v * 2; };
+    var L = eager.lazy(function () { return Real; }, "Real");
+    var M = eager.lazy(function () { return { a: 1, b: 2 }; }, "M");
+    print(JSON.stringify([new L(4).twice(), new L(1) instanceof Real, Object.keys(M), Object.assign({}, M), "a" in M, "c" in M, typeof M]));`);
+  assert.deepEqual(out, [8, true, ["a", "b"], { a: 1, b: 2 }, true, false, "function"]);
+});
+
+test("Hermes: a style sheet that is a function can be listed through the plugins' view", { skip: process.env.HERMES_BIN ? false : "set HERMES_BIN to run" }, async () => {
+  const out = await inHermes(`import { createTypographyGuard } from "./src/compat/typography.ts";
+    function sheet() { return "called"; }
+    sheet["text-md/bold"] = { fontSize: 16 };
+    var seen = createTypographyGuard({ info: function () {}, warn: function () {} }).guard({ TextStyleSheet: sheet }).TextStyleSheet;
+    print(JSON.stringify([seen(), Object.keys(seen), Object.assign({}, seen)]));`);
+  assert.deepEqual(out, ["called", ["text-md/bold"], { "text-md/bold": { fontSize: 16 } }]);
+});
+
+test("a patch on a lazy module is a patch on the module: both kinds undone in any order leave Discord's function", async () => {
+  const { vd } = await vdWorld({ extraModules: [{ id: 300, code: `module.exports = { vdFn: function () { return 1; } };` }] });
+  const mod = vd.metro.findByProps("vdFn");
+  const original = mod.vdFn;
+  const first = vd.patcher.after("vdFn", mod, (_a, r) => r + 1);
+  const second = vd.patcher.after("vdFn", vd.metro.findByPropsLazy("vdFn"), (_a, r) => r * 10);
+  assert.equal(mod.vdFn(), 20);
+  assert.equal(first(), true);
+  assert.equal(mod.vdFn(), 10);
+  assert.equal(second(), true);
+  assert.equal(mod.vdFn, original);
+});
+
+test("a remembered miss doesn't hide a module that failed early and that Discord loaded since", async (t) => {
+  const timers = fakeTimers();
+  t.after(() => timers.restore());
+  const { createEager } = await loadSrc("src/compat/eager.ts");
+  const make = () => {
+    const up = {};
+    return {
+      up,
+      defined: {
+        ids: () => [1, 2, 3],
+        initialised: (id) => id in up,
+        exportsOf: (id) => up[id],
+        load: (id) => (id === 2 ? { ok: false } : { ok: true, exports: (up[id] = { ["m" + id]: 1 }) }),
+      },
+    };
+  };
+  let text = null;
+  const store = { load: () => Promise.resolve(text), save: (s) => { text = s; } };
+  const first = make();
+  const e1 = createEager(first.defined, memLog(), "1", store, () => true);
+  await e1.ready();
+  assert.equal(e1.find(e1.filters.byProps("needsDiscord")), undefined);
+  assert.deepEqual(plain(e1.findAll(e1.filters.byProps("needsDiscord"))), []);
+  e1.flushCache();
+
+  const second = make();
+  second.up[2] = { needsDiscord: 7 };
+  const e2 = createEager(second.defined, memLog(), "1", store, () => true);
+  await e2.ready();
+  assert.equal((e2.find(e2.filters.byProps("needsDiscord")) || {}).needsDiscord, 7);
+  assert.equal(e2.findAll(e2.filters.byProps("needsDiscord")).length, 1);
+});
+
+test("common.i18n follows a language change, and a message that wasn't there yet is looked up again", async () => {
+  const extraModules = [
+    { id: 400, code: `globalThis.__intl = module.exports = { intl: { currentLocale: "fr", string: function (m) { return this.currentLocale + ":" + m; } }, t: { h_HELLO: "hello" } };` },
+    { id: 401, code: `module.exports = { runtimeHashMessageKey: function (k) { return "h_" + k; } };` },
+  ];
+  const { w, vd } = await vdWorld({ extraModules });
+  const M = vd.metro.common.i18n.Messages;
+  assert.deepEqual([M.HELLO, M.LATER], ["fr:hello", "LATER"]);
+  w.run(`__intl.t.h_LATER = "later"; __intl.intl.currentLocale = "de";`);
+  assert.deepEqual([M.HELLO, M.LATER], ["de:hello", "de:later"]);
+});
+
+// ---------------------------------------------------------------- the install preview
