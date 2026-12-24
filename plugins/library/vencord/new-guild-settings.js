@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-new-guild-settings",
   name: "New server settings",
   description: "Mutes a server when you join it, the way you set here.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "NewGuildSettings", by: ["Glitch", "Nuckyz", "carince", "Mopi", "GabiRP"], differs: "A slash command for servers you are in already, instead of a row in the server's menu." },
   settings: {
@@ -42,6 +42,11 @@ typeof fushicho === "object" && fushicho.plugins.register({
     d.on("INVITE_ACCEPT_SUCCESS", (event) => {
       const invite = event.invite || {};
       if (invite.new_member !== false) joined((invite.guild && invite.guild.id) || invite.guild_id);
+    });
+    // A server where someone has to let you in first.
+    d.on("GUILD_JOIN_REQUEST_UPDATE", (event) => {
+      const me = d.me();
+      if (event.status === "APPROVED" && me && event.request && (event.request.user_id || event.request.userId) === me.id) joined(event.guildId);
     });
     d.replace(["joinGuild", "waitForGuild"], "joinGuild", (args, original) => {
       const result = original(...args);

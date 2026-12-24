@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-reverse-image-search",
   name: "Reverse image search",
   description: "Looks a picture in a message up on an image search site.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "ReverseImageSearch", by: ["Ven", "Nuckyz"], differs: "Takes the first picture of the message, and the site you chose in the settings." },
   settings: {
@@ -23,7 +23,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
     function pictures(m) {
       const files = (m.attachments || []).filter((a) => /^image\//.test(a.content_type || "") || /\.(png|jpe?g|webp|gif|avif)$/i.test(a.filename || "")).map((a) => a.url);
       const embeds = (m.embeds || []).map((e) => { const i = e.image || e.thumbnail; return i && (i.url || i.proxyURL); }).filter(Boolean);
-      return files.concat(embeds);
+      return (m.messageSnapshots || []).reduce((all, s) => all.concat(s && s.message ? pictures(s.message) : []), files.concat(embeds)); // forwarded ones too
     }
     d.addMessageAction({
       label: "Search image", icon: "MagnifyingGlassIcon", show: (m) => pictures(m).length > 0,
