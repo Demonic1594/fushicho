@@ -27,7 +27,7 @@ import { getDebugInfo, installLoaderGlobals, makeIdentity, makeLoaderConfig, mak
 import { createFallbacks } from "./fallbacks";
 import { createTypographyGuard } from "./typography";
 import { createUi } from "./ui";
-import { createCustomPages, CUSTOM_PAGE_ROUTE } from "./pages";
+import { createCustomPages, CUSTOM_PAGE_ROUTE, isComponent } from "./pages";
 import { findInReactTree, findInTree, makeConstants, safeFetch, unfreeze, without } from "./utils";
 
 /**
@@ -256,6 +256,7 @@ export function createCompat(deps: CompatDeps) {
   const sessionInstalls = new Map<string, Candidate>(); // installed or updated since start (file written)
   const pendingUpdates = new Map<string, Candidate>();
   const removedIds = new Set<string>();
+  const removing = new Set<string>(); // an uninstall is under way
 
   // ------------------------------------------------------------ shared vendetta object
   const f = vdFilters;
@@ -447,8 +448,8 @@ export function createCompat(deps: CompatDeps) {
     log: log,
   });
   /** `vendetta.plugins` for one plugin: its own name is in the questions. */
-  function pluginsApiFor(asker: string): any {
-    return Object.freeze(Object.assign({}, pluginsApi, requestsFor(asker)));
+  function pluginsApiFor(id: string, asker: string): any {
+    return Object.freeze(Object.assign({}, pluginsApi, requestsFor(id, asker)));
   }
 
   function rejectThemes() { return Promise.reject(new Error("Themes aren't supported by Fushicho.")); }
@@ -477,7 +478,7 @@ export function createCompat(deps: CompatDeps) {
       connectToDebugger: function () { log.warn("vendetta: connectToDebugger isn't supported by Fushicho"); },
     }),
     ui: uiParts.ui,
-    plugins: pluginsApiFor("A script"),
+    plugins: pluginsApiFor("", "A script"),
     themes: Object.freeze({
       themes: themesMap.proxy,
       fetchTheme: rejectThemes, installTheme: rejectThemes, selectTheme: rejectThemes, removeTheme: rejectThemes, updateThemes: rejectThemes,
@@ -555,7 +556,7 @@ export function createCompat(deps: CompatDeps) {
     const o: any = {};
     Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
     o.patcher = Object.freeze(createVdPatcher(api.patcher, run));
-    o.plugins = pluginsApiFor(d.meta.manifest.name);
+    o.plugins = pluginsApiFor(d.meta.id, d.meta.manifest.name);
     o.commands = Object.freeze(guardedCommands(createCommands(eager, api.patcher, plog, uiParts.showToast), run));
     o.plugin = Object.freeze({ id: d.meta.source, manifest: manifestOf(d), storage: storage });
     o.logger = Object.freeze({
@@ -733,7 +734,10 @@ export function createCompat(deps: CompatDeps) {
   let turn: Promise<unknown> = Promise.resolve();
 
   function startPlugin(d: Defined, api: any): Promise<void> {
-    if (d.removed) return Promise.reject(new Error("uninstalled; reload Discord to remove it from the list"));
+    if (d.removed) {
+      return Promise.reject(new Error(sessionInstalls.has(d.meta.id) ? "installed again; it starts after you reload Discord"
+        : "uninstalled; reload Discord to remove it from the list"));
+    }
     let stopped = false;
     const id = d.meta.id;
     const run = guard.createRun(id, d.meta.manifest.name);
@@ -825,7 +829,7 @@ export function createCompat(deps: CompatDeps) {
       throw failure("the plugin's code failed to run", e);
     }
     d.instance = instance;
-    if (typeof instance.onLoad !== "function" && typeof instance.settings !== "function") {
+    if (typeof instance.onLoad !== "function" && !isComponent(instance.settings)) {
       log.warn("vendetta plugin " + name + ": its code returned no onLoad and no settings, so it may do nothing");
     }
     defineSettings(d, api, instance);
@@ -893,7 +897,7 @@ export function createCompat(deps: CompatDeps) {
 
   function defineSettings(d: Defined, api: any, instance: any): void {
     const Settings = instance.settings;
-    if (typeof Settings !== "function") return;
+    if (!isComponent(Settings)) return;
     api.settings.define({
       title: d.meta.manifest.name,
       items: [{
@@ -922,6 +926,8 @@ export function createCompat(deps: CompatDeps) {
       startGuard.offIds().forEach(function (id) {
         const info = infos.filter(function (p) { return p.id === id; })[0];
         const note = startGuard.offNote(id);
+        // Off already: turning it on is the user trying again, not the start to skip.
+        if (info && !info.enabled && !info.running) startGuard.blamed(id);
         if (info && !info.enabled && !info.running && !info.error && note && deps.setPluginError) deps.setPluginError(id, note);
       });
     });
@@ -1094,6 +1100,9 @@ export function createCompat(deps: CompatDeps) {
     const meta = currentMeta(id);
     if (!meta || removedIds.has(id)) return Promise.reject(new Error("No installed Vendetta plugin " + String(id)));
     return fetchCandidate(meta.source, fetchText).then(function (c) {
+      // Compared with what is installed now: it may have been updated or removed during the download.
+      const meta = currentMeta(id);
+      if (!meta || removedIds.has(id)) throw new Error("This plugin was uninstalled.");
       if (c.hash === meta.hash) {
         pendingUpdates.delete(id);
         return null;
@@ -1111,9 +1120,10 @@ export function createCompat(deps: CompatDeps) {
     if (expectedHash !== undefined && expectedHash !== c.hash) {
       return Promise.reject(new Error("A newer check found different code. Look at the update again before installing it."));
     }
-    if (removedIds.has(id)) return Promise.reject(new Error("This plugin was uninstalled."));
+    if (removedIds.has(id) || removing.has(id)) return Promise.reject(new Error("This plugin was uninstalled."));
     return writeFile(c.file, c.wrapper).then(function () {
-      pendingUpdates.delete(id);
+      // A check that ended during the write may have found a newer one.
+      if (pendingUpdates.get(id) === c) pendingUpdates.delete(id);
       sessionInstalls.set(id, c);
       log.info("vendetta: updated " + c.manifest.name + " to " + c.version + " (sha256 " + c.hash.slice(0, 12) + "…); it applies after a reload");
       return summaryOf(c, defs.has(id));
@@ -1124,7 +1134,10 @@ export function createCompat(deps: CompatDeps) {
     const meta = currentMeta(id);
     if (typeof id !== "string" || id.indexOf(PLUGIN_ID_PREFIX) !== 0 || !meta) return Promise.reject(new Error("No installed Vendetta plugin " + String(id)));
     if (!bridge.available) return Promise.reject(new Error("Fushicho can't delete files: the loader's bridge isn't available"));
+    if (removing.has(id)) return Promise.reject(new Error(meta.manifest.name + " is being uninstalled already."));
+    removing.add(id);
     const d = defs.get(id);
+    const wasRemoved = !!d && d.removed;
     if (d) {
       d.removed = true;
       // Nothing may write its storage file again (also not stop()'s last save): it is deleted next.
@@ -1137,10 +1150,14 @@ export function createCompat(deps: CompatDeps) {
     }
     // Exactly the plugin's file and its storage file (and the copy kept when that file was damaged).
     const storageFile = STORAGE_DIR + meta.slug + ".json";
-    return bridge.call("fs.delete", FILE_PREFIX + meta.slug + ".js").then(function () {
-      return bridge.call("fs.delete", storageFile);
+    return deleteFile(FILE_PREFIX + meta.slug + ".js").then(undefined, function (e: unknown) {
+      // Its file is still there: it stays installed, and can be started again.
+      if (d) d.removed = wasRemoved;
+      throw e;
     }).then(function () {
-      return bridge.call("fs.delete", storageFile + ".corrupt");
+      return deleteFile(storageFile).then(function () { return deleteFile(storageFile + ".corrupt"); }).then(undefined, function (e: unknown) {
+        log.warn("vendetta: " + meta.manifest.name + " is uninstalled, but its saved settings (" + storageFile + ") couldn't be deleted:", errorMessage(e));
+      });
     }).then(function () {
       removedIds.add(id);
       pendingUpdates.delete(id);
@@ -1149,7 +1166,11 @@ export function createCompat(deps: CompatDeps) {
       startGuard.forget(id);
       sourceChanged(meta.source);
       log.info("vendetta: uninstalled " + meta.manifest.name + " (" + id + ")");
+      removing.delete(id);
       return true;
+    }, function (e: unknown) {
+      removing.delete(id);
+      throw e;
     });
   }
 
@@ -1186,7 +1207,10 @@ export function createCompat(deps: CompatDeps) {
       health: health,
     },
     fetchText: fetchText,
-    reload: deps.reload,
+    reload: function () {
+      flushAll(); // the bridge does these writes before anything the reload asks of it
+      deps.reload();
+    },
     toast: function (t: string) { deps.toast(t); },
     log: log,
   });
@@ -1209,6 +1233,8 @@ export function createCompat(deps: CompatDeps) {
     /** Calls fn once no Vendetta plugin is starting, or after maxMs (index.ts: boot.ok). */
     afterStarts: afterStarts,
     flushCache: eager.flushCache,
+    /** Writes what plugins' storages still have waiting; for anything about to end this JavaScript run. */
+    flushStorage: flushAll,
     /** Logs one health line per Vendetta plugin (index.ts: when boot.ok is sent). */
     report: report,
   };

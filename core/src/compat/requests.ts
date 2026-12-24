@@ -59,13 +59,14 @@ function installText(asker: string, c: Candidate): string {
 export function createPluginRequests(deps: RequestDeps) {
   let turn: Promise<unknown> = Promise.resolve();
 
+  const refusals: Record<string, number> = Object.create(null); // in a row, by plugin id: a restarted plugin keeps its count
+
   /** The three calls for one plugin; `asker` is its name in the questions. */
-  return function forPlugin(asker: string): PluginRequests {
-    let refused = 0;
+  return function forPlugin(id: string, asker: string): PluginRequests {
 
     function whenAllowed(run: () => Promise<void>): Promise<void> {
       const mine = turn.then(function () {
-        if (refused >= REFUSALS) throw new Error("The user said no " + REFUSALS + " times; " + asker + " can ask again after Discord restarts.");
+        if (refusals[id] >= REFUSALS) throw new Error("The user said no " + REFUSALS + " times; " + asker + " can ask again after Discord restarts.");
         return run();
       });
       turn = mine.then(noop, noop);
@@ -84,14 +85,14 @@ export function createPluginRequests(deps: RequestDeps) {
         const yes = function () {
           if (answered) return;
           answered = true;
-          refused = 0;
+          refusals[id] = 0;
           resolve();
         };
         const refuse = function () {
           if (answered) return;
           answered = true;
-          refused++;
-          if (refused === REFUSALS) deps.log.warn("vendetta: " + asker + " asked to change plugins and was refused " + REFUSALS + " times in a row; its next requests are refused without a question");
+          refusals[id] = (refusals[id] || 0) + 1;
+          if (refusals[id] === REFUSALS) deps.log.warn("vendetta: " + asker + " asked to change plugins and was refused " + REFUSALS + " times in a row; its next requests are refused without a question");
           reject(new Error(no + ": you said no."));
         };
         Alert.alert(title, message, [

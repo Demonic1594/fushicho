@@ -56,7 +56,7 @@ export function optionsOf(params: any): any {
   return out;
 }
 
-function isComponent(c: unknown): boolean {
+export function isComponent(c: unknown): boolean {
   // A function, or React's memo/lazy/forwardRef objects.
   return typeof c === "function" || (c != null && typeof c === "object" && (c as any).$$typeof !== undefined);
 }

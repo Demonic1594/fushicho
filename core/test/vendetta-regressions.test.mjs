@@ -91,6 +91,42 @@ test("code left over from before a restart doesn't write its old settings over t
   assert.deepEqual([stored(w).count, stored(w).picked], [2, "blue"]);
 });
 
+test("a plugin refused three times isn't heard again after it is turned off and on", async () => {
+  const OTHER = "https://plugins.example.org/vd/other/";
+  const { w, vd, info } = await vdWorld();
+  serve(w, OTHER, PROBE);
+  for (let i = 0; i < 3; i++) {
+    settled(vd.plugins.installPlugin(OTHER));
+    await pump(w);
+    w.T.alerts[i].buttons.find((b) => b.text === "Cancel").onPress();
+    await pump(w, 2);
+  }
+  await restart(w, info.id);
+  const again = settled(w.context.__vd.plugins.installPlugin(OTHER));
+  await pump(w);
+  assert.equal(w.T.alerts.length, 3, "no fourth question");
+  assert.match(String(again.error && again.error.message), /said no 3 times/);
+});
+
+test("a plugin turned off by a crash note and by the user starts at the first try", async () => {
+  const plugin = await installed();
+  const id = "vd." + plugin.file.replace(/^plugins\/vd-|\.js$/g, "");
+  const w = createWorld({ native: { ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, plugins: { disabled: [id], settings: {} } } } });
+  w.T.fs["vendetta/start-guard.json"] = JSON.stringify({ pending: { [id]: { name: "ApiProbe", phase: "running", at: 1 } }, strikes: {}, off: {} });
+  w.loadCore();
+  w.run(plugin.text, plugin.file);
+  w.boot({});
+  await pump(w);
+  const info = () => w.fushicho.plugins.list().find((p) => p.id === id);
+  assert.equal(info().enabled, false);
+  assert.match(info().error, /Turned off after a crash/);
+  w.fushicho.plugins.setEnabled(id, true);
+  await pump(w);
+  assert.deepEqual([info().running, info().error], [true, null]);
+});
+
+// ---------------------------------------------------------------- storages
+
 test("a storage a plugin made itself is saved too when Discord goes to the background", async () => {
   const { w, vd } = await vdWorld();
   const own = settled(vd.storage.createStorage(vd.storage.createMMKVBackend("own-store")));
@@ -101,6 +137,30 @@ test("a storage a plugin made itself is saved too when Discord goes to the backg
   w.T.appStateHandlers[0][1]("background");
   await w.settle();
   assert.equal(JSON.parse(w.T.fs["vendetta/mmkv/own-store.json"]).picked, "blue");
+});
+
+test("Reload Discord on a plugin's page saves what its storage still has waiting", async () => {
+  const { w, vd, info } = await vdWorld();
+  serve(w, "https://plugins.example.org/vd/api-probe/", PROBE + "\n");
+  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`).FUSHICHO_SETTINGS.screen.getComponent();
+  const m = mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: "plugin:" + info.id } } }), w.T);
+  byKey(m.tree, "check").props.onPress();
+  await pump(w, 3);
+  settled(w.fushicho.plugins.updateVendetta(info.id));
+  await pump(w, 2);
+  m.rerender();
+  vd.plugin.storage.picked = "blue";
+  const writes = [];
+  const write = w.T.fileReaderModule.readAsDataURL;
+  w.T.fileReaderModule.readAsDataURL = (map) => {
+    if (map.fushicho) writes.push(map.fushicho.method + (map.fushicho.method === "fs.write" ? " " + map.fushicho.args[0] : ""));
+    return write(map);
+  };
+  byKey(m.tree, "reload").props.onPress();
+  await w.settle();
+  assert.equal(w.T.reloads, 1);
+  assert.equal((stored(w) || {}).picked, "blue");
+  assert.ok(writes.findIndex((x) => x.startsWith("fs.write vendetta/storage/")) < writes.indexOf("app.reload"), writes.join(", "));
 });
 
 test("createMMKVBackend with a plugin's id is that plugin's storage, as in Vendetta (sync plugins copy settings with it)", async () => {
@@ -186,6 +246,72 @@ test("the DEL event names the deleted object as plugins know it, so useProxy on 
 
 // ---------------------------------------------------------------- checking, updating, installing
 
+test("a check that was under way while the update was installed doesn't offer the same update again", async () => {
+  const { w, info } = await vdWorld();
+  const V2 = PROBE + "\n// two";
+  const site = serve(w, "https://plugins.example.org/vd/api-probe/", V2);
+  settled(w.fushicho.plugins.checkVendettaUpdate(info.id));
+  await pump(w, 3);
+  const waiting = [];
+  site.hold = (url, body) => new Promise((resolve) => waiting.push(() => resolve({ status: 200, url, text: () => Promise.resolve(body) })));
+  const slow = settled(w.fushicho.plugins.checkVendettaUpdate(info.id));
+  const upd = settled(w.fushicho.plugins.updateVendetta(info.id));
+  await pump(w, 2);
+  assert.equal(upd.error, null);
+  while (waiting.length) { waiting.shift()(); await w.settle(); }
+  assert.equal(slow.done, true);
+  assert.equal(slow.value, null, "up to date");
+  assert.equal(w.fushicho.plugins.listVendetta()[0].update, null);
+});
+
+test("an update tapped while the plugin is being uninstalled doesn't bring its file back", async () => {
+  const { w, info, plugin } = await vdWorld();
+  w.T.fs[plugin.file] = plugin.text;
+  serve(w, "https://plugins.example.org/vd/api-probe/", PROBE + "\n// two");
+  settled(w.fushicho.plugins.checkVendettaUpdate(info.id));
+  await pump(w, 3);
+  const gone = settled(w.fushicho.plugins.uninstallVendetta(info.id));
+  const upd = settled(w.fushicho.plugins.updateVendetta(info.id));
+  await pump(w, 3);
+  assert.equal(gone.value, true);
+  assert.match(String(upd.error && upd.error.message), /uninstall/);
+  assert.equal(w.T.fs[plugin.file], undefined);
+});
+
+test("an uninstall whose delete failed leaves a plugin that can be started again", async () => {
+  const { w, info, plugin } = await vdWorld();
+  w.T.fs[plugin.file] = plugin.text;
+  const real = w.T.fileReaderModule.readAsDataURL;
+  w.T.fileReaderModule.readAsDataURL = (map) => (map.fushicho && map.fushicho.method === "fs.delete" ? Promise.resolve({ error: "device busy" }) : real(map));
+  const gone = settled(w.fushicho.plugins.uninstallVendetta(info.id));
+  await pump(w, 3);
+  assert.match(String(gone.error && gone.error.message), /device busy/);
+  w.T.fileReaderModule.readAsDataURL = real;
+  w.fushicho.plugins.setEnabled(info.id, false);
+  w.fushicho.plugins.setEnabled(info.id, true);
+  await pump(w);
+  const now = w.fushicho.plugins.list().find((p) => p.id === info.id);
+  assert.deepEqual([now.running, now.error], [true, null]);
+  w.context.__vd.plugin.storage.picked = "blue";
+  await pump(w, 4, 500);
+  assert.equal(stored(w).picked, "blue");
+});
+
+test("a plugin installed again after an uninstall says it starts after a reload, not that it is uninstalled", async () => {
+  const { w, info, plugin } = await vdWorld();
+  w.T.fs[plugin.file] = plugin.text;
+  settled(w.fushicho.plugins.uninstallVendetta(info.id));
+  await pump(w, 3);
+  serve(w, plugin.source, PROBE);
+  const back = settled(w.fushicho.plugins.installVendetta(plugin.source));
+  await pump(w);
+  assert.equal(back.error, null);
+  assert.equal(typeof w.T.fs[plugin.file], "string");
+  const now = w.fushicho.plugins.list().find((p) => p.id === info.id);
+  assert.equal(now.enabled, true);
+  assert.doesNotMatch(String(now.error), /uninstalled/);
+});
+
 test("manifest main: empty or missing means index.js, and ./ in front is fine, as in Vendetta", async () => {
   const { checkManifest } = await loadSrc("src/compat/install.ts");
   const main = (m) => checkManifest({ name: "x", main: m }).main;
@@ -223,3 +349,13 @@ test("Hermes: a long comment in front of a plugin's code is skipped at once", { 
 });
 
 // ---------------------------------------------------------------- what plugins get
+
+test("a settings component made with React.memo is shown", async () => {
+  const code = `({ onLoad: function () {}, settings: (function () {
+    function Page() { return __test.React.createElement("Text", null, "memo settings"); }
+    return { $$typeof: Symbol.for("react.memo"), type: Page, compare: null };
+  })() })`;
+  const { w, info } = await vdWorld({ code });
+  assert.equal(w.fushicho.plugins.list().find((p) => p.id === info.id).hasSettings, true);
+  assert.ok(!w.hasLog(/returned no onLoad and no settings/));
+});
