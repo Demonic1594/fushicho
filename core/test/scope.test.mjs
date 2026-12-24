@@ -85,3 +85,35 @@ test("module exports are held directly; without the module check every patch is"
   assert.equal(o.g(), 1);
   assert.equal(late(), false);
 });
+
+test("a module wait that called back is forgotten, so repeated waits don't pile up", async () => {
+  const { createScope } = await loadSrc("src/scope.ts");
+  let load = null;
+  let cancelled = 0;
+  const metro = {
+    onEach: () => () => {},
+    // "now" is loaded already, everything else when load() is called
+    waitFor: (f, cb) => { if (f === "now") { cb(1); return () => {}; } load = cb; return () => { cancelled++; }; },
+    waitForPath: (p, cb) => { cb(2); return () => {}; },
+  };
+  const scope = createScope("plugin test", null, metro, quiet);
+  let calls = 0;
+  for (let i = 0; i < 100; i++) {
+    scope.waitFor("now", () => calls++);
+    scope.waitForPath("x", () => calls++);
+  }
+  assert.equal(calls, 200);
+  assert.equal(scope.size, 0);
+  scope.waitFor("later", () => calls++);
+  assert.equal(scope.size, 1, "a wait that is still open is kept");
+  load(3);
+  assert.equal(calls, 201);
+  assert.equal(scope.size, 0);
+  const cancel = scope.waitFor("later", () => calls++);
+  cancelled = 0;
+  cancel();
+  assert.equal(cancelled, 1);
+  scope.waitFor("later", () => calls++);
+  scope.dispose();
+  assert.equal(cancelled, 2, "dispose cancels an open wait");
+});
