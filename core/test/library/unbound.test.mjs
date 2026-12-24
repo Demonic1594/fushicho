@@ -645,6 +645,19 @@ test("client-side-block: messages in the open chat go at once, however somebody 
   assert.deepEqual(shown(later), ["502"], "turned on with the chat open");
 });
 
+test("client-side-block: the channel is only loaded again when somebody in it comes back", async () => {
+  const w = await world("client-side-block", { users: "200" });
+  w.openChat();
+  await incoming(w, { id: "600", channel_id: "10", author: { id: "200", username: "ada" }, content: "hidden" });
+  const loads = () => w.D.calls.filter((c) => c[0] === "fetchMessages").length;
+  changeSetting(w, "unbound-client-side-block", "DTextInput", "Hidden people", "200, 300");
+  await w.draw();
+  assert.equal(loads(), 0, "one more hidden: loading would throw you to the newest message");
+  changeSetting(w, "unbound-client-side-block", "DTextInput", "Hidden people", "300");
+  await w.draw();
+  assert.equal(loads(), 1, "one is back");
+});
+
 test("clean-channel-names: lists show it at once when it starts, stops or gets another setting", async () => {
   const w = await world("clean-channel-names");
   const told = () => (w.D.emitted || []).filter((n) => n === "ChannelStore").length;

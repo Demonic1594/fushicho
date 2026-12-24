@@ -1245,10 +1245,12 @@ export function createDiscordHelpers(deps: DiscordDeps) {
      * function for when `test` would answer differently for another reason.
      */
     function dropMessages(test: (message: any) => boolean): () => void {
-      const missing = new Set<string>(); // channels Discord doesn't have everything of
+      const missing = new Map<string, any[]>(); // by channel: the last messages Discord didn't get
       const drops = function (m: any): boolean {
         if (!m || !m.author || !test(m)) return false;
-        if (m.channel_id) missing.add(m.channel_id);
+        const list = missing.get(m.channel_id);
+        if (!list) missing.set(m.channel_id, [m]);
+        else if (list.push(m) > RELOAD_LIMIT) list.shift();
         return true;
       };
       intercept(["MESSAGE_CREATE", "LOAD_MESSAGES_SUCCESS"], function (event) {
@@ -1277,9 +1279,13 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         cache.commit(list);
         messageStore.emitChange();
       };
-      const reload = function (): void {
+      /** Loading takes somebody who scrolled up to the newest message: only when there is something to bring back. */
+      const reload = function (stopped?: boolean): void {
         const channelId = lookups.channelId();
-        if (channelId && missing.delete(channelId)) reloadChannel(channelId);
+        const list = channelId && missing.get(channelId);
+        if (!list || !(stopped || list.some(function (m: any) { return !test(m); }))) return;
+        missing.delete(channelId);
+        reloadChannel(channelId);
       };
       const again = function (): void {
         soon(function () {
@@ -1290,7 +1296,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       };
       if (!deps.isStarting()) again();
       onSettings(again);
-      scope.onDispose(function () { soon(reload); });
+      scope.onDispose(function () { soon(function () { reload(true); }); });
       return again;
     }
     /** Hands Discord an event; plugins' intercept hooks don't see it. */
