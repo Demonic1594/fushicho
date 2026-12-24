@@ -544,3 +544,33 @@ test("slash-nick: stays away where Discord has its own /nick", async () => {
   assert.deepEqual(w.commands(), ["nick"]);
   assert.deepEqual(w.commands(), ["nick"]);
 });
+
+test("clear-urls: without a connection at the start, the rules come later; a blocked site isn't asked every time", async () => {
+  const link = "https://a.example/?utm_source=1";
+  let asked = 0;
+  let online = false;
+  const fetch = (url) => { asked++; return online ? answers({ "ClearURLs/Rules": RULES })(url) : Promise.reject(new Error("no connection")); };
+  const start = async () => { online = false; asked = 0; const w = await world("clear-urls", {}, { fetch }); await w.settle(); assert.equal(asked, 1); return w; };
+  const wait = (w, ms) => { w.run("(function (ms) { var real = Date.now; Date.now = function () { return real() + ms; }; })")(ms); };
+
+  const connects = await start();
+  online = true;
+  wait(connects, 15000);
+  await connects.dispatch({ type: "CONNECTION_OPEN" });
+  await connects.settle();
+  assert.equal(await connects.send(link), "https://a.example/");
+  await connects.dispatch({ type: "CONNECTION_OPEN" });
+  assert.equal(asked, 2, "not again once they are there");
+
+  const sends = await start();
+  for (let i = 0; i < 5; i++) assert.equal(await sends.send(link), link, "goes out, not held back");
+  assert.equal(asked, 1, "not for every message");
+  wait(sends, 6 * 60000);
+  await sends.send("no link here");
+  assert.equal(asked, 1);
+  online = true;
+  assert.equal(await sends.send(link), link);
+  await sends.settle();
+  assert.equal(asked, 2);
+  assert.equal(await sends.send(link), "https://a.example/");
+});
