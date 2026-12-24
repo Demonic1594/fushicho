@@ -35,6 +35,12 @@ class ConfigStore(
     var unreadable: Boolean = false
         private set
 
+    /**
+     * Changes made here while a core runs, which that core doesn't know about: it keeps its own
+     * copy of the config and writes all of it back when anything changes.
+     */
+    private val held = ArrayList<(Map<String, Any?>) -> Map<String, Any?>>()
+
     @Synchronized
     fun load(): MutableMap<String, Any?> {
         val text = try {
@@ -78,7 +84,31 @@ class ConfigStore(
      * @throws UnreadableException while [unreadable]: the file is kept as it is.
      */
     @Synchronized
-    fun save(config: Map<String, Any?>): MutableMap<String, Any?> {
+    fun save(config: Map<String, Any?>): MutableMap<String, Any?> = store(held.fold(config) { c, change -> change(c) })
+
+    /**
+     * Applies [change] to the stored config in one step, for a change that a reload of Discord
+     * follows. Until then ([loadForNewCore]) it is applied again to whatever the running core
+     * saves, so that core can't undo it. Without a reload, call [release].
+     */
+    @Synchronized
+    fun change(change: (Map<String, Any?>) -> Map<String, Any?>) {
+        store(change(load()))
+        held += change
+    }
+
+    /** The changes made with [change] are no longer applied to what the core saves. */
+    @Synchronized
+    fun release() = held.clear()
+
+    /** The stored config for a core that starts now: it knows every change made so far. */
+    @Synchronized
+    fun loadForNewCore(): MutableMap<String, Any?> {
+        release()
+        return load()
+    }
+
+    private fun store(config: Map<String, Any?>): MutableMap<String, Any?> {
         if (unreadable) throw UnreadableException(UNREADABLE_MESSAGE)
         val normalized = ConfigModel.normalize(config).config
         write(normalized)

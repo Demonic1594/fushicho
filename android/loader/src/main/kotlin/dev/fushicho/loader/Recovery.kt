@@ -205,6 +205,7 @@ class Recovery(
             toast(activity, "Fushicho: reloading in safe mode")
             main.post { reloadOrRestart("safe mode from $source") }
         } else {
+            configStore.release()
             Logger.i("Recovery: safe mode turned on from $source; it applies to the start that loads next")
             toast(activity, "Fushicho safe mode is on")
         }
@@ -320,7 +321,7 @@ class Recovery(
                     return
                 }
                 toast(activity, "Fushicho: plugins are turned off at the next normal start")
-                if (requests.injected()) reloadOrRestart(choice.label)
+                if (requests.injected()) reloadOrRestart(choice.label) else configStore.release()
             }
         }
     }
@@ -403,10 +404,9 @@ class Recovery(
 
     // ------------------------------------------------------------------ helpers
 
-    /** Writes config.json with [change] applied; false (logged) when it can't. */
+    /** Writes config.json with [change] applied (see [ConfigStore.change]); false (logged) when it can't. */
     private fun saveConfig(what: String, change: (Map<String, Any?>) -> Map<String, Any?>): Boolean = try {
-        val loaded = configStore.load()
-        configStore.save(change(loaded))
+        configStore.change(change)
         true
     } catch (t: Throwable) {
         Logger.w("Recovery: could not save config.json for $what", t)
@@ -422,6 +422,7 @@ class Recovery(
             try {
                 restart()
             } catch (e: Throwable) {
+                configStore.release()
                 Logger.e("Recovery: restarting Discord failed too; close and reopen Discord", e)
             }
         }

@@ -90,7 +90,7 @@ class Fushicho(
         Logger.i("Fushicho loader ${LoaderInfo.VERSION} starting in $packageName")
         if (!pluginsDir.isDirectory) pluginsDir.mkdirs()
 
-        val config = loadConfig()
+        val config = loadConfig { configStore.load() }
 
         if (Repackaged.isRepackaged(packageName, LoaderInfo.TARGET_PACKAGES)) {
             step("separate copy") { RepackagedHooks.install(packageName, appIcon, classLoader) }
@@ -202,8 +202,8 @@ class Fushicho(
         }
     }
 
-    private fun loadConfig(): MutableMap<String, Any?> = try {
-        configStore.load()
+    private inline fun loadConfig(read: () -> MutableMap<String, Any?>): MutableMap<String, Any?> = try {
+        read()
     } catch (t: Throwable) {
         Logger.e("Could not load the config; using defaults", t)
         ConfigModel.defaults()
@@ -216,7 +216,7 @@ class Fushicho(
         // from which the core derives it. Nothing here writes safe mode into the config. If
         // config.json exists but could not be read, `config` is the defaults, this boot runs in
         // safe mode and the store refuses to save until it can read the file again.
-        val config = loadConfig()
+        val config = loadConfig { configStore.loadForNewCore() }
 
         val devCore = devCorePath(config)
         val packagedCore = packagedCorePath()
