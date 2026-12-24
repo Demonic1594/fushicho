@@ -160,7 +160,8 @@ find nothing, and `waitFor` doesn't call back, until modules appear.
 Each returns `unpatch()`. Patches made through `api` are removed on stop, so
 you rarely need it. Several plugins can patch the same function; removing one
 patch leaves the others in place, and the original is put back when the last
-one goes. A hook that throws is logged and skipped; it does not break Discord.
+one goes. A hook that throws is logged and skipped; it does not break Discord. The same failure
+again is only logged at its 10th, 100th, 1000th… time.
 
 ### `api.discord` — Discord's common parts
 
