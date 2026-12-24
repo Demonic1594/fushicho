@@ -263,6 +263,7 @@ class Fushicho(
      * itself. Safe mode and the dev core always run plain JavaScript.
      */
     private fun precompiled(core: String?, safeMode: Boolean): String? {
+        fastCore.notUsed()
         if (!FastCore.wanted(nativeOutcomes)) {
             // Switched off (not skipped after failed starts): the next time it is on it tries again.
             if (nativeOutcomes.any { it.id == FastCore.id && !it.enabled }) fastCore.forget()
@@ -272,7 +273,7 @@ class Fushicho(
             FastCore.result = TweakResult(note = if (safeMode) "safe mode runs the plain core" else "the dev core runs instead")
             return null
         }
-        val path = fastCore.choose(DiscordBundle.bytecodeVersion())
+        val path = fastCore.choose(DiscordBundle.bytecodeVersion(), canConfirm = bridgeInstalled)
         FastCore.result = fastCore.result
         return path
     }

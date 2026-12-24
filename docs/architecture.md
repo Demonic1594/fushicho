@@ -85,7 +85,7 @@ Bytecode runs only on the exact version it was made for, so the loader never gue
   the core's first bridge call clears it (`bridge.info` or its first log lines, as soon as the
   bridge can be reached, seconds before `boot.ok`), so closing Discord early isn't a failure. After a try that never got that far the next start runs the plain core,
   and after 2 in a row every start does, until Fushicho or Discord's bytecode version changes or
-  the tweak is switched off and on. A crash after that first call counts for the boot guard
+  the tweak is switched off and on. Without the bridge no call can arrive, so the plain core runs. A crash after that first call counts for the boot guard
   (section 5), whose safe mode runs the plain core.
 - Safe mode and the dev core always run plain JavaScript.
 
