@@ -1257,8 +1257,17 @@ export function createDiscordHelpers(deps: DiscordDeps) {
      */
     function dropMessages(test: (message: any) => boolean): () => void {
       const missing = new Map<string, any[]>(); // by channel: the last messages Discord didn't get
+      /** One the plugin's test fails on stays: it says nothing about the others. */
+      const unwanted = function (m: any): boolean {
+        try {
+          return !!test(m);
+        } catch (e) {
+          log.error("looking at a message failed:", e);
+          return false;
+        }
+      };
       const drops = function (m: any): boolean {
-        if (!m || !m.author || !test(m)) return false;
+        if (!m || !m.author || !unwanted(m)) return false;
         const list = missing.get(m.channel_id);
         if (!list) missing.set(m.channel_id, [m]);
         else if (list.push(m) > RELOAD_LIMIT) list.shift();
@@ -1266,7 +1275,15 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       };
       intercept(["MESSAGE_CREATE", "LOAD_MESSAGES_SUCCESS"], function (event) {
         if (event.type === "MESSAGE_CREATE") return drops(event.message) ? false : undefined;
-        if (Array.isArray(event.messages)) event.messages = event.messages.filter(function (m: any) { return !drops(m); });
+        if (!Array.isArray(event.messages)) return undefined;
+        // What Discord gets now isn't missing any more, and what is dropped again is noted once.
+        const came = new Set(event.messages.map(function (m: any) { return m && m.id; }));
+        missing.forEach(function (list, channelId) {
+          const left = list.filter(function (m) { return !came.has(m.id); });
+          if (left.length) missing.set(channelId, left);
+          else missing.delete(channelId);
+        });
+        event.messages = event.messages.filter(function (m: any) { return !drops(m); });
         return undefined;
       });
       const sweep = function (): void {
@@ -1280,11 +1297,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
           // A stored message, with the message it answers where one that arrives has it.
           const ref = m && m.type === REPLY && m.messageReference;
           const asked = ref ? Object.create(m, { referenced_message: { value: lookups.message(ref.channel_id, ref.message_id) } }) : m;
-          try {
-            if (drops(asked)) list = list.remove(m.id);
-          } catch (e) {
-            log.error("looking at a message failed:", e);
-          }
+          if (drops(asked)) list = list.remove(m.id);
         });
         if (list === before) return;
         cache.commit(list);
@@ -1294,7 +1307,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       const reload = function (stopped?: boolean): void {
         const channelId = lookups.channelId();
         const list = channelId && missing.get(channelId);
-        if (!list || !(stopped || list.some(function (m: any) { return !test(m); }))) return;
+        if (!list || !(stopped || list.some(function (m: any) { return !unwanted(m); }))) return;
         missing.delete(channelId);
         reloadChannel(channelId);
       };

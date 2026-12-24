@@ -536,3 +536,34 @@ test("the plugin guide names every member of api.discord, and none that isn't th
   for (const row of guide.split("\n").filter((l) => /^\| `/.test(l))) for (const m of row.split(" | ")[0].matchAll(/`([a-zA-Z]+)\(/g)) named.add(m[1]);
   assert.deepEqual([...named].sort(), members);
 });
+
+// Loading a channel again takes somebody who scrolled up to its newest message.
+test("dropMessages: what Discord loaded since isn't missing any more, so the channel isn't loaded for it", async () => {
+  const w = await discordWorld({
+    page: { items: [{ type: "text", key: "who", title: "Who", default: "200" }, { type: "switch", key: "other", title: "Other" }] },
+    plugin(api) { api.discord.dropMessages((m) => m.author.id === api.settings.get("who")); },
+  });
+  const loads = () => plainCalls(w, "fetchMessages").length;
+  const message = { id: "900", channel_id: "11", content: "x", author: { id: "200" } };
+  await w.dispatch({ type: "MESSAGE_CREATE", message });
+  assert.equal(w.D.messages["900"], undefined, "dropped in a channel that isn't open");
+  w.api.settings.set("who", "999");
+  await w.draw();
+  w.D.channelId = "11"; // the user opens it: Discord loads it, with the message
+  await w.dispatch({ type: "LOAD_MESSAGES_SUCCESS", channelId: "11", messages: [message] });
+  assert.equal(w.D.dispatched.at(-1).messages.length, 1);
+  w.api.settings.set("other", true);
+  await w.draw();
+  assert.equal(loads(), 0, "another setting");
+  w.stop();
+  await w.draw();
+  assert.equal(loads(), 0, "the plugin turned off");
+});
+
+test("dropMessages: a test that fails on one message still drops the others", async () => {
+  const w = await discordWorld({ plugin(api) { api.discord.dropMessages((m) => m.embeds.length > 5 || m.author.id === "200"); } });
+  const load = { type: "LOAD_MESSAGES_SUCCESS", channelId: "10", messages: [{ id: "1", channel_id: "10", author: { id: "300" } }, { id: "2", channel_id: "10", author: { id: "200" }, embeds: [] }] };
+  await w.dispatch(load);
+  assert.deepEqual(plain(w.D.dispatched.at(-1).messages.map((m) => m.id)), ["1"]);
+  assert.ok(w.hasLog(/looking at a message failed/));
+});
