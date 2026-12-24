@@ -496,10 +496,18 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   }
 
   let waiting: Map<string, Map<string, any>> | null = null; // channel -> message -> changes
-  /** Gives each message a new object, else Discord wouldn't look at the chat, and tells the chat once. */
+  /** Runs in a timer, where an error nobody catches closes Discord: a part that changed costs the redraw only. */
   function drawWaiting(): void {
     const work = waiting!;
     waiting = null;
+    try {
+      drawByCache(work);
+    } catch (e) {
+      deps.log.warn("drawing messages again failed:", e);
+    }
+  }
+  /** Gives each message a new object, else Discord wouldn't look at the chat, and tells the chat once. */
+  function drawByCache(work: Map<string, Map<string, any>>): void {
     const cache = props("getOrCreate", "commit");
     const messageStore = store("MessageStore");
     if (!cache || typeof cache.get !== "function" || !messageStore || typeof messageStore.emitChange !== "function") return drawByEvent(work);
@@ -549,16 +557,29 @@ export function createDiscordHelpers(deps: DiscordDeps) {
 
   // Plugins that change rows, by id. When one starts late, stops or gets another setting, every row may look different.
   const rowPlugins = new Set<string>();
+  let buildingRow = 0; // > 0 while a plugin's row function runs
+  function buildRow(fn: () => void): void {
+    buildingRow++;
+    try {
+      fn();
+    } finally {
+      buildingRow--;
+    }
+  }
   let chatTimer: Cancel | null = null;
   function redrawChat(): void {
     if (chatTimer) chatTimer(); // while someone types a setting: once, after the last letter
     chatTimer = later(function () {
       chatTimer = null;
-      const channelId = lookups.channelId();
-      const list = channelId ? lookups.loaded(channelId) : [];
-      if (!list.length) return;
-      drawAgain(channelId, list[list.length - 1].id);
-      askedAll = asked;
+      try {
+        const channelId = lookups.channelId();
+        const list = channelId ? lookups.loaded(channelId) : [];
+        if (!list.length) return;
+        drawAgain(channelId, list[list.length - 1].id);
+        askedAll = asked;
+      } catch (e) {
+        deps.log.warn("drawing the chat again failed:", e);
+      }
     }, CHAT_REDRAW_DELAY_MS);
   }
 
@@ -765,7 +786,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     function onRow(fn: (rowMessage: any, message: any, row: any, data: any) => void, first?: boolean): void {
       const change = function (args: any[], row: any): void {
         const data = args[0];
-        if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) fn(row.message, data.message, row, data);
+        if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) buildRow(function () { fn(row.message, data.message, row, data); });
       };
       rowManager(function (proto) {
         if (!first) return void scope.patcher.after(proto, "generate", change);
@@ -780,7 +801,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       rowManager(function (proto) {
         scope.patcher.before(proto, "generate", function (args) {
           const data = args[0];
-          if (data && data.rowType === MESSAGE_ROW && data.message) fn(data);
+          if (data && data.rowType === MESSAGE_ROW && data.message) buildRow(function () { fn(data); });
         });
       });
     }
@@ -1028,7 +1049,10 @@ export function createDiscordHelpers(deps: DiscordDeps) {
 
   return {
     forPlugin: forPlugin,
-    /** A setting of a plugin changed (index.ts): what it does to rows may look different now. */
-    settingChanged: function (id: string): void { if (rowPlugins.has(id)) redrawChat(); },
+    /**
+     * A setting of a plugin changed (index.ts): what it does to rows may look different now. Not when
+     * its row function changed it (a counter): drawing all rows for that would change it again, for ever.
+     */
+    settingChanged: function (id: string): void { if (rowPlugins.has(id) && !buildingRow) redrawChat(); },
   };
 }

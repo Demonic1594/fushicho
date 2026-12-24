@@ -368,6 +368,8 @@ function main(): void {
     // The page this run defined last; put back to the static page when the run stops.
     let defined: unknown;
     let disposerSet = false;
+    // The same values as `storage`; what is saved through it is a setting, not one of the plugin's own notes.
+    const values = createStorage(config, id, function () { discordHelpers.settingChanged(id); });
     return {
       /** Replaces the plugin's settings page until it stops; returns the problems found (empty when fine). */
       define: function (page: unknown): string[] {
@@ -398,8 +400,7 @@ function main(): void {
       set: function (key: string, value: unknown): void {
         const problem = checkValue(currentPage(id), key, value);
         if (problem) throw new TypeError(problem);
-        storage.set(key, value);
-        discordHelpers.settingChanged(id);
+        values.set(key, value);
       },
       /** Opens this plugin's page in Settings > Fushicho, or one of its sub pages ("a/b"). */
       open: function (subPage?: string): boolean {
