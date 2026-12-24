@@ -18,7 +18,8 @@ import type { FileIo } from "./storage";
  *    turn it off. A clean start clears the strikes.
  *
  * Reload Discord, and leaving Discord (timers stop in the background, and it may
- * be closed from there), take the "after" ones out: that is no crash. A plugin
+ * be closed from there), take the "after" ones out: that is no crash. Back in
+ * Discord, they are written down again for the time they had left. A plugin
  * whose start is still running stays written down, so one that reloads Discord
  * while it starts can't do so for ever.
  *
@@ -69,6 +70,8 @@ export interface StartGuard {
   end(id: string): void;
   /** Discord is about to reload or was left: those whose start finished aren't blamed for how it ends. */
   leaving(): void;
+  /** Discord is in front again: they are watched for the rest of their time. */
+  back(): void;
   /** The plugin was uninstalled. */
   forget(id: string): void;
 }
@@ -130,6 +133,9 @@ export function createStartGuard(deps: { io: FileIo; log: Logger; available(): b
   let loading: Promise<void> | null = null;
   const blamedNow: Record<string, string> = {};
   const timers: Record<string, () => void> = {};
+  const startedAt: Record<string, number> = {}; // when the "after" time of those with a timer began
+  /** Taken out by leaving(), with the time they had left. */
+  let away: Record<string, { p: Pending; left: number }> = {};
   let warned = false;
 
   let tail: Promise<void> = Promise.resolve();
@@ -187,6 +193,19 @@ export function createStartGuard(deps: { io: FileIo; log: Logger; available(): b
     return true;
   }
 
+  /** Takes it out after `ms` without a crash. */
+  function watch(id: string, p: Pending, ms: number): void {
+    if (timers[id]) timers[id]();
+    startedAt[id] = now() - (AFTER_MS - ms);
+    timers[id] = later(function () {
+      delete timers[id];
+      if (data.pending[id] !== p) return;
+      delete data.pending[id];
+      delete data.strikes[id];
+      save();
+    }, ms);
+  }
+
   return {
     load: function () {
       if (loading) return loading;
@@ -224,6 +243,7 @@ export function createStartGuard(deps: { io: FileIo; log: Logger; available(): b
         timers[id]();
         delete timers[id];
       }
+      delete away[id];
       delete blamedNow[id];
       delete data.off[id];
       data.pending[id] = { name: name, phase: "running", at: now() };
@@ -244,16 +264,10 @@ export function createStartGuard(deps: { io: FileIo; log: Logger; available(): b
       if (!p) return;
       p.phase = "after";
       save();
-      if (timers[id]) timers[id]();
-      timers[id] = later(function () {
-        delete timers[id];
-        if (data.pending[id] !== p) return;
-        delete data.pending[id];
-        delete data.strikes[id];
-        save();
-      }, AFTER_MS);
+      watch(id, p, AFTER_MS);
     },
     end: function (id) {
+      delete away[id];
       if (timers[id]) {
         timers[id]();
         delete timers[id];
@@ -265,17 +279,30 @@ export function createStartGuard(deps: { io: FileIo; log: Logger; available(): b
     leaving: function () {
       const after = Object.keys(data.pending).filter(function (id) { return data.pending[id].phase === "after"; });
       after.forEach(function (id) {
+        // A clock set back or on must not make the rest longer than the whole, or nothing.
+        away[id] = { p: data.pending[id], left: Math.min(AFTER_MS, Math.max(1000, AFTER_MS - (now() - startedAt[id]))) };
         if (timers[id]) timers[id]();
         delete timers[id];
         delete data.pending[id];
       });
       if (after.length) save();
     },
+    back: function () {
+      const list = away;
+      const ids = Object.keys(list);
+      away = {};
+      ids.forEach(function (id) {
+        data.pending[id] = list[id].p;
+        watch(id, list[id].p, list[id].left);
+      });
+      if (ids.length) save();
+    },
     forget: function (id) {
       if (timers[id]) {
         timers[id]();
         delete timers[id];
       }
+      delete away[id];
       const had = !!(data.pending[id] || data.off[id] || data.strikes[id]);
       delete data.pending[id];
       delete data.off[id];

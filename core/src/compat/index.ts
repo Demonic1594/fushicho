@@ -779,6 +779,7 @@ export function createCompat(deps: CompatDeps) {
       if (!AppState || typeof AppState.addEventListener !== "function") return;
       AppState.addEventListener("change", function (state: unknown) {
         if (state === "background" || state === "inactive") flushAll();
+        else if (state === "active") startGuard.back();
       });
     } catch (e) {
       log.warn("vendetta: can't save plugin storage when Discord goes to the background:", errorMessage(e));
