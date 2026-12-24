@@ -211,6 +211,10 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
+          # All jobs share one cache entry, and the first to finish saves it. This job doesn't download
+          # what the APK builds need, so it must not be the one: the others would download all of it at
+          # every run, until Maven Central refuses ("Too Many Requests") and nothing gets published.
+          cache-read-only: true
 
       - name: Compile and test the loader
         working-directory: android
