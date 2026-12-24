@@ -12,7 +12,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never on main: a push would stop the publish job of the one before it half-way, and the dev
+  # release would keep a missing APK, or two that don't belong together, if the newer build fails.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   apks:
