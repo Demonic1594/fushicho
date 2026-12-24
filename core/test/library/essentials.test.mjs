@@ -58,6 +58,11 @@ test("vencord-clear-urls: tracking goes from links you send and edit, code and o
     ["```\nhttps://a.example/?gclid=1\n``` https://a.example/?gclid=1", "```\nhttps://a.example/?gclid=1\n``` https://a.example/"],
     ["https://www.amazon.de/dp/B0?tag=x-21&th=1", "https://www.amazon.de/dp/B0?th=1"],
     ["no link utm_source=1", "no link utm_source=1"],
+    ["https://a.example/?utm_source=q_", "https://a.example/"],
+    ["https://a.example/?id=x_&utm_source=q", "https://a.example/?id=x_"],
+    ["_https://a.example/?utm_source=q_", "_https://a.example/_"],
+    ["**https://a.example/?id=1&utm_source=q**", "**https://a.example/?id=1**"],
+    ["||https://a.example/?utm_source=q||", "||https://a.example/||"],
   ]) {
     assert.equal(await w.send(from), to);
     assert.equal(await w.edit(from), to);
@@ -258,5 +263,32 @@ test("a silent message that is split stays silent in all its parts, whichever pl
     assert.ok(parts.length >= 3);
     assert.deepEqual(parts.map((p) => p.slice(0, 9)), parts.map(() => "@silent x"), last + " started last");
     assert.equal(await w.send("next"), "next");
+  }
+});
+
+test("aliucord-split-messages: cuts what the other plugins made of the text, whichever started first", async () => {
+  const modules = [{ id: 6001, code: `module.exports = { getMaxMessageLength: function () { return 2000; } };` }];
+  for (const last of ["vencord-text-replace", "aliucord-split-messages"]) {
+    const w = await discordWorld({ library: "aliucord-split-messages", also: { "vencord-text-replace": { rules: "omw => on my way" } }, modules });
+    w.fushicho.plugins.stop(last);
+    w.fushicho.plugins.start(last);
+    await w.send("omw ".repeat(490));
+    await w.settle(20);
+    assert.ok(w.D.sent.length >= 3 && w.D.sent.every((s) => s.content.length <= 2000), last + ": " + Array.from(w.D.sent, (s) => s.content.length));
+  }
+});
+
+test("unbound-slowmode-queue: the parts of a split message wait for each other", async () => {
+  const modules = [{ id: 6001, code: `module.exports = { getMaxMessageLength: function () { return 2000; } };` }];
+  for (const last of ["unbound-slowmode-queue", "aliucord-split-messages"]) {
+    const w = await discordWorld({ library: "aliucord-split-messages", also: { "unbound-slowmode-queue": {} }, modules });
+    w.D.channels["10"].rateLimitPerUser = 5;
+    w.fushicho.plugins.stop(last);
+    w.fushicho.plugins.start(last);
+    w.find("sendMessage").sendMessage("10", { content: "x".repeat(3000) }, undefined, {}); // not waited for: it ends with the last part
+    await w.settle(20);
+    assert.equal(w.D.sent.length, 1, last + " started last");
+    await w.pass(10000);
+    assert.equal(w.D.sent.length, 2);
   }
 });

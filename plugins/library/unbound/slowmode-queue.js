@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-slowmode-queue",
   name: "Slowmode queue",
   description: "Write on during slow mode; your message goes out when it ends.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Slowmode Queue", by: ["adrian"], differs: "A note and /unqueue instead of a countdown with a button." },
   start(api) {
@@ -35,7 +35,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
         queues.set(channelId, [resolve]);
         next(channelId);
       });
-    });
+    }, 2); // the text as it goes out, each part of a split one for itself
     const takeBack = (channelId) => { const waiting = queues.get(channelId) || []; const all = waiting.splice(0); all.forEach((resolve) => resolve(false)); return all.length; };
     d.addCommand({
       name: "unqueue", description: "Take back what waits for slow mode here",

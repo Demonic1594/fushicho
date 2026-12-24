@@ -252,7 +252,9 @@ test("copy-user-urls and reverse-image-search: from a message's menu", async () 
   const w = await world("copy-user-urls");
   await w.menu(w.message({}));
   await w.press("Copy user URL");
-  assert.equal(w.D.copied, "https://discord.com/users/200");
+  assert.equal(w.D.copied, "<https://discord.com/users/200>", "in <>, so it shows no preview where it is pasted");
+  assert.deepEqual(Object.keys(await w.menu(w.message({ author: "300", webhookId: "300" }))), ["Copy user URL"], "a bot's answer to a command");
+  assert.deepEqual(Object.keys(await w.menu(w.message({ author: { id: "9", username: "Hook", bot: true, discriminator: "0000" }, webhookId: "9" }))), []);
   const img = await world("reverse-image-search", { engine: "yandex" });
   await img.menu(img.message({ attachments: [{ url: "https://cdn.example/a b.png", content_type: "image/png" }] }));
   await img.press("Search image");
@@ -276,10 +278,9 @@ test("relationship-notifier: tells who removed you and what you were removed fro
   await w.dispatch({ type: "CHANNEL_DELETE", channel: { id: "30", type: 3 } });
   assert.equal(title(), "You are no longer in the group Friends");
   const own = await world("relationship-notifier");
-  const http = own.find("getAPIBaseURL");
-  await http.del({ url: "/users/@me/relationships/200" });
-  await http.del({ url: "/users/@me/guilds/1" });
-  await http.del({ url: "/channels/30" });
+  await own.request("del", { url: "/users/@me/relationships/200" });
+  await own.request("del", { url: "/users/@me/guilds/1" });
+  await own.request("del", { url: "/channels/30" });
   await own.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
   await own.dispatch({ type: "GUILD_DELETE", guild: { id: "1" } });
   await own.dispatch({ type: "CHANNEL_DELETE", channel: { id: "30", type: 3 } });
@@ -530,7 +531,7 @@ test("relationship-notifier: a removal is remembered at once, so closing Discord
   const w = await world("relationship-notifier");
   await w.dispatch({ type: "CONNECTION_OPEN" });
   await w.pass(6000);
-  await w.find("getAPIBaseURL").del({ url: "/users/@me/relationships/200" });
+  await w.request("del", { url: "/users/@me/relationships/200" });
   await w.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
   w.D.friends = {};
   await w.pass(2000);
@@ -588,4 +589,20 @@ test("translate: \"@silent\" isn't text to translate, or the message would notif
   const w = await world("translate", { mine: true, sendTo: "de" }, { fetch: (url, o) => { bodies.push(o.body); return answers({ "tl=de": [[["Hallo", "Hello"]], null, "en"] })(url); } });
   assert.equal(await w.send("@silent Hello"), "@silent Hallo");
   assert.deepEqual(bodies, ["q=Hello"]);
+});
+
+test("reveal-all-spoilers: a picture Discord marks as a spoiler (flags & 8)", async () => {
+  const w = await world("reveal-all-spoilers");
+  const m = w.message({ content: "", attachments: [{ id: "1", url: "a.png", filename: "a.png", flags: 8 }] });
+  assert.equal(w.row(m).message.attachments[0].isSpoiler, true);
+  await w.menu(m);
+  await w.press("Reveal spoilers");
+  const [a] = w.row(m).message.attachments;
+  assert.equal(!a.isSpoiler && !a.spoiler && !(a.flags & 8), true);
+  assert.equal(w.D.messages["500"].attachments[0].flags, 8, "Discord's own message stays as it is");
+});
+
+test("show-me-your-name: a system row without a name stays without", async () => {
+  const w = await world("show-me-your-name");
+  assert.equal(w.row(w.message({ type: 7 })).message.username, undefined);
 });

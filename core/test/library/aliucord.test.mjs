@@ -260,12 +260,14 @@ test("yoink: the loaded messages as text", async () => {
   assert.deepEqual(lines[2].split("\t").slice(1), ["501", "500", "100", "me", "", "https://cdn.example/a.png"]);
 });
 
-const upload = (w, filename, mimeType) => { w.D.next = { filename, mimeType }; w.run(`new (fushicho.metro.findByProps("CloudUpload").CloudUpload)(__test.discord.next).upload()`); return w.D.uploads.at(-1); };
+const upload = (w, filename, mimeType, old) => { w.D.next = { filename, mimeType, old }; w.run(`new (fushicho.metro.findByProps("CloudUpload").CloudUpload)(__test.discord.next).upload()`); return w.D.uploads.at(-1); };
 test("auto-spoiler-attachments: every file you send is a spoiler", async () => {
   const w = await world("auto-spoiler-attachments");
-  assert.equal(upload(w, "a.png", "image/png"), "SPOILER_a.png");
-  assert.equal(upload(w, "SPOILER_a.png", "image/png"), "SPOILER_a.png");
-  assert.equal(upload(w, "a.txt", "text/plain"), "SPOILER_a.txt");
+  const sent = (name, type, old) => { upload(w, name, type, old); return plain(w.D.uploaded); };
+  assert.deepEqual(sent("a.png", "image/png"), { filename: "a.png", spoiler: true });
+  assert.deepEqual(sent("a.txt", "text/plain"), { filename: "a.txt", spoiler: true });
+  assert.deepEqual(sent("a.png", "image/png", true), { filename: "SPOILER_a.png" }, "a Discord without that switch goes by the name");
+  assert.deepEqual(sent("SPOILER_a.png", "image/png", true), { filename: "SPOILER_a.png" });
 });
 
 test("channel-locker: nothing goes out in a locked channel", async () => {
