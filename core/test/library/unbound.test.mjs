@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { discordWorld, textOf } from "../helpers/discord.mjs";
+import { IDS } from "../helpers/bundle.mjs";
+import { collectElements, mount } from "../helpers/harness.mjs";
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const world = (name, settings, o) => discordWorld({ library: "unbound-" + name, settings, ...o });
@@ -583,4 +585,65 @@ test("uwuifier: a silent message stays silent", async () => {
   const w = await world("uwuifier", { on: true, faces: false, stutter: false });
   assert.equal(await w.send("@silent hello"), "@silent hewwo");
   assert.equal(await w.send("really @silent"), "weawwy @siwent", "only at the start it means something");
+});
+
+/** Changes a setting on the plugin's page in the app: the first element of that type and title. */
+function changeSetting(w, id, type, title, value) {
+  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`).FUSHICHO_SETTINGS.screen.getComponent();
+  const { tree } = mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: "plugin:" + id } } }), w.T);
+  const e = collectElements(tree).find((x) => x.type === type && [x.props.title, x.props.label].includes(title));
+  assert.ok(e, "no setting " + title);
+  e.props.onChange(value);
+}
+
+test("client-side-block: messages in the open chat go at once, however somebody is hidden", async () => {
+  const open = async (settings, block) => {
+    const w = await world("client-side-block", settings);
+    if (block) block(w.D);
+    w.message({ id: "500", author: "200" });
+    w.message({ id: "501", author: "300", type: 19, messageReference: { type: 0, message_id: "500" } });
+    w.message({ id: "502", author: "300" });
+    w.openChat();
+    return w;
+  };
+  const shown = (w) => Object.keys(w.chat.rows);
+  const w = await open({});
+  assert.deepEqual(shown(w), ["500", "501", "502"]);
+  await w.menu(w.D.messages["500"]);
+  await w.press("Hide this person");
+  await w.answer(true);
+  assert.deepEqual(shown(w), ["502"], "hidden in the menu");
+  const event = await open({ replies: false });
+  event.D.blocked["200"] = true;
+  await event.dispatch({ type: "RELATIONSHIP_ADD", relationship: { id: "200", type: 2 } });
+  await event.pass(1000);
+  assert.deepEqual(shown(event), ["501", "502"], "blocked on Discord");
+  const typed = await open({});
+  changeSetting(typed, "unbound-client-side-block", "DTextInput", "Hidden people", "200");
+  await typed.pass(1000);
+  assert.deepEqual(shown(typed), ["502"], "typed in the settings");
+  const later = await open({ users: "" });
+  later.stop();
+  later.D.ignored["200"] = true;
+  later.fushicho.plugins.start("unbound-client-side-block");
+  await later.pass(1000);
+  assert.deepEqual(shown(later), ["502"], "turned on with the chat open");
+});
+
+test("clean-channel-names: lists show it at once when it starts, stops or gets another setting", async () => {
+  const w = await world("clean-channel-names");
+  const told = () => (w.D.emitted || []).filter((n) => n === "ChannelStore").length;
+  await w.pass(1000);
+  let n = told();
+  changeSetting(w, "unbound-clean-channel-names", "TableRadioGroup", "Capital letters", "words");
+  await w.pass(1000);
+  assert.ok(told() > n, "setting");
+  n = told();
+  w.stop();
+  await w.pass(1000);
+  assert.ok(told() > n, "stop");
+  n = told();
+  w.fushicho.plugins.start("unbound-clean-channel-names");
+  await w.pass(1000);
+  assert.ok(told() > n, "start");
 });
