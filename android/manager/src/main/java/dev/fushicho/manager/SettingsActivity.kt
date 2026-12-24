@@ -502,6 +502,8 @@ class SettingsActivity : ScreenActivity() {
                         "install either way.\n\n")
                 }
             }
+            if (Pending.load(this@SettingsActivity) != null) append("The patched Discord that is waiting to be installed is " +
+                "signed with the current key, so it is deleted. Patch again after restoring.\n\n")
             append("A patched Discord can only be updated with the key it was signed with. Restoring deletes the current " +
                 "key from the manager; if you might need it again, cancel and back it up first.")
         }
@@ -513,7 +515,11 @@ class SettingsActivity : ScreenActivity() {
         Io.executor.execute {
             val result = runCatching {
                 if (State.busy) throw IOException("The manager is working. Try again when it has finished.")
-                SigningKey.replace(Workspace(app).signingKeystore, key).certificateSha256()
+                val work = Workspace(app)
+                SigningKey.replace(work.signingKeystore, key)
+                // Patched with the old key and not installed yet: no longer fits (see ReadyApks.sameKey).
+                Pending.clear(app)
+                work.out.deleteRecursively()
             }
             onUi {
                 result.fold({ toast("Signing key restored") }, { toast("Restoring the key failed: ${it.message ?: it.javaClass.simpleName}") })

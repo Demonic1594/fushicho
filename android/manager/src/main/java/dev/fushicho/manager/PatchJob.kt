@@ -47,6 +47,8 @@ data class PatchResult(
     val outputs: List<File>,
     val needsUninstall: Boolean,
     val signerConfirmed: Boolean,
+    /** SHA-256 of the certificate the outputs are signed with ([SigningKey.certificateSha256]). */
+    val keySha256: String,
     /** Keep the outputs after a successful install ([PatchJob.keepInstalledApks]). */
     val keepApks: Boolean = false,
 )
@@ -353,7 +355,7 @@ class PatchJob(
         work.reset(work.input)
         work.reset(work.picked)
         log("Patched: " + outputs.joinToString { it.name })
-        return PatchResult(pkg, outputs, plan.needsUninstall, confirmed, options.keepApks)
+        return PatchResult(pkg, outputs, plan.needsUninstall, confirmed, key.certificateSha256(), options.keepApks)
     }
 
     /** The loader APK bundled in this manager, copied out of the assets. */
