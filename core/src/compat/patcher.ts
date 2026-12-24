@@ -1,4 +1,5 @@
 import type { Patcher, Unpatch } from "../patcher";
+import { behindLazy } from "./eager";
 import { isSuspense, type CallbackGuard } from "./guard";
 
 /**
@@ -88,8 +89,11 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
     holder.unpatch = unpatch;
     return unpatch;
   }
+  // A lazy finder's proxy is patched on the module it stands for, so every
+  // patch on that module shares one hook and is undone in any order.
   return {
-    before: function (name, parent, cb, oneTime) {
+    before: function (name, given, cb, oneTime) {
+      const parent = behindLazy(given);
       check(name, parent, cb);
       const holder: Holder = { unpatch: null, done: false, logged: false };
       return counted(holder, base.before(parent, name, function (this: any, args: any[]) {
@@ -108,7 +112,8 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
         }
       }));
     },
-    after: function (name, parent, cb, oneTime) {
+    after: function (name, given, cb, oneTime) {
+      const parent = behindLazy(given);
       check(name, parent, cb);
       const holder: Holder = { unpatch: null, done: false, logged: false };
       return counted(holder, base.after(parent, name, function (this: any, args: any[], result: any) {
@@ -126,7 +131,8 @@ export function createVdPatcher(base: Patcher, guard: CallbackGuard): VdPatcher 
         }
       }));
     },
-    instead: function (name, parent, cb, oneTime) {
+    instead: function (name, given, cb, oneTime) {
+      const parent = behindLazy(given);
       check(name, parent, cb);
       const holder: Holder = { unpatch: null, done: false, logged: false };
       return counted(holder, base.instead(parent, name, function (this: any, args: any[], original: (a: any[]) => any) {

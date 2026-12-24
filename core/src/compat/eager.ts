@@ -112,7 +112,31 @@ const SAVE_MAX_TICKS = 20;
 // Summary lines after the first one, at most (only bursts that walked or initialised modules).
 const MAX_LATER_SUMMARIES = 3;
 
-const LAZY_TARGET = typeof Symbol === "function" ? Symbol("fushicho.vendetta.lazyTarget") : "__fushichoLazyTarget";
+/** What each lazy finder's proxy stands for (looked up when asked). */
+const lazyTargets = new WeakMap<object, () => any>();
+
+/**
+ * A target for a Proxy that stands for a function: it can be called and made
+ * with `new`. A bound function, as every other kind has a non-configurable
+ * `prototype` in Hermes (arrow functions too). What it still has of those there
+ * (`caller`, `arguments`) is `fixed`: a Proxy's traps must report them, or
+ * Object.keys and a spread of the Proxy throw.
+ */
+export function callableTarget(): { target: any; fixed: PropertyKey[] } {
+  const target: any = function () {}.bind(null);
+  const fixed = Reflect.ownKeys(target).filter(function (k) { return !Reflect.getOwnPropertyDescriptor(target, k)!.configurable; });
+  return { target: target, fixed: fixed };
+}
+export function withFixed(keys: Array<string | symbol>, fixed: PropertyKey[]): Array<string | symbol> {
+  return keys.concat(fixed.filter(function (k) { return keys.indexOf(k as string) === -1; }) as string[]);
+}
+
+/** The module behind a lazy finder's proxy when this Discord has it; any other value as it is. */
+export function behindLazy(value: any): any {
+  const target = typeof value === "function" ? lazyTargets.get(value) : undefined;
+  const real = target ? target() : undefined;
+  return real != null ? real : value;
+}
 
 // What we know of the module at a position.
 const UNSEEN = 0;
@@ -602,7 +626,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       used.add(key);
       const c: any = cache.keys[key];
       if (typeof c.none === "number") {
-        if (ids.length <= c.none) {
+        if (ids.length <= c.none && !lateMatch(filter, null)) {
           stats.cacheHits++;
           noteMiss(key, filter, "remembered from an earlier start");
           return timed(t0, undefined);
@@ -647,6 +671,20 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
   }
 
   // ---- modules that failed to load early: not loaded again in later starts
+  /**
+   * True when one of them matches after all: Discord loaded it since, which a
+   * remembered miss or list (without `known`'s ids) can't know.
+   */
+  function lateMatch(filter: VdFilter, known: CacheId[] | null): boolean {
+    const list = cache.broken;
+    if (!list) return false;
+    for (let k = 0; k < list.length; k++) {
+      const i = position.get(list[k]);
+      if (i === undefined || !defined.initialised(list[k]) || (known && known.indexOf(list[k]) !== -1)) continue;
+      if (prepare(i, false) && testAt(filter, i) !== NOTHING) return true;
+    }
+    return false;
+  }
   function noteBroken(id: unknown): void {
     if (!isId(id)) return;
     const list = cache.broken || (cache.broken = []);
@@ -709,7 +747,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
           }
           out.push(hit);
         }
-        if (!stale) {
+        if (!stale && !lateMatch(filter, c.ids)) {
           stats.cacheHits++;
           return timed(t0, out);
         }
@@ -747,18 +785,16 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       }
       return t;
     }
-    // An arrow function as the proxy's target: callable, and it has no
-    // non-configurable own properties that would constrain the traps.
-    return new Proxy(() => {}, {
-      get: function (_t, p) {
-        if (p === LAZY_TARGET) return target();
-        return Reflect.get(need(), p);
-      },
+    const callable = callableTarget();
+    const fixed = callable.fixed;
+    const proxy: any = new Proxy(callable.target, {
+      get: function (_t, p) { return Reflect.get(need(), p); },
       set: function (_t, p, v) { return Reflect.set(need(), p, v); },
-      has: function (_t, p) { return Reflect.has(need(), p); },
+      has: function (_t, p) { return Reflect.has(need(), p) || fixed.indexOf(p) !== -1; },
       deleteProperty: function (_t, p) { return Reflect.deleteProperty(need(), p); },
-      ownKeys: function () { return Reflect.ownKeys(need()); },
-      getOwnPropertyDescriptor: function (_t, p) {
+      ownKeys: function () { return withFixed(Reflect.ownKeys(need()), fixed); },
+      getOwnPropertyDescriptor: function (t, p) {
+        if (fixed.indexOf(p) !== -1) return Reflect.getOwnPropertyDescriptor(t, p);
         const d = Reflect.getOwnPropertyDescriptor(need(), p);
         if (d) d.configurable = true;
         return d;
@@ -766,7 +802,10 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       defineProperty: function (_t, p, d) { return Reflect.defineProperty(need(), p, d); },
       getPrototypeOf: function () { return Reflect.getPrototypeOf(need()); },
       apply: function (_t, self, args) { return Reflect.apply(need(), self, args); },
+      construct: function (_t, args, newTarget) { return Reflect.construct(need(), args, newTarget === proxy ? need() : newTarget); },
     });
+    lazyTargets.set(proxy, target);
+    return proxy;
   }
 
   // ---- asset modules (compat/ui.ts): loaded one by one until a name shows up

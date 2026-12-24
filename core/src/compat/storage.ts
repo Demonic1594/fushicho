@@ -108,6 +108,9 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
   const root = target != null && typeof target === "object" ? target : {};
   const emitter = createEmitter(log);
   const proxies = new WeakMap<object, any>();
+  // Our own proxies: a list a plugin made from them (list.filter(...)) and
+  // stored holds them as they are, and they are not wrapped once more.
+  const ours = new WeakSet<object>();
 
   function report(event: EmitterEvent, path: string[], value: any, same: boolean): void {
     const before = unchanged;
@@ -120,6 +123,7 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
   }
 
   function wrap(obj: any, path: string[]): any {
+    if (ours.has(obj)) return obj;
     const known = proxies.get(obj);
     if (known) return known;
     const p = new Proxy(obj, {
@@ -148,11 +152,13 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
         const had = typeof prop !== "string" || hasOwn(t, prop);
         const old = (t as any)[prop as any];
         const ok = delete (t as any)[prop as any];
-        if (ok) report("DEL", path.concat(String(prop)), old, !had);
+        // A deleted object is named by its proxy, the one plugins hold (useProxy compares it).
+        if (ok) report("DEL", path.concat(String(prop)), old !== null && typeof old === "object" && proxies.get(old) || old, !had);
         return ok;
       },
     });
     proxies.set(obj, p);
+    ours.add(p);
     return p;
   }
 
@@ -184,6 +190,28 @@ const SAVE_QUIET_MS = 400;
 const SAVE_MAX_WAIT_MS = 2000;
 const SAVE_LONGEST_WAIT_MS = 10000;
 
+// How often each file was written or deleted, whichever backend did it: what a
+// backend last saw in a file holds only while this hasn't moved on.
+const changes = new WeakMap<FileIo, Map<string, { count: number }>>();
+function changesOf(io: FileIo, path: string): { count: number } {
+  let files = changes.get(io);
+  if (!files) {
+    files = new Map();
+    changes.set(io, files);
+  }
+  let c = files.get(path);
+  if (!c) {
+    c = { count: 0 };
+    files.set(path, c);
+  }
+  return c;
+}
+
+/** Someone deleted the file: no backend may skip its next write as "already in the file". */
+export function noteDeleted(io: FileIo, path: string): void {
+  changesOf(io, path).count++;
+}
+
 /**
  * A backend over one JSON file (home-relative path). `get` reads and parses
  * it ({} when missing); a file that isn't valid JSON is kept as `.corrupt`
@@ -193,11 +221,13 @@ const SAVE_LONGEST_WAIT_MS = 10000;
  * the file already holds exactly that text.
  */
 export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: () => any): Backend {
-  let inFile: string | null = null; // the file's text as read or last written
+  const file = changesOf(io, path);
+  let inFile: string | null = null; // the file's text as read or last written, when `file.count` was `seenAt`
+  let seenAt = -1;
   let unread = false; // the last read failed: what the file holds isn't known
-  let writes = 0;
   return {
     get: function () {
+      const at = file.count;
       return io.read(path).then(function (text) {
         unread = false;
         if (text == null || text === "") return fallback ? fallback() : {};
@@ -205,6 +235,7 @@ export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: ()
           const data = JSON.parse(text);
           if (data !== null && typeof data === "object") {
             inFile = text;
+            seenAt = at;
             return data;
           }
         } catch (_) {
@@ -229,12 +260,16 @@ export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: ()
         return Promise.resolve(false);
       }
       const next = text === undefined ? "{}" : text;
-      if (next === inFile) return Promise.resolve(true);
+      if (next === inFile && seenAt === file.count) return Promise.resolve(true);
       inFile = null; // unknown until the write is done
-      const mine = ++writes;
+      const mine = ++file.count;
       return Promise.resolve(io.write(path, next)).then(function (r) {
-        // An older write that ends while a newer one is under way says nothing about the file.
-        if (mine === writes) inFile = next;
+        // An older write that ends while a newer one is under way says nothing about the file,
+        // and neither does one that failed.
+        if (mine === file.count && r !== false) {
+          inFile = next;
+          seenAt = mine;
+        }
         return r;
       });
     },
@@ -243,13 +278,18 @@ export function fileBackend(io: FileIo, path: string, log: Logger, fallback?: ()
 
 export interface StoredProxy {
   proxy: any;
+  /** Saves now what is waiting (or failed to save last time); resolves once no save is under way. */
   flush(): Promise<unknown>;
   /** Drops a pending save and stops saving for good (uninstall: the file is about to be deleted). */
   close(): void;
 }
 
-/** Loads a backend's data into a storage proxy that saves itself after changes (debounced, see SAVE_QUIET_MS). */
-export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy> {
+/**
+ * Loads a backend's data into a storage proxy that saves itself after changes
+ * (debounced, see SAVE_QUIET_MS). While it has something unsaved it is in
+ * `waiting`, so its owner can save every such storage at once.
+ */
+export function loadStorage(backend: Backend, log: Logger, waiting?: Set<StoredProxy>): Promise<StoredProxy> {
   return Promise.resolve(backend.get()).then(function (data) {
     const made = createProxy(data && typeof data === "object" ? data : {}, log);
     let timer: (() => void) | null = null;
@@ -258,6 +298,8 @@ export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy>
     let lastCost = 0; // ms the last save took on the JS thread
     let waited = 0; // ms since the first unsaved change (in timer steps)
     let changedSinceArm = false;
+    let unsaved = false; // the last save failed: flush() and the next change try again
+    let saving: Promise<unknown> = Promise.resolve();
     function quietMs(): number {
       return Math.min(SAVE_LONGEST_WAIT_MS, Math.max(SAVE_QUIET_MS, lastCost * 10));
     }
@@ -272,14 +314,26 @@ export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy>
         timer = null;
       }
       if (closed) return Promise.resolve();
+      unsaved = false;
+      if (waiting) waiting.delete(stored);
+      const failed = function () {
+        if (closed) return;
+        unsaved = true;
+        if (waiting) waiting.add(stored);
+      };
       const t0 = clock();
       try {
         const r = backend.set(made.proxy);
         lastCost = clock() - t0;
-        return Promise.resolve(r).then(undefined, function (e) {
+        saving = Promise.resolve(r).then(function (ok) {
+          if (ok === false) failed();
+        }, function (e) {
+          failed();
           log.warn("vendetta: saving storage failed:", e);
         });
+        return saving;
       } catch (e) {
+        failed();
         log.warn("vendetta: saving storage failed:", e);
         return Promise.resolve();
       }
@@ -304,22 +358,26 @@ export function loadStorage(backend: Backend, log: Logger): Promise<StoredProxy>
       if (pending) return;
       pending = true;
       waited = 0;
+      if (waiting) waiting.add(stored);
       arm(quietMs());
     };
     made.emitter.on("SET", changed);
     made.emitter.on("DEL", changed);
-    return {
+    const stored: StoredProxy = {
       proxy: made.proxy,
-      flush: function () { return pending ? save() : Promise.resolve(); },
+      flush: function () { return pending || unsaved ? save() : saving; },
       close: function () {
         closed = true;
         pending = false;
+        unsaved = false;
+        if (waiting) waiting.delete(stored);
         if (timer) {
           timer();
           timer = null;
         }
       },
     };
+    return stored;
   });
 }
 

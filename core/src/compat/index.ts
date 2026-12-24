@@ -11,7 +11,7 @@ import { createCommon } from "./common";
 import { createBunny } from "./bunny";
 import { createEager, vdFilters } from "./eager";
 import {
-  checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, PLUGIN_ID_PREFIX, STORAGE_DIR, versionOf,
+  checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, normalizeSource, PLUGIN_ID_PREFIX, slugFor, STORAGE_DIR, versionOf,
   type Candidate, type FetchText, type VdMeta,
 } from "./install";
 import { createGuard, currentRun, sharedGuard, type PluginRun, type RunHealth } from "./guard";
@@ -20,14 +20,14 @@ import { createPluginRequests } from "./requests";
 import { createVdScreens } from "./screens";
 import { createStartGuard } from "./startGuard";
 import {
-  awaitSyncWrapper, createProxy, fileBackend, loadStorage, makeUseProxy, safeName, wrapSync,
+  awaitSyncWrapper, createProxy, fileBackend, loadStorage, makeUseProxy, noteDeleted, safeName, wrapSync,
   type Backend, type FileIo, type StoredProxy,
 } from "./storage";
 import { getDebugInfo, installLoaderGlobals, makeIdentity, makeLoaderConfig, makeReadOnlyMap, makeSettings, readSysColors } from "./shared";
 import { createFallbacks } from "./fallbacks";
 import { createTypographyGuard } from "./typography";
 import { createUi } from "./ui";
-import { createCustomPages, CUSTOM_PAGE_ROUTE } from "./pages";
+import { createCustomPages, CUSTOM_PAGE_ROUTE, isComponent } from "./pages";
 import { findInReactTree, findInTree, makeConstants, safeFetch, unfreeze, without } from "./utils";
 
 /**
@@ -98,14 +98,16 @@ interface Defined {
 }
 
 /**
- * The manifest a plugin (and `plugins.plugins`) sees: its own, with `hash`
- * filled in from the installed code's SHA-256 when the manifest has none, as
- * plugins read `manifest.hash` for a "Build: …" line or to spot updates.
+ * The manifest a plugin (and `plugins.plugins`) sees: a copy of its own (some
+ * plugins rename themselves in it, and Fushicho's own questions must still
+ * name them as installed), with `hash` filled in from the installed code's
+ * SHA-256 when the manifest has none, as plugins read `manifest.hash` for a
+ * "Build: …" line or to spot updates.
  */
 function manifestOf(d: Defined): any {
   if (d.shown) return d.shown;
-  const m: any = d.meta.manifest;
-  const shown = m && m.hash ? m : Object.assign({}, m, { hash: m.hash || d.meta.hash });
+  const shown: any = JSON.parse(JSON.stringify(d.meta.manifest));
+  if (!shown.hash) shown.hash = d.meta.hash;
   d.shown = shown;
   return shown;
 }
@@ -140,6 +142,8 @@ export interface VdUpdate {
   oldSize: number;
   newSize: number;
   source: string;
+  /** What the new code uses (uses.ts), for the question before it is installed. */
+  uses: string[];
 }
 
 export function createCompat(deps: CompatDeps) {
@@ -158,6 +162,11 @@ export function createCompat(deps: CompatDeps) {
       return bridge.call("fs.write", path, text);
     },
   };
+
+  function deleteFile(path: string): Promise<unknown> {
+    noteDeleted(io, path);
+    return bridge.call("fs.delete", path);
+  }
 
   // Forced module loading (eager.ts) happens only while a Vendetta plugin is
   // starting or running and the user's switch is on: never at boot, never for
@@ -251,6 +260,7 @@ export function createCompat(deps: CompatDeps) {
   const sessionInstalls = new Map<string, Candidate>(); // installed or updated since start (file written)
   const pendingUpdates = new Map<string, Candidate>();
   const removedIds = new Set<string>();
+  const removing = new Set<string>(); // an uninstall is under way
 
   // ------------------------------------------------------------ shared vendetta object
   const f = vdFilters;
@@ -286,20 +296,50 @@ export function createCompat(deps: CompatDeps) {
     common: commonParts.common,
   });
 
+  // Every storage of a plugin's with a change not saved yet (flushAll).
+  const unsavedStorages = new Set<StoredProxy>();
+
+  /**
+   * The file of the MMKV store `name`. In Vendetta a plugin's storage is the
+   * store named after its id (its URL), and plugins that copy settings between
+   * phones read and write it that way: here that is the plugin's storage file.
+   */
+  function storeFile(name: unknown): string {
+    if (typeof name === "string" && name.charAt(name.length - 1) === "/") {
+      try {
+        if (normalizeSource(name) === name) return STORAGE_DIR + slugFor(name) + ".json";
+      } catch (_) {
+        /* not a plugin's URL */
+      }
+    }
+    return "vendetta/mmkv/" + safeName(name) + ".json";
+  }
+  function mmkvBackend(name: string): Backend {
+    const backend = fileBackend(io, storeFile(name), log);
+    return {
+      get: function () {
+        // A running plugin's changes may still wait to be saved.
+        const d = bySource(name);
+        return d && d.storage && !d.removed ? d.storage.flush().then(backend.get) : backend.get();
+      },
+      set: backend.set,
+    };
+  }
+
   const useProxy = makeUseProxy(commonParts.React);
   const storageApi = Object.freeze({
     createProxy: function (target?: any) { return createProxy(target, log); },
     useProxy: useProxy,
     createStorage: function (backend: Backend) {
       if (!backend || typeof backend.get !== "function" || typeof backend.set !== "function") return Promise.reject(new TypeError("createStorage needs a backend with get() and set()"));
-      return loadStorage(backend, log).then(function (s) { return s.proxy; });
+      return loadStorage(backend, log, unsavedStorages).then(function (s) { return s.proxy; });
     },
     wrapSync: wrapSync,
     awaitSyncWrapper: awaitSyncWrapper,
-    createMMKVBackend: function (name: string) { return fileBackend(io, "vendetta/mmkv/" + safeName(name) + ".json", log); },
+    createMMKVBackend: mmkvBackend,
     purgeStorage: function (name: string) {
       if (!bridge.available) return Promise.resolve();
-      return bridge.call("fs.delete", "vendetta/mmkv/" + safeName(name) + ".json").then(function () {});
+      return deleteFile(storeFile(name)).then(function () {});
     },
     createFileBackend: function (path: string) { return fileBackend(io, "vendetta/files/" + safeName(path), log); },
   });
@@ -373,7 +413,7 @@ export function createCompat(deps: CompatDeps) {
       out[d.meta.source] = { id: d.meta.source, manifest: manifestOf(d), enabled: !!(info && info.enabled), update: false, js: "" };
     });
     sessionInstalls.forEach(function (c) {
-      if (!out[c.source]) out[c.source] = { id: c.source, manifest: c.manifest, enabled: !newOff.has(c.id), update: false, js: "" };
+      if (!out[c.source]) out[c.source] = { id: c.source, manifest: JSON.parse(JSON.stringify(c.manifest)), enabled: !newOff.has(c.id), update: false, js: "" };
     });
     return out;
   }
@@ -412,8 +452,8 @@ export function createCompat(deps: CompatDeps) {
     log: log,
   });
   /** `vendetta.plugins` for one plugin: its own name is in the questions. */
-  function pluginsApiFor(asker: string): any {
-    return Object.freeze(Object.assign({}, pluginsApi, requestsFor(asker)));
+  function pluginsApiFor(id: string, asker: string): any {
+    return Object.freeze(Object.assign({}, pluginsApi, requestsFor(id, asker)));
   }
 
   function rejectThemes() { return Promise.reject(new Error("Themes aren't supported by Fushicho.")); }
@@ -442,7 +482,7 @@ export function createCompat(deps: CompatDeps) {
       connectToDebugger: function () { log.warn("vendetta: connectToDebugger isn't supported by Fushicho"); },
     }),
     ui: uiParts.ui,
-    plugins: pluginsApiFor("A script"),
+    plugins: pluginsApiFor("", "A script"),
     themes: Object.freeze({
       themes: themesMap.proxy,
       fetchTheme: rejectThemes, installTheme: rejectThemes, selectTheme: rejectThemes, removeTheme: rejectThemes, updateThemes: rejectThemes,
@@ -520,7 +560,8 @@ export function createCompat(deps: CompatDeps) {
     const o: any = {};
     Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
     o.patcher = Object.freeze(createVdPatcher(api.patcher, run));
-    o.plugins = pluginsApiFor(d.meta.manifest.name);
+    o.ui = guardedUi(run);
+    o.plugins = pluginsApiFor(d.meta.id, d.meta.manifest.name);
     o.commands = Object.freeze(guardedCommands(createCommands(eager, api.patcher, plog, uiParts.showToast), run));
     o.plugin = Object.freeze({ id: d.meta.source, manifest: manifestOf(d), storage: storage });
     o.logger = Object.freeze({
@@ -529,6 +570,41 @@ export function createCompat(deps: CompatDeps) {
     });
     vendettaOf.set(run, o);
     return Object.freeze(o);
+  }
+
+  /**
+   * `ui` for one plugin: what its alert buttons do runs as its code, and a
+   * throw is counted for it. Discord calls them from a tap, where an error
+   * nobody catches can close the app.
+   */
+  function guardedUi(run: PluginRun): any {
+    const alerts = uiParts.ui.alerts;
+    const contain = function (options: any, names: string[]): any {
+      if (options === null || typeof options !== "object") return options;
+      const out: any = Object.assign({}, options);
+      names.forEach(function (name) {
+        const f = options[name];
+        if (typeof f !== "function") return;
+        let logged = false;
+        out[name] = function (this: any) {
+          const self = this;
+          const args = arguments;
+          try {
+            return run.call(function () { return f.apply(self, args); });
+          } catch (e) {
+            run.failed(e, "alert button (" + name + ")", !logged);
+            logged = true;
+            return undefined;
+          }
+        };
+      });
+      return out;
+    };
+    return Object.assign({}, uiParts.ui, {
+      alerts: Object.assign({}, alerts, {
+        showConfirmationAlert: function (options: any) { return alerts.showConfirmationAlert(contain(options, ["onConfirm", "onConfirmSecondary", "onCancel"])); },
+      }),
+    });
   }
 
   // A command's execute runs as the plugin's code; a throw is counted for it.
@@ -621,6 +697,7 @@ export function createCompat(deps: CompatDeps) {
 
   function callUnload(d: Defined, stopping: boolean): void {
     const inst = d.instance;
+    const run = d.run; // an async onUnload may fail after the next start
     d.instance = null;
     if (!inst || typeof inst.onUnload !== "function") return;
     const name = d.meta.manifest.name;
@@ -628,11 +705,11 @@ export function createCompat(deps: CompatDeps) {
     const failed = function (e: unknown) {
       const message = "its onUnload failed (Fushicho undid its patches anyway): " + describe(e);
       log.error("vendetta plugin " + name + ": onUnload failed; its patches, commands and tracked subscriptions are undone anyway:", e);
-      if (d.run) d.run.setFailed(message);
+      if (run) run.setFailed(message);
       if (stopping) later(function () { showError(id, message); }, 0);
     };
     try {
-      const r = d.run ? d.run.call(function () { return inst.onUnload(); }) : inst.onUnload();
+      const r = run ? run.call(function () { return inst.onUnload(); }) : inst.onUnload();
       if (r && typeof r.then === "function") r.then(undefined, failed);
     } catch (e) {
       failed(e);
@@ -666,20 +743,13 @@ export function createCompat(deps: CompatDeps) {
 
   // Saves wait for a quiet moment (storage.ts), up to seconds for a big
   // storage; when Discord goes to the background (it may be closed from
-  // there) every pending save and the module cache are written at once.
+  // there) or is about to reload, every pending save (also of storages plugins
+  // made themselves) and the module cache are written at once.
   // Listened for from the first Vendetta plugin start on, never at boot.
   let appStateHooked = false;
   function flushAll(): void {
-    defs.forEach(function (d) {
-      const s = d.storage;
-      if (s && !d.removed) {
-        try {
-          s.flush();
-        } catch (e) {
-          log.warn("vendetta: saving " + d.meta.manifest.name + "'s storage failed:", e);
-        }
-      }
-    });
+    // A copy: saving takes a storage out of the set (or puts it back when it fails).
+    Array.from(unsavedStorages).forEach(function (s) { s.flush(); });
     try {
       eager.flushCache();
     } catch (_) {
@@ -705,7 +775,10 @@ export function createCompat(deps: CompatDeps) {
   let turn: Promise<unknown> = Promise.resolve();
 
   function startPlugin(d: Defined, api: any): Promise<void> {
-    if (d.removed) return Promise.reject(new Error("uninstalled; reload Discord to remove it from the list"));
+    if (d.removed) {
+      return Promise.reject(new Error(sessionInstalls.has(d.meta.id) ? "installed again; it starts after you reload Discord"
+        : "uninstalled; reload Discord to remove it from the list"));
+    }
     let stopped = false;
     const id = d.meta.id;
     const run = guard.createRun(id, d.meta.manifest.name);
@@ -721,7 +794,7 @@ export function createCompat(deps: CompatDeps) {
       pluginChanged(d);
     });
     const p = runPlugin(d, api, run, function () { return stopped; }).then(undefined, function (e: unknown) {
-      active.delete(id);
+      if (d.run === run) active.delete(id);
       throw e;
     });
     starting.add(p);
@@ -733,13 +806,18 @@ export function createCompat(deps: CompatDeps) {
   function runPlugin(d: Defined, api: any, run: PluginRun, isStopped: () => boolean): Promise<void> {
     const id = d.meta.id;
     const name = d.meta.manifest.name;
+    // Its storage from an earlier start: saved, then closed, so code left over
+    // from that start can't write what it still holds over the new start's.
+    const old = d.storage;
+    d.storage = null;
+    const oldSaved = old ? old.flush().then(function () { old.close(); }) : Promise.resolve();
     return Promise.all([
       eager.ready(),
-      loadStorage(fileBackend(io, STORAGE_DIR + d.meta.slug + ".json", log), log),
+      oldSaved.then(function () { return loadStorage(fileBackend(io, STORAGE_DIR + d.meta.slug + ".json", log), log, unsavedStorages); }),
       startGuard.load(),
     ]).then(function (results) {
-      d.storage = results[1];
       if (isStopped()) return undefined;
+      d.storage = results[1];
       const blamed = startGuard.blamed(id);
       if (blamed) {
         later(function () { turnOff(id, blamed); }, 0);
@@ -759,9 +837,12 @@ export function createCompat(deps: CompatDeps) {
       turn = mine.then(undefined, function () {});
       return mine.then(function (box) { return box ? box.loaded : undefined; });
     }).then(undefined, function (e: unknown) {
-      startGuard.end(id);
       run.setFailed(describe(e));
-      callUnload(d, false);
+      // Not when it was turned off and on meanwhile: the plugin is the new start's now.
+      if (d.run === run) {
+        startGuard.end(id);
+        callUnload(d, false);
+      }
       throw e;
     });
   }
@@ -789,7 +870,7 @@ export function createCompat(deps: CompatDeps) {
       throw failure("the plugin's code failed to run", e);
     }
     d.instance = instance;
-    if (typeof instance.onLoad !== "function" && typeof instance.settings !== "function") {
+    if (typeof instance.onLoad !== "function" && !isComponent(instance.settings)) {
       log.warn("vendetta plugin " + name + ": its code returned no onLoad and no settings, so it may do nothing");
     }
     defineSettings(d, api, instance);
@@ -857,7 +938,7 @@ export function createCompat(deps: CompatDeps) {
 
   function defineSettings(d: Defined, api: any, instance: any): void {
     const Settings = instance.settings;
-    if (typeof Settings !== "function") return;
+    if (!isComponent(Settings)) return;
     api.settings.define({
       title: d.meta.manifest.name,
       items: [{
@@ -886,6 +967,8 @@ export function createCompat(deps: CompatDeps) {
       startGuard.offIds().forEach(function (id) {
         const info = infos.filter(function (p) { return p.id === id; })[0];
         const note = startGuard.offNote(id);
+        // Off already: turning it on is the user trying again, not the start to skip.
+        if (info && !info.enabled && !info.running) startGuard.blamed(id);
         if (info && !info.enabled && !info.running && !info.error && note && deps.setPluginError) deps.setPluginError(id, note);
       });
     });
@@ -981,7 +1064,7 @@ export function createCompat(deps: CompatDeps) {
     return {
       id: meta.id, name: c.manifest.name, source: meta.source,
       oldVersion: versionOf(meta.manifest, meta.hash), newVersion: c.version,
-      oldHash: meta.hash, newHash: c.hash, oldSize: meta.size, newSize: c.size,
+      oldHash: meta.hash, newHash: c.hash, oldSize: meta.size, newSize: c.size, uses: c.uses,
     };
   }
 
@@ -1058,6 +1141,9 @@ export function createCompat(deps: CompatDeps) {
     const meta = currentMeta(id);
     if (!meta || removedIds.has(id)) return Promise.reject(new Error("No installed Vendetta plugin " + String(id)));
     return fetchCandidate(meta.source, fetchText).then(function (c) {
+      // Compared with what is installed now: it may have been updated or removed during the download.
+      const meta = currentMeta(id);
+      if (!meta || removedIds.has(id)) throw new Error("This plugin was uninstalled.");
       if (c.hash === meta.hash) {
         pendingUpdates.delete(id);
         return null;
@@ -1075,9 +1161,10 @@ export function createCompat(deps: CompatDeps) {
     if (expectedHash !== undefined && expectedHash !== c.hash) {
       return Promise.reject(new Error("A newer check found different code. Look at the update again before installing it."));
     }
-    if (removedIds.has(id)) return Promise.reject(new Error("This plugin was uninstalled."));
+    if (removedIds.has(id) || removing.has(id)) return Promise.reject(new Error("This plugin was uninstalled."));
     return writeFile(c.file, c.wrapper).then(function () {
-      pendingUpdates.delete(id);
+      // A check that ended during the write may have found a newer one.
+      if (pendingUpdates.get(id) === c) pendingUpdates.delete(id);
       sessionInstalls.set(id, c);
       log.info("vendetta: updated " + c.manifest.name + " to " + c.version + " (sha256 " + c.hash.slice(0, 12) + "…); it applies after a reload");
       return summaryOf(c, defs.has(id));
@@ -1088,7 +1175,10 @@ export function createCompat(deps: CompatDeps) {
     const meta = currentMeta(id);
     if (typeof id !== "string" || id.indexOf(PLUGIN_ID_PREFIX) !== 0 || !meta) return Promise.reject(new Error("No installed Vendetta plugin " + String(id)));
     if (!bridge.available) return Promise.reject(new Error("Fushicho can't delete files: the loader's bridge isn't available"));
+    if (removing.has(id)) return Promise.reject(new Error(meta.manifest.name + " is being uninstalled already."));
+    removing.add(id);
     const d = defs.get(id);
+    const wasRemoved = !!d && d.removed;
     if (d) {
       d.removed = true;
       // Nothing may write its storage file again (also not stop()'s last save): it is deleted next.
@@ -1101,10 +1191,14 @@ export function createCompat(deps: CompatDeps) {
     }
     // Exactly the plugin's file and its storage file (and the copy kept when that file was damaged).
     const storageFile = STORAGE_DIR + meta.slug + ".json";
-    return bridge.call("fs.delete", FILE_PREFIX + meta.slug + ".js").then(function () {
-      return bridge.call("fs.delete", storageFile);
+    return deleteFile(FILE_PREFIX + meta.slug + ".js").then(undefined, function (e: unknown) {
+      // Its file is still there: it stays installed, and can be started again.
+      if (d) d.removed = wasRemoved;
+      throw e;
     }).then(function () {
-      return bridge.call("fs.delete", storageFile + ".corrupt");
+      return deleteFile(storageFile).then(function () { return deleteFile(storageFile + ".corrupt"); }).then(undefined, function (e: unknown) {
+        log.warn("vendetta: " + meta.manifest.name + " is uninstalled, but its saved settings (" + storageFile + ") couldn't be deleted:", errorMessage(e));
+      });
     }).then(function () {
       removedIds.add(id);
       pendingUpdates.delete(id);
@@ -1113,7 +1207,11 @@ export function createCompat(deps: CompatDeps) {
       startGuard.forget(id);
       sourceChanged(meta.source);
       log.info("vendetta: uninstalled " + meta.manifest.name + " (" + id + ")");
+      removing.delete(id);
       return true;
+    }, function (e: unknown) {
+      removing.delete(id);
+      throw e;
     });
   }
 
@@ -1150,7 +1248,10 @@ export function createCompat(deps: CompatDeps) {
       health: health,
     },
     fetchText: fetchText,
-    reload: deps.reload,
+    reload: function () {
+      flushAll(); // the bridge does these writes before anything the reload asks of it
+      deps.reload();
+    },
     toast: function (t: string) { deps.toast(t); },
     log: log,
   });
@@ -1173,6 +1274,8 @@ export function createCompat(deps: CompatDeps) {
     /** Calls fn once no Vendetta plugin is starting, or after maxMs (index.ts: boot.ok). */
     afterStarts: afterStarts,
     flushCache: eager.flushCache,
+    /** Writes what plugins' storages still have waiting; for anything about to end this JavaScript run. */
+    flushStorage: flushAll,
     /** Logs one health line per Vendetta plugin (index.ts: when boot.ok is sent). */
     report: report,
   };

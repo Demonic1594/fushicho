@@ -1,7 +1,7 @@
 import type { Logger } from "../logger";
 import type { Candidate } from "./install";
 import type { VdPluginSummary, VdUpdate } from "./index";
-import { kib, WARNING } from "./screens";
+import { kib, usesText, WARNING } from "./screens";
 
 /**
  * vendetta.plugins.installPlugin, fetchPlugin and removePlugin: what plugin
@@ -17,7 +17,6 @@ import { kib, WARNING } from "./screens";
  */
 
 const REFUSALS = 3;
-const USES_SHOWN = 8;
 
 export interface RequestDeps {
   check(url: unknown): Promise<Candidate & { installed: boolean }>;
@@ -45,27 +44,22 @@ function installText(asker: string, c: Candidate): string {
   const parts = [asker + " wants to add this plugin."];
   if (c.manifest.description) parts.push(c.manifest.description);
   parts.push("By " + (authors || "unknown") + "\nFrom " + c.source + "\n" + kib(c.size) + " · version " + c.version);
-  // Every line but the last is a finding; the last says how they were found.
-  const found = c.uses.slice(0, -1);
-  if (found.length) {
-    const more = found.length - USES_SHOWN;
-    parts.push("What the code uses:\n" + found.slice(0, USES_SHOWN).map(function (l) { return "• " + l; }).join("\n") + (more > 0 ? "\n• and " + more + " more (see Add Vendetta plugin)" : ""));
-  }
   if (c.warnings.length) parts.push(c.warnings.join("\n"));
-  parts.push(WARNING);
+  parts.push(usesText("What the code uses", c.uses) + WARNING);
   return parts.join("\n\n");
 }
 
 export function createPluginRequests(deps: RequestDeps) {
   let turn: Promise<unknown> = Promise.resolve();
 
+  const refusals: Record<string, number> = Object.create(null); // in a row, by plugin id: a restarted plugin keeps its count
+
   /** The three calls for one plugin; `asker` is its name in the questions. */
-  return function forPlugin(asker: string): PluginRequests {
-    let refused = 0;
+  return function forPlugin(id: string, asker: string): PluginRequests {
 
     function whenAllowed(run: () => Promise<void>): Promise<void> {
       const mine = turn.then(function () {
-        if (refused >= REFUSALS) throw new Error("The user said no " + REFUSALS + " times; " + asker + " can ask again after Discord restarts.");
+        if (refusals[id] >= REFUSALS) throw new Error("The user said no " + REFUSALS + " times; " + asker + " can ask again after Discord restarts.");
         return run();
       });
       turn = mine.then(noop, noop);
@@ -84,14 +78,14 @@ export function createPluginRequests(deps: RequestDeps) {
         const yes = function () {
           if (answered) return;
           answered = true;
-          refused = 0;
+          refusals[id] = 0;
           resolve();
         };
         const refuse = function () {
           if (answered) return;
           answered = true;
-          refused++;
-          if (refused === REFUSALS) deps.log.warn("vendetta: " + asker + " asked to change plugins and was refused " + REFUSALS + " times in a row; its next requests are refused without a question");
+          refusals[id] = (refusals[id] || 0) + 1;
+          if (refusals[id] === REFUSALS) deps.log.warn("vendetta: " + asker + " asked to change plugins and was refused " + REFUSALS + " times in a row; its next requests are refused without a question");
           reject(new Error(no + ": you said no."));
         };
         Alert.alert(title, message, [
@@ -126,7 +120,7 @@ export function createPluginRequests(deps: RequestDeps) {
           if (!p) return add(source, false);
           return deps.checkUpdate(p.id).then(function (u) {
             if (!u) return undefined;
-            return ask("Update " + p.name + "?", asker + " wants to update it.\n\nVersion " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ")\nFrom " + u.source + "\n\n" + WARNING,
+            return ask("Update " + p.name + "?", asker + " wants to update it.\n\nVersion " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ")\nFrom " + u.source + "\n\n" + usesText("What the new code uses", u.uses) + WARNING,
               "Update", false, p.name + " was not updated").then(function () {
               return deps.update(p.id, u.newHash);
             }).then(function () {

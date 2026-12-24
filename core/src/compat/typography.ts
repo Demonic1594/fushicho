@@ -1,5 +1,6 @@
 import type { Logger } from "../logger";
 import { isCatchAll } from "../metro";
+import { callableTarget, withFixed } from "./eager";
 
 /**
  * Text styles and fonts that Vendetta-format plugins read when they load.
@@ -190,8 +191,9 @@ export function createTypographyGuard(log: Logger): TypographyGuard {
     const said: Record<string, true> = Object.create(null);
     let keysLogged = false;
     const fills: Record<string, any> = Object.create(null);
-    // An arrow function keeps a callable sheet callable and has no non-configurable own properties.
-    const view = new Proxy(typeof inner === "function" ? () => {} : {}, {
+    const callable = typeof inner === "function" ? callableTarget() : { target: {}, fixed: [] };
+    const fixed: PropertyKey[] = callable.fixed;
+    const view = new Proxy(callable.target, {
       apply: function (_t, self, args) { return Reflect.apply(inner, self, args); },
       get: function (_t, p) {
         const real = safeGet(inner, p);
@@ -211,9 +213,10 @@ export function createTypographyGuard(log: Logger): TypographyGuard {
         if (value !== undefined) fills[p] = value;
         return value;
       },
-      has: function (_t, p) { return Reflect.has(inner, p); },
-      ownKeys: function () { return Reflect.ownKeys(inner); },
-      getOwnPropertyDescriptor: function (_t, p) {
+      has: function (_t, p) { return Reflect.has(inner, p) || fixed.indexOf(p) !== -1; },
+      ownKeys: function () { return withFixed(Reflect.ownKeys(inner), fixed); },
+      getOwnPropertyDescriptor: function (t, p) {
+        if (fixed.indexOf(p) !== -1) return Reflect.getOwnPropertyDescriptor(t, p);
         const d = Reflect.getOwnPropertyDescriptor(inner, p);
         if (d) d.configurable = true;
         return d;
