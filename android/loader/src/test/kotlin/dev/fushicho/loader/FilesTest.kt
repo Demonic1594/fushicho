@@ -5,6 +5,7 @@ import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
 import dev.fushicho.loader.io.CounterFile
+import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.io.NativeStartGuard
 import dev.fushicho.loader.io.PlainCore
 import dev.fushicho.loader.logic.JsonValues
@@ -418,5 +419,16 @@ class FilesTest {
         assertEquals("res", target.readText())
         // Nothing to extract from any more: what is there is better than nothing.
         assertEquals(target.absolutePath, PlainCore(File(tmp.root, "gone.apk"), "assets/fushicho.js", target) { null }.verify())
+    }
+
+    @Test fun onlyFilesThatMustSurviveAPowerCutWaitForTheDisk() {
+        for (path in listOf("logs/core.log", "vendetta/start-guard.json", "vendetta/metro-cache.json")) assertFalse(path, HomeFs.needsSync(path))
+        for (path in listOf("config.json", "plugins/lib-a.js", "plugins/vd-b.js", "vendetta/storage/b.json", "vendetta/files/logs/x", "vendetta/mmkv/c.json", "crashes.json", "logs")) {
+            assertTrue(path, HomeFs.needsSync(path))
+        }
+        // The names are the core's own (core/src/compat): a rename there must show here.
+        val core = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "core/src/compat") }.first { it.isDirectory }
+        assertTrue(File(core, "startGuard.ts").readText().contains("START_GUARD_FILE = \"vendetta/start-guard.json\""))
+        assertTrue(File(core, "index.ts").readText().contains("METRO_CACHE_FILE = \"vendetta/metro-cache.json\""))
     }
 }

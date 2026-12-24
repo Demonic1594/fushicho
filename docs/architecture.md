@@ -214,7 +214,7 @@ Methods (all paths relative to `home`; reject absolute paths and `..`):
 |---|---|---|
 | `bridge.info` | – | `{ version: 1, loaderVersion }` |
 | `fs.read` | `path` | string, or null if missing |
-| `fs.write` | `path, text` | true (creates parent folders, atomic write) |
+| `fs.write` | `path, text` | true (creates parent folders, atomic write; on the disk before the answer, except `logs/`, `vendetta/start-guard.json` and `vendetta/metro-cache.json`, which only have to outlive Discord's process) |
 | `fs.delete` | `path` | true/false |
 | `fs.exists` | `path` | boolean |
 | `fs.list` | `dir` | array of names |
