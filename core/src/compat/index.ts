@@ -140,6 +140,8 @@ export interface VdUpdate {
   oldSize: number;
   newSize: number;
   source: string;
+  /** What the new code uses (uses.ts), for the question before it is installed. */
+  uses: string[];
 }
 
 export function createCompat(deps: CompatDeps) {
@@ -1023,7 +1025,7 @@ export function createCompat(deps: CompatDeps) {
     return {
       id: meta.id, name: c.manifest.name, source: meta.source,
       oldVersion: versionOf(meta.manifest, meta.hash), newVersion: c.version,
-      oldHash: meta.hash, newHash: c.hash, oldSize: meta.size, newSize: c.size,
+      oldHash: meta.hash, newHash: c.hash, oldSize: meta.size, newSize: c.size, uses: c.uses,
     };
   }
 

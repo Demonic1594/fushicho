@@ -461,3 +461,60 @@ test("common.i18n follows a language change, and a message that wasn't there yet
 });
 
 // ---------------------------------------------------------------- the install preview
+
+test("the preview names run-time code in its usual disguises", async () => {
+  const { scanUses } = await loadSrc("src/compat/uses.ts");
+  const found = (code) => (scanUses(code).find((l) => l.startsWith("Builds and runs code")) || "none");
+  assert.equal(found("(0,eval)(code)"), "Builds and runs code at run time (eval)");
+  assert.equal(found("(0, t.eval)(code)"), "Builds and runs code at run time (eval)");
+  assert.equal(found("window.eval(code);globalThis.eval(x)"), "Builds and runs code at run time (eval)");
+  assert.equal(found("const e=eval;e(code)"), "Builds and runs code at run time (eval)");
+  assert.equal(found(`Function("return this")()`), "Builds and runs code at run time (new Function)");
+  assert.equal(found("isFunction(x);function a(){};typeof x==='function';Function.prototype.call;model.eval(x);medieval(1)"), "none");
+});
+
+test("the preview names network calls that don't look like fetch(", async () => {
+  const { scanUses } = await loadSrc("src/compat/uses.ts");
+  const found = (code) => (scanUses(code).find((l) => l.startsWith("Makes its own network")) || "none");
+  for (const code of ["window.fetch?.(u)", "fetch.call(null,u)", "globalThis['fetch'](u)", "const f=fetch;f(u)", "(0,g.fetch)(u)", "const{fetch:e}=window;e(u)", "t.pipe(fetch)"]) {
+    assert.equal(found(code), "Makes its own network requests (fetch)", code);
+  }
+  for (const code of [`throw Error("Failed to fetch the list")`, "api.fetchMessages(1)", "prefetch(1)", "x.refetch()", `label:"fetch messages"`]) assert.equal(found(code), "none", code);
+});
+
+test("the preview says when a plugin talks to Fushicho itself, which can install plugins without asking", async () => {
+  const { scanUses } = await loadSrc("src/compat/uses.ts");
+  const found = (code) => (scanUses(code).find((l) => /Fushicho itself/.test(l)) || "none");
+  for (const code of ["fushicho.plugins.installVendetta(u)", "window.fushicho?.vendetta.install(u)", `globalThis["fushicho"].bridge`, "const {plugins:p}=fushicho;p.setEnabled(1)"]) {
+    assert.match(found(code), /^Uses Fushicho itself, which can add plugins and change files without asking you \(fushicho\)$/, code);
+  }
+  assert.equal(found(`"https://github.com/x/fushicho" + "for fushicho users"`), "none");
+});
+
+test("the preview names every host a link really goes to", async () => {
+  const { addressesIn, hostsIn, scanUses } = await loadSrc("src/compat/uses.ts");
+  // What a URL parser takes as the user name isn't the host, whatever characters it has.
+  assert.deepEqual(hostsIn(`"https://discord.com!x@evil.example/" "https://discord.com&a=b;c@evil2.example/"`), ["evil.example", "evil2.example"]);
+  assert.deepEqual(hostsIn(String.raw`"https:\/\/slashes.example\/x" "https://my_host.example.com/" "https://xn--e1afmkfd.xn--p1ai/x" "https://%65vil3.example/"`),
+    ["slashes.example", "my_host.example.com", "xn--e1afmkfd.xn--p1ai", "evil3.example"]);
+  assert.deepEqual(hostsIn("'https://пример.рф/x'"), ["пример.рф"]);
+  assert.deepEqual(hostsIn("https://a.example,https://b.example;(https://c.example) <https://d.example> https://e.example."), ["a.example", "b.example", "c.example", "d.example", "e.example"]);
+  assert.deepEqual(hostsIn("`https://${host}/x`"), []);
+  assert.deepEqual(addressesIn(`"http://localhost:3000/x"`), ["localhost"]);
+  assert.equal(scanUses(`"http://localhost:3000/x"`)[0], "Names these IP addresses instead of a web host: localhost (the phone itself)");
+});
+
+test("the question before an update says what the new code uses", async () => {
+  const { w, info } = await vdWorld();
+  serve(w, "https://plugins.example.org/vd/api-probe/", `(function () { fetch("https://api.example.net/x"); return { onLoad: function () {} }; })()`);
+  const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`).FUSHICHO_SETTINGS.screen.getComponent();
+  const m = mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: "plugin:" + info.id } } }), w.T);
+  byKey(m.tree, "check").props.onPress();
+  await pump(w, 3);
+  m.rerender();
+  byKey(m.tree, "update").props.onPress();
+  assert.match(w.T.alerts.at(-1).message, /What the new code uses:\n• Makes its own network requests \(fetch\)\n• Names these web hosts: api\.example\.net/);
+  settled(w.context.__vd.plugins.fetchPlugin("https://plugins.example.org/vd/api-probe/"));
+  await pump(w, 3);
+  assert.match(w.T.alerts.at(-1).message, /What the new code uses:\n• Makes its own network requests \(fetch\)/);
+});

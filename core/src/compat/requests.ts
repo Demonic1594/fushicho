@@ -1,7 +1,7 @@
 import type { Logger } from "../logger";
 import type { Candidate } from "./install";
 import type { VdPluginSummary, VdUpdate } from "./index";
-import { kib, WARNING } from "./screens";
+import { kib, usesText, WARNING } from "./screens";
 
 /**
  * vendetta.plugins.installPlugin, fetchPlugin and removePlugin: what plugin
@@ -17,7 +17,6 @@ import { kib, WARNING } from "./screens";
  */
 
 const REFUSALS = 3;
-const USES_SHOWN = 8;
 
 export interface RequestDeps {
   check(url: unknown): Promise<Candidate & { installed: boolean }>;
@@ -45,14 +44,8 @@ function installText(asker: string, c: Candidate): string {
   const parts = [asker + " wants to add this plugin."];
   if (c.manifest.description) parts.push(c.manifest.description);
   parts.push("By " + (authors || "unknown") + "\nFrom " + c.source + "\n" + kib(c.size) + " · version " + c.version);
-  // Every line but the last is a finding; the last says how they were found.
-  const found = c.uses.slice(0, -1);
-  if (found.length) {
-    const more = found.length - USES_SHOWN;
-    parts.push("What the code uses:\n" + found.slice(0, USES_SHOWN).map(function (l) { return "• " + l; }).join("\n") + (more > 0 ? "\n• and " + more + " more (see Add Vendetta plugin)" : ""));
-  }
   if (c.warnings.length) parts.push(c.warnings.join("\n"));
-  parts.push(WARNING);
+  parts.push(usesText("What the code uses", c.uses) + WARNING);
   return parts.join("\n\n");
 }
 
@@ -127,7 +120,7 @@ export function createPluginRequests(deps: RequestDeps) {
           if (!p) return add(source, false);
           return deps.checkUpdate(p.id).then(function (u) {
             if (!u) return undefined;
-            return ask("Update " + p.name + "?", asker + " wants to update it.\n\nVersion " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ")\nFrom " + u.source + "\n\n" + WARNING,
+            return ask("Update " + p.name + "?", asker + " wants to update it.\n\nVersion " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ")\nFrom " + u.source + "\n\n" + usesText("What the new code uses", u.uses) + WARNING,
               "Update", false, p.name + " was not updated").then(function () {
               return deps.update(p.id, u.newHash);
             }).then(function () {

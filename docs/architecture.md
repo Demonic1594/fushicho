@@ -478,7 +478,8 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `ret.default ?? ret`, calls `onLoad` and defines the plugin's settings page from its `settings`
   component. Patches and commands go through the plugin's scoped patcher, so stopping undoes them;
   stop calls `onUnload` and saves storage. A storage file that couldn't be read (not one that is
-  missing) starts empty and is never written over until a later start reads it.
+  missing) starts empty and is never written over until a later start reads it. A new start saves and
+  closes the storage of the one before, so code left over from that one can't write old settings.
 - **Containment** (`guard.ts`, `startGuard.ts`, `patcher.ts`). Each start gets a `PluginRun`.
   While the plugin's own code runs (top level, `onLoad`, `onUnload`, its patch callbacks, timers,
   Flux handlers, command `execute`) it is the module-level "current" run; inside an `instead`
@@ -578,8 +579,10 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   big storage) the waits grow to 10x and 50x that time (10 s cap), so saving stays around 2% of
   the JS thread. From the first Vendetta plugin start on, compat/index.ts listens to React Native's
   `AppState`: on `background` or `inactive` every plugin storage's pending save and the module cache
-  are written at once (Discord may be closed from the background). A file backend remembers the text it read or wrote and skips a write of the
-  same text. Synthetic 1.8 MB storage on the Hermes 0.12 CLI: a set every 100 ms for 10 s wrote
+  are written at once (Discord may be closed from the background), also for storages plugins made with
+  `createStorage`, and before Reload Discord on the Vendetta pages. A failed save stays due for the next
+  of these or the next change. A file backend remembers the text it read or wrote and skips a write of the
+  same text, unless the file was written by another backend or deleted since. Synthetic 1.8 MB storage on the Hermes 0.12 CLI: a set every 100 ms for 10 s wrote
   25 times (363 ms of saving) before and 5 times (84 ms) after; 20 sets of an unchanged value
   wrote 20 times before and never after.
 - **SHA-256** (`sha256.ts`): the string's UTF-8 bytes go straight into the block's words (four
@@ -683,7 +686,8 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   one resolves, with a short commented allowlist for members the fake environment lacks.
 - **Files** (home-relative): `plugins/vd-<slug>.js`, `vendetta/storage/<slug>.json` (plugin storage),
   `vendetta/metro-cache.json`, `vendetta/start-guard.json` (crash-loop notes), `vendetta/mmkv/<name>.json`
-  and `vendetta/files/<name>` (storage backends). Uninstall closes the plugin's storage (a pending save
+  and `vendetta/files/<name>` (storage backends; a store named after a plugin's URL is that plugin's
+  storage file). Uninstall closes the plugin's storage (a pending save
   is dropped), stops it, deletes the plugin file, its storage file and its `.corrupt` copy, nothing
   else, and drops the plugin from the start guard's notes.
 - **boot.ok** waits (`afterStarts`, at most 20 s more) for Vendetta plugins still starting, so a
@@ -698,10 +702,12 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   lines from a text search of the code (never run) for the login token (`getToken`,
   `AuthenticationStore`, `UserAuthTokenStore`), network calls (`fetch(`, `safeFetch`,
   `XMLHttpRequest`, `WebSocket`), links to plain IP addresses and named web hosts (up to 8 of each;
-  what stands before an `@` in a link is a user name, not the host), native modules (`NativeModules`,
+  what stands before an `@` in a link is a user name, not the host; `localhost` counts as an address), native modules (`NativeModules`,
   `TurboModuleRegistry`, `__turboModuleProxy`, `nativeModuleProxy`, the file manager modules,
-  Fushicho's bridge) and `eval(` / `new Function(`; the last line says it was a text search and
-  can't show a plugin is safe. The add page shows it under "What the code uses".
+  Fushicho's bridge), `eval` / `new Function(` / `Function(` (also taken without a call, as minified code
+  does; `fetch` too) and the global `fushicho`; the last line says it was a text search and
+  can't show a plugin is safe. The add page shows it under "What the code uses", and the questions
+  before an update list it for the new code (`VdUpdate.uses`).
 - **Settings.** `ui/screens.ts` takes `extensions` (pages `compat:<name>`, extra groups on the
   Plugins page and on a plugin's page); `compat/screens.ts` provides the add page
   (`compat:vendetta-add`), the Vendetta rows and "Check all for updates" (four plugins at a time).
