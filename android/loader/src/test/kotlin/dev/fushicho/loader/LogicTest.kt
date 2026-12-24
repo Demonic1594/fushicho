@@ -217,4 +217,22 @@ class LogicTest {
         assertEquals(1, fellBack)
         assertEquals(listOf("/h/native.js"), run(both, "/h/fushicho.hbc", "/h/fushicho.js"))
     }
+
+    @Test fun everyConfigThatCanBeStoredFitsInThePayload() {
+        // The deepest settings config.set accepts: the payload holds the config one level down.
+        var deep: Any? = 1
+        var levels = 0
+        while (true) {
+            val next = mapOf("k" to deep)
+            try {
+                JsonValues.stringify(mapOf("x" to next))
+            } catch (_: IllegalArgumentException) {
+                break
+            }
+            deep = next
+            levels++
+        }
+        assertTrue(levels > 10)
+        assertTrue(payload(config = mapOf("x" to deep)).startsWith("globalThis."))
+    }
 }
