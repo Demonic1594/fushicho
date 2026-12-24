@@ -381,4 +381,17 @@ class FilesTest {
         assertEquals("nothing left to do", 0, AtomicFiles.sweep(home, before = start))
         assertEquals(0, AtomicFiles.sweep(File(home, "missing"), before = start))
     }
+
+    @Test fun aCorruptedConfigIsKeptByteForByte() {
+        val s = store()
+        s.file.parentFile!!.mkdirs()
+        val damaged = "{\"custom\": \"".toByteArray() + byteArrayOf(0xFF.toByte(), 0xC3.toByte(), 0x28, 0x80.toByte())
+        s.file.writeBytes(damaged)
+        s.load()
+        org.junit.Assert.assertArrayEquals(damaged, s.corruptFile.readBytes())
+        // A second one replaces the first copy.
+        s.file.writeText("[2]")
+        s.load()
+        assertEquals("[2]", s.corruptFile.readText())
+    }
 }

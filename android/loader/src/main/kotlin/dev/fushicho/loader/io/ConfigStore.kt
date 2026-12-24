@@ -5,6 +5,8 @@ import dev.fushicho.loader.logic.JsonValues
 import dev.fushicho.loader.logic.Logger
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Reads and writes `home/config.json`. A missing or empty file gives the defaults (and they are
@@ -60,7 +62,8 @@ class ConfigStore(
             } catch (t: Throwable) {
                 Logger.w("${file.name} is corrupted (${t.message}); keeping it as ${corruptFile.name} and using defaults")
                 try {
-                    AtomicFiles.writeText(corruptFile, text)
+                    // Moved, not written again: byte for byte the same, and it works on a full disk.
+                    Files.move(file.toPath(), corruptFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 } catch (e: Throwable) {
                     Logger.w("Could not back up the corrupted config", e)
                 }
