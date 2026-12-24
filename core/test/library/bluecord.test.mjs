@@ -73,7 +73,7 @@ test("message-colors: names and texts, yours and other people's", async () => {
 
 test("high-quality-icons: profile pictures in the chat load larger", async () => {
   const w = await world("high-quality-icons");
-  assert.equal(w.row(w.message({})).message.avatarURL, "https://cdn.discordapp.com/avatars/1/a_b.webp?size=256");
+  assert.equal(w.row(w.message({})).message.avatarURL, "https://cdn.discordapp.com/avatars/1/a_b.webp?size=1024", "Discord 357 asks for 480 by itself");
 });
 
 test("reject-incoming-calls: a call neither rings nor waits", async () => {
