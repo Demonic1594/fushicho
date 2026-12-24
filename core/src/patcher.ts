@@ -1,4 +1,6 @@
 import type { Logger } from "./logger";
+import { clock as realClock } from "./metro";
+import type { HookTime } from "./speed";
 import { errorMessage, isObjectLike } from "./util";
 
 /**
@@ -14,6 +16,8 @@ import { errorMessage, isObjectLike } from "./util";
  *   exactly once.
  * - Errors thrown by the original method propagate to the caller unchanged.
  * - Works for constructors (`new obj.Foo()`): instances keep Foo's prototype.
+ * - Timing: a sample of the calls is timed, so the user can see which plugin
+ *   slows Discord down (speed.ts). See STRIDE.
  * - If someone else replaces the method after we patched it, we never put the
  *   old function back over theirs; a new patch then wraps their function.
  */
@@ -35,7 +39,28 @@ interface Entry {
   loggedMessage: string | null;
   /** Failures logged in full so far. */
   logged: number;
+  /** Where its time is added up; null for hooks that aren't a plugin's. */
+  time: Time | null;
+  /** On the copy made for a timed call: the hook it stands for. */
+  source?: Entry;
 }
+
+/**
+ * Reading the clock costs more than most hooks, so one call in STRIDE is
+ * timed and counts for all of them. Each patched function starts at a random
+ * one, so every call has the same chance, also on objects that live for a
+ * call or two. (Not a round number: Discord may call things in a rhythm.)
+ */
+const STRIDE = 101;
+/** The first calls of a plugin's hooks on a function are all timed and count as one each: some functions run twice a day. */
+const TIMED_FIRST = 20;
+interface Time extends HookTime {
+  /** The last timed call it was counted for. */
+  call: number;
+}
+/** Functions listed per plugin. */
+const MAX_TIMES = 100;
+const PLUGIN = "plugin ";
 
 /** Different failures of one hook logged in full; the rest is counted. */
 const FAILURES_LOGGED = 5;
@@ -63,6 +88,10 @@ interface PatchRecord {
   last: Entry[];
   /** False once someone else replaced our hook on the object. */
   attached: boolean;
+  /** Calls until the next timed one; below zero (never) while no plugin's hook is on it. */
+  untilTimed: number;
+  /** How many calls the next timed one counts for. */
+  weight: number;
   restore: () => void;
 }
 
@@ -77,8 +106,13 @@ const SKIP_PROPS: Record<string, true> = { length: true, name: true, prototype: 
 /**
  * @param onHookError called after a hook from an owner threw (it was logged and
  * skipped already); tweakGuard counts these per owner.
+ * @param source the clock and the dice, for tests.
  */
-export function createPatcherCore(log: Logger, onHookError?: (owner: string, error: unknown) => void) {
+export function createPatcherCore(log: Logger, onHookError?: (owner: string, error: unknown) => void, source?: { clock(): number; random(): number }) {
+  const clock = source ? source.clock : realClock;
+  const random = source ? source.random : Math.random;
+  const times = new Map<string, Map<string, Time>>(); // a plugin's owner name -> function -> time
+  let timedCalls = 0;
   const records = new WeakMap<object, Map<PropertyKey, PatchRecord>>();
 
   function keyName(key: PropertyKey): string {
@@ -86,6 +120,7 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
   }
 
   function hookFailed(rec: PatchRecord, kind: Kind, entry: Entry, e: unknown) {
+    entry = entry.source || entry;
     entry.failures++;
     const message = errorMessage(e);
     const fresh = message !== entry.loggedMessage && entry.logged < FAILURES_LOGGED;
@@ -106,6 +141,92 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
         /* counting never breaks the call */
       }
     }
+  }
+
+  /** What a function is called in the list; a component's own name says more than "type" or "render". */
+  function timeName(key: PropertyKey, fn: Function): string {
+    const name = keyName(key);
+    return (name === "default" || name === "type" || name === "render") && typeof fn.name === "string" && fn.name ? fn.name : name;
+  }
+
+  function timeFor(owner: string, key: PropertyKey, fn: Function): Time | null {
+    if (owner.indexOf(PLUGIN) !== 0) return null;
+    let mine = times.get(owner);
+    if (!mine) times.set(owner, (mine = new Map()));
+    const what = timeName(key, fn);
+    let t = mine.get(what);
+    if (!t) {
+      if (mine.size >= MAX_TIMES) return null;
+      t = { what: what, calls: 0, ms: 0, worst: 0, call: 0 };
+      mine.set(what, t);
+    }
+    return t;
+  }
+
+  function addTime(t: Time, ms: number, weight: number): void {
+    t.ms += ms * weight;
+    if (ms > t.worst) t.worst = ms;
+  }
+
+  /** Plans the next timed call of a function; `t` is the least measured of the times on it. */
+  function plan(rec: PatchRecord, t: Time): void {
+    if (t.calls < TIMED_FIRST) {
+      rec.untilTimed = rec.weight = 1;
+      return;
+    }
+    rec.untilTimed = rec.weight === STRIDE ? STRIDE : 1 + Math.floor(random() * STRIDE);
+    rec.weight = STRIDE;
+  }
+
+  /** Counts a call that is timed for every plugin on it, and plans the next one. Returns how many calls it stands for. */
+  function startTimed(rec: PatchRecord): number {
+    const weight = rec.weight;
+    const call = ++timedCalls;
+    let least: Time | null = null;
+    [rec.before, rec.instead, rec.after].forEach(function (list) {
+      list.forEach(function (e) {
+        const t = e.time;
+        if (!t) return;
+        if (t.call !== call) { // several hooks of one plugin are one call
+          t.call = call;
+          t.calls += weight;
+        }
+        if (!least || t.calls < least.calls) least = t;
+      });
+    });
+    if (least) plan(rec, least);
+    else rec.untilTimed = rec.weight = -1; // the plugins' hooks were removed
+    return weight;
+  }
+
+  /** A hook that adds up its time, for one call. Everything else is read from the hook itself, also `removed`. */
+  function timed(entry: Entry, weight: number, replaces: boolean): Entry {
+    const time = entry.time;
+    if (!time) return entry;
+    const copy: Entry = Object.create(entry);
+    copy.source = entry;
+    copy.fn = function (this: any, args: any[], more: any) {
+      let inner = 0; // in the function it replaces, which isn't the plugin's time
+      const original = !replaces ? more : function () {
+        const from = clock();
+        try {
+          return more.apply(null, arguments);
+        } finally {
+          inner += clock() - from;
+        }
+      };
+      const from = clock();
+      try {
+        return entry.fn.call(this, args, original);
+      } finally {
+        addTime(time, clock() - from - inner, weight);
+      }
+    };
+    return copy;
+  }
+  // Not a closure in run(): Hermes would pay for that on every call.
+  function allTimed(list: Entry[], weight: number, replaces: boolean): Entry[] {
+    return list.map(function (e) { return timed(e, weight, replaces); });
   }
 
   function makeLayer(rec: PatchRecord, entry: Entry, self: any, next: (a: any[]) => any) {
@@ -159,11 +280,17 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
 
   function run(rec: PatchRecord, self: any, args: any[], newTarget: any): any {
     // The arrays are never changed in place (copy-on-write), so no copy here.
-    const before = rec.before;
-    const instead = rec.instead;
-    const after = rec.after;
+    let before = rec.before;
+    let instead = rec.instead;
+    let after = rec.after;
     const last = rec.last;
     let i: number;
+    if (--rec.untilTimed === 0) { // hardly ever: this call is timed
+      const weight = startTimed(rec);
+      before = allTimed(before, weight, false);
+      instead = allTimed(instead, weight, true);
+      after = allTimed(after, weight, false);
+    }
 
     for (i = 0; i < before.length; i++) {
       if (before[i].removed) continue;
@@ -302,6 +429,8 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
         instead: [],
         last: [],
         attached: true,
+        untilTimed: -1,
+        weight: -1,
         restore: null as any,
       };
       // A rest parameter: Hermes fills it natively, much faster than copying `arguments`.
@@ -315,8 +444,9 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
     }
 
     const record = rec;
-    const entry: Entry = { fn: fn, owner: owner, removed: false, failures: 0, loggedMessage: null, logged: 0 };
+    const entry: Entry = { fn: fn, owner: owner, removed: false, failures: 0, loggedMessage: null, logged: 0, time: timeFor(owner, key, record.original) };
     record[kind] = record[kind].concat([entry]);
+    if (entry.time && (record.untilTimed < 0 || entry.time.calls < TIMED_FIRST)) plan(record, entry.time);
 
     let undone = false;
     return function unpatch() {
@@ -347,6 +477,7 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
   }
 
   function create(owner: string): Patcher {
+    times.delete(owner); // a plugin that starts again is measured anew
     return {
       before: function (o, n, f) { return addHook("before", o, n, f, owner); },
       after: function (o, n, f) { return addHook("after", o, n, f, owner); },
@@ -356,6 +487,13 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
 
   return {
     create: create,
+    /** What the hooks of an owner ("plugin <id>") took, by function; empty for others than plugins. */
+    timings: function (owner: string): HookTime[] {
+      const out: HookTime[] = [];
+      const mine = times.get(owner);
+      if (mine) mine.forEach(function (t) { if (t.calls) out.push({ what: t.what, calls: t.calls, ms: t.ms, worst: t.worst }); });
+      return out;
+    },
     /** An after-hook that runs after every other one, also those added later. Not offered to plugins. */
     afterLast: function (owner: string, o: any, n: PropertyKey, f: AfterHook): Unpatch { return addHook("last", o, n, f, owner); },
   };

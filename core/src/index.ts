@@ -311,6 +311,7 @@ function main(): void {
     log: log,
     isReady: function () { return ready; },
     isSafeMode: function () { return safeMode; },
+    timings: function (id) { return patcherCore.timings("plugin " + id); },
     makeApi: function (id) {
       const scope = makeScope("plugin " + id);
       let alive = true;
@@ -548,7 +549,7 @@ function main(): void {
         pathCount: metro.pathCount,
         tweaks: tweaks.api.list(),
         tweakSummary: summary,
-        plugins: inUse(plugins.api.list()),
+        plugins: inUse(plugins.api.list()).map(function (p) { return Object.assign({}, p, { times: p.running ? plugins.api.speed(p.id) : [] }); }),
         parts: discordCheck(),
         coreLog: recentLog(),
         loaderLog: loaderLog,

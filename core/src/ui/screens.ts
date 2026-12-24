@@ -119,7 +119,7 @@ export function pluginPageId(pluginId: string, path: string[]): string {
 function statusOf(p: PluginInfo, safeMode: boolean): { text: string; failed: boolean } {
   if (p.error) return { text: "Failed: " + p.error, failed: true };
   if (!p.enabled) return { text: "Off", failed: false };
-  if (p.running) return { text: "Running" + (p.hookErrors ? " · " + plural(p.hookErrors, "hook error") + " (skipped)" : ""), failed: false };
+  if (p.running) return { text: "Running" + (p.hookErrors ? " · " + plural(p.hookErrors, "hook error") + " (skipped)" : "") + (p.speed && p.speed.slow ? " · " + p.speed.text : ""), failed: false };
   return { text: safeMode ? "Not running: safe mode is on" : "Not running yet", failed: false };
 }
 
@@ -382,7 +382,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         return k.page([backRow(nav)].concat(renderPage(k, sub, env)).filter(Boolean));
       }
 
-      const st = statusOf(info, s.safeMode);
+      const st = statusOf(Object.assign({}, info, { speed: null }), s.safeMode); // it has a row of its own here
       const meta = [kindLabel(info), info.version ? "Version " + info.version : "", info.authors.length ? "By " + info.authors.join(", ") : ""].filter(Boolean).join(" · ");
       const parts: any[] = [backRow(nav)];
       parts.push(k.block("head", [
@@ -398,6 +398,12 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         }),
         k.row({ key: "status", label: "Status", subLabel: st.text, icon: k.icon(st.failed ? "CircleErrorIcon" : "CircleInformationIcon", st.failed ? "danger" : undefined), danger: st.failed }),
       ];
+      if (info.speed) {
+        status.push(k.row({
+          key: "speed", label: "Speed", subLabel: info.speed.text + "\nTime its changes to Discord's functions take, from a sample of the calls. Its timers and event listeners aren't in it.",
+          icon: k.icon(info.speed.slow ? "WarningIcon" : "CircleInformationIcon"),
+        }));
+      }
       if (info.running && deps.restartPlugin) {
         status.push(k.row({
           key: "restart-plugin", label: "Restart plugin", subLabel: "Stops it and starts it again", icon: k.icon("RetryIcon"),

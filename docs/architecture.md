@@ -370,6 +370,13 @@ Clarifications (v1, as implemented):
 - Hook lists are copy-on-write: adding or removing a hook replaces the method's list, so a call that
   is running keeps its own (a hook added during a call runs from the next call on; a hook removed
   during a call is not called again in it; no other hook is skipped or called twice).
+- Speed of plugins (`core/src/speed.ts`): the patcher times a sample of the calls of functions plugins patched:
+  a plugin's first 20 calls of a function, then one in 101 from a random start, which counts for all of them.
+  An `instead` hook's time leaves out the original. `plugins.speed(id)` gives `{ what, calls, ms, worst }` per
+  function since the plugin started; `plugins.list()` has it in words (`speed`), shown on the plugin's page, in the
+  Plugins list when it is slow (1 ms or more per call, or 1% of all time), and as numbers in Share diagnostics.
+  Timers, event listeners and `start` aren't measured. Cost of a patched call on the Hermes 0.12 CLI on a PC:
+  293 -> 325 ns (after hook), 385 -> 427 ns (instead hook).
 - A scope keeps what its owner set up in an insertion-ordered Set (each undo runs once and removes
   itself; `dispose()` goes newest first). A patch on an object that isn't a module's exports (or
   default export) is held through a `WeakRef`, so the scope doesn't keep short-lived objects alive;

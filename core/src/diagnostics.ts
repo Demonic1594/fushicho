@@ -1,5 +1,6 @@
 import type { PartResult, PluginParts } from "./parts";
 import { redactText } from "./redact";
+import { speedNumbers, type HookTime } from "./speed";
 
 /**
  * The text of "Share diagnostics" (Settings > Fushicho > Logs): what someone
@@ -34,7 +35,7 @@ export interface DiagnosticsInput {
   pathCount?: number;
   tweaks: Array<{ id: string; enabled: boolean; state: string; stateText: string; status?: string }>;
   tweakSummary?: string;
-  plugins: Array<{ id: string; name: string; version: string; kind?: string; enabled: boolean; running: boolean; error: string | null; hookErrors?: number; parts?: PluginParts }>;
+  plugins: Array<{ id: string; name: string; version: string; kind?: string; enabled: boolean; running: boolean; error: string | null; hookErrors?: number; parts?: PluginParts; times?: HookTime[] }>;
   /** The Discord check (parts.ts). */
   parts?: PartResult[];
   coreLog: string[];
@@ -56,6 +57,7 @@ function pluginLine(p: DiagnosticsInput["plugins"][number]): string {
   if (p.enabled) state.push(p.running ? "running" : "not running");
   if (p.error) state.push("error: " + redactText(oneLine(p.error)).slice(0, 300));
   if (p.hookErrors) state.push(p.hookErrors + " hook errors");
+  if (p.times && p.times.length) state.push("speed: " + speedNumbers(p.times));
   if (p.parts && p.parts.waiting.length) state.push("waits for " + p.parts.waiting.join(" + "));
   if (p.parts && p.parts.missing.length) state.push("missing " + p.parts.missing.join(" + "));
   return "- " + p.id + " \"" + oneLine(p.name) + "\" " + (p.version || "?") + (p.kind ? " (" + p.kind + ")" : "") + ": " + state.join(", ");

@@ -2,6 +2,7 @@ import type { ConfigStore } from "./config";
 import type { Logger } from "./logger";
 import type { PluginParts } from "./parts";
 import type { Scope } from "./scope";
+import { describeSpeed, type HookTime } from "./speed";
 import { errorMessage } from "./util";
 
 /**
@@ -59,6 +60,8 @@ export interface PluginInfo {
   hookErrors: number;
   /** The Discord parts it waited for in this run (scope.ts); empty while it isn't running. */
   parts: PluginParts;
+  /** Whether its hooks slow Discord down, in words (speed.ts); null while it isn't running or none of them ran. */
+  speed: { slow: boolean; text: string } | null;
 }
 
 interface Entry {
@@ -68,6 +71,7 @@ interface Entry {
   error: string | null;
   scope: Scope | null;
   generation: number;
+  startedAt: number;
   /** Page set with api.settings.define(); wins over def.settings while set. */
   runtimeSettings: unknown;
   hookErrors: number;
@@ -80,6 +84,8 @@ export interface PluginsApi {
   setEnabled(id: string, enabled: boolean): boolean;
   /** The installed ones, then the built-in ones. */
   list(): PluginInfo[];
+  /** What the plugin's hooks took since it started, by patched function (a sample: speed.ts). */
+  speed(id: string): HookTime[];
   /** How many are installed or, built in, turned on. */
   readonly count: number;
 }
@@ -113,6 +119,8 @@ export interface PluginHost {
   log: Logger;
   isReady(): boolean;
   isSafeMode(): boolean;
+  /** What a plugin's patch hooks took (patcher.ts). */
+  timings(id: string): HookTime[];
   /** Builds the scoped API for one plugin; its scope is disposed on stop. */
   makeApi(id: string): { api: any; scope: Scope };
 }
@@ -197,6 +205,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
       return false;
     }
     entry.scope = made.scope;
+    entry.startedAt = Date.now();
     entry.running = true;
     let result: unknown;
     try {
@@ -241,7 +250,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
   }
 
   function add(def: PluginDef, builtIn: boolean): void {
-    entries.set(def.id, { def: def, builtIn: builtIn, running: false, error: null, scope: null, generation: 0, runtimeSettings: undefined, hookErrors: 0 });
+    entries.set(def.id, { def: def, builtIn: builtIn, running: false, error: null, scope: null, generation: 0, startedAt: 0, runtimeSettings: undefined, hookErrors: 0 });
     applyTurnOffAll(def.id);
   }
 
@@ -310,6 +319,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
         hasSettings: settingsOf(id) != null,
         hookErrors: entry.hookErrors,
         parts: entry.running && entry.scope ? entry.scope.parts() : { found: [], waiting: [], missing: [] },
+        speed: entry.running ? describeSpeed(host.timings(id), Math.max(1, Date.now() - entry.startedAt)) : null,
       });
     });
     return out.filter(function (p) { return !p.builtIn; }).concat(out.filter(function (p) { return p.builtIn; }));
@@ -338,6 +348,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
       stop: stop,
       setEnabled: setEnabled,
       list: list,
+      speed: function (id) { return entries.has(id) ? host.timings(id) : []; },
       get count() {
         let n = 0;
         entries.forEach(function (e, id) { if (!e.builtIn || !isOff(id)) n++; });
