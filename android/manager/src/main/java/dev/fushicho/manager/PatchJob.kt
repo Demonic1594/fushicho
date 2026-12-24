@@ -268,7 +268,7 @@ class PatchJob(
      * base is refused. Returns whether it is confirmed.
      */
     private fun checkSigner(pkg: String, apks: List<File>, learn: Boolean, pickedFiles: Boolean): Boolean {
-        val actual = DiscordInfo.archiveSigners(pm, apks.first())
+        val actual = ApkSignatures.baseSigners(DiscordInfo.archiveSigners(pm, apks.first()), apks.first(), Build.VERSION.SDK_INT)
         // PackageManager can't parse split APKs, so their signatures are read with apksig.
         val splits = apks.drop(1).associate { it.name to ApkSignatures.verifiedSigners(it, Build.VERSION.SDK_INT) }
         SignerChecks.splitProblem(actual, splits)?.let { throw UserFacingException(it) }
