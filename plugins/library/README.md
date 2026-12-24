@@ -111,7 +111,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | Plugin | What it does | Original | Made by |
 |---|---|---|---|
 | [Anti message delete](bluecord/anti-message-delete.js) | Deleted messages stay in the chat, in a colour you pick.<br>*Different here:* Deleted messages aren't saved to a file. | Anti Message Delete | Blue |
-| [Anti message edit](bluecord/anti-message-edit.js) | Shows what an edited message said before.<br>*Different here:* Earlier texts aren't saved to a file. | Anti Message Edit | Blue |
+| [Anti message edit](bluecord/anti-message-edit.js) | Shows what an edited message said before.<br>*Different here:* Earlier texts aren't saved to a file, and only the last 20 of a message are kept. | Anti Message Edit | Blue |
 | [Anti reaction delete](bluecord/anti-reaction-delete.js) | Reactions that others take away stay visible. | Anti Reaction Delete | Blue |
 | [Do not add](bluecord/do-not-add.js) | Leaves groups that others add you to.<br>*Different here:* It leaves without the note others get, and works while Discord runs. | Do Not Add | Blue |
 | [Exact timestamps](bluecord/exact-timestamps.js) | Shows the exact date and time on every message. | Exact Timestamps | Blue |
