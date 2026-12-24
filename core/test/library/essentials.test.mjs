@@ -58,6 +58,11 @@ test("vencord-clear-urls: tracking goes from links you send and edit, code and o
     ["```\nhttps://a.example/?gclid=1\n``` https://a.example/?gclid=1", "```\nhttps://a.example/?gclid=1\n``` https://a.example/"],
     ["https://www.amazon.de/dp/B0?tag=x-21&th=1", "https://www.amazon.de/dp/B0?th=1"],
     ["no link utm_source=1", "no link utm_source=1"],
+    ["https://a.example/?utm_source=q_", "https://a.example/"],
+    ["https://a.example/?id=x_&utm_source=q", "https://a.example/?id=x_"],
+    ["_https://a.example/?utm_source=q_", "_https://a.example/_"],
+    ["**https://a.example/?id=1&utm_source=q**", "**https://a.example/?id=1**"],
+    ["||https://a.example/?utm_source=q||", "||https://a.example/||"],
   ]) {
     assert.equal(await w.send(from), to);
     assert.equal(await w.edit(from), to);
@@ -217,7 +222,10 @@ test("vencord-read-all-notifications: /readall marks every unread channel of eve
 test("vencord-send-timestamps: times in backticks become timestamps, other code stays", async () => {
   const w = await discordWorld({ library: "vencord-send-timestamps" });
   assert.match(await w.send("at `18:30` and `6:05 pm`"), /^at <t:\d+:t> and <t:\d+:t>$/);
-  for (const same of ["`25:00`", "``18:30``", "```18:30```", "18:30", "`18:3`", "`13:00 pm`"]) assert.equal(await w.send(same), same);
+  const time = async (text) => new Date(Number(/<t:(\d+):t>/.exec(await w.send(text))[1]) * 1000);
+  assert.deepEqual([(await time("`0:13PM`")).getHours(), (await time("`0:13PM`")).getMinutes()], [12, 13]);
+  assert.equal((await time("`24:00`")).getHours(), 0);
+  for (const same of ["`24:01`", "`25:00`", "``18:30``", "```18:30```", "18:30", "`18:3`", "`13:00 pm`"]) assert.equal(await w.send(same), same);
   const [, a, b] = /<t:(\d+):t> <t:(\d+):t>/.exec(await w.send("`12:00 am` `00:00`"));
   assert.equal(a, b);
 });
@@ -259,4 +267,45 @@ test("a silent message that is split stays silent in all its parts, whichever pl
     assert.deepEqual(parts.map((p) => p.slice(0, 9)), parts.map(() => "@silent x"), last + " started last");
     assert.equal(await w.send("next"), "next");
   }
+});
+
+test("aliucord-split-messages: cuts what the other plugins made of the text, whichever started first", async () => {
+  const modules = [{ id: 6001, code: `module.exports = { getMaxMessageLength: function () { return 2000; } };` }];
+  for (const last of ["vencord-text-replace", "aliucord-split-messages"]) {
+    const w = await discordWorld({ library: "aliucord-split-messages", also: { "vencord-text-replace": { rules: "omw => on my way" } }, modules });
+    w.fushicho.plugins.stop(last);
+    w.fushicho.plugins.start(last);
+    await w.send("omw ".repeat(490));
+    await w.settle(20);
+    assert.ok(w.D.sent.length >= 3 && w.D.sent.every((s) => s.content.length <= 2000), last + ": " + Array.from(w.D.sent, (s) => s.content.length));
+  }
+});
+
+test("unbound-slowmode-queue: the parts of a split message wait for each other", async () => {
+  const modules = [{ id: 6001, code: `module.exports = { getMaxMessageLength: function () { return 2000; } };` }];
+  for (const last of ["unbound-slowmode-queue", "aliucord-split-messages"]) {
+    const w = await discordWorld({ library: "aliucord-split-messages", also: { "unbound-slowmode-queue": {} }, modules });
+    w.D.channels["10"].rateLimitPerUser = 5;
+    w.fushicho.plugins.stop(last);
+    w.fushicho.plugins.start(last);
+    w.find("sendMessage").sendMessage("10", { content: "x".repeat(3000) }, undefined, {}); // not waited for: it ends with the last part
+    await w.settle(20);
+    assert.equal(w.D.sent.length, 1, last + " started last");
+    await w.pass(10000);
+    assert.equal(w.D.sent.length, 2);
+  }
+});
+
+test("vencord-silent-message-toggle: only where you turned it on, unless you want it everywhere", async () => {
+  const w = await discordWorld({ library: "vencord-silent-message-toggle" });
+  await w.command("silent");
+  assert.equal(await w.send("elsewhere", {}, "11"), "elsewhere");
+  assert.equal(await w.send("here"), "@silent here");
+  await w.command("silent");
+  await w.dispatch({ type: "CHANNEL_SELECT", channelId: "11" });
+  assert.equal(await w.send("back again"), "back again", "off once you leave the channel");
+  const all = await discordWorld({ library: "vencord-silent-message-toggle", settings: { everywhere: true } });
+  await all.command("silent");
+  await all.dispatch({ type: "CHANNEL_SELECT", channelId: "11" });
+  assert.equal(await all.send("x", {}, "11"), "@silent x");
 });

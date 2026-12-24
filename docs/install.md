@@ -36,7 +36,8 @@ There are two ways to get it there:
 ## Downloads
 
 There is no stable release yet. CI publishes a **Development build** prerelease (tag `dev`) on
-the repository's Releases page, rebuilt on every push to `main`. None of these builds has been tested on a real phone yet.
+the repository's Releases page, rebuilt on every push to `main`. So far it was patched and installed on one phone
+(Android 17, Discord 357.17); not every build is tried on a phone.
 It has:
 
 | File | What it is |
@@ -99,11 +100,16 @@ it was re-signed or patched. The root method does not change the APK.
 6. Android asks to let the manager install apps. Allow it, then come back; the install continues
    by itself. Before installing, the manager reminds you about Play Protect (until you tap
    **Don't show again**): if Play Protect warns about the patched Discord (it hasn't seen an app
-   signed on your phone before), tap **More details**, then **Install anyway**.
+   signed on your phone before), tap **More details**, then **Install anyway**. In some countries
+   Android also blocks apps whose maker Google hasn't verified: see
+   [Android can't confirm who made the app](#android-cant-confirm-who-made-the-app) and sort that
+   out **before** step 7, because it takes a day. If the switch for installing apps is greyed out, see
+   [Troubleshooting](#troubleshooting).
 7. The manager asks you to **uninstall the official Discord**. This is required: Android only
    lets an app be replaced by one signed with the same key, and only Discord has Discord's key.
    Uninstalling deletes Discord's data on this phone (you're signed out; messages and servers
-   are kept by Discord).
+   are kept by Discord). A Discord that came with the phone can't be removed: the manager then says
+   so and stops, and only [beside the official Discord](#beside-the-official-discord-experimental) works.
 8. Confirm Android's install dialog. Tap **Open Discord** on the result card (or the card's
    **Open** button) and sign in.
 9. Turn off auto-update for Discord in the Play Store: open Discord's page in the Play Store
@@ -114,7 +120,7 @@ it was re-signed or patched. The root method does not change the APK.
 
 Tap **Use APK files** (under *Other ways to install* on Home) and pick either all of Discord's APK files (`base.apk` plus every
 `split_*.apk`) or one `.apks`, `.xapk` or `.apkm` bundle. The manager checks the package name
-(that the files say they are `com.discord`), that no split is missing, and that you're not going
+(that the files say they are `com.discord`), that every file is complete, that no split is missing, and that you're not going
 back to an older version. Already patched files are fine: the manager takes the original APKs
 out of them first.
 
@@ -530,14 +536,34 @@ shows whether the module was loaded into Discord.
 
 ## Troubleshooting
 
+### Android can't confirm who made the app
+
+Google is introducing *developer verification*: in some countries, phones with Google's services
+only install apps from developers Google has verified. The patched Discord is signed with a key made
+on your phone, so it doesn't count as one of them. Android then blocks the install, and the manager
+says that Android can't confirm who made the app. Google's
+[announcement](https://android-developers.googleblog.com/2026/03/android-developer-verification.html)
+describes how to allow such apps: turn on the developer options, look there for apps from unverified
+developers, confirm, restart the phone and come back after a day. The patched Discord stays ready in
+the manager meanwhile. The manager itself is installed the same way, so it can be blocked too. Installs
+from a computer with adb are exempt. Fushicho hasn't been tested on a phone where this is active.
+
+### Messages
+
 | Message | What to do |
 |---|---|
 | *Not enough free storage* | Free the amount shown and try again. **Settings › Clear work files and cache** in the manager frees space left over from earlier attempts. |
 | *not signed by Discord* | The picked APK files are signed by someone else than the Discord this phone has seen. Get the files from a trustworthy source, or install Discord from the Play Store and use **Install Fushicho**. |
+| *storage ran full* | The phone filled up while patching. Free some space and try again. |
+| *download was cut off* | The picked file is incomplete. Download it again. |
 | Play Protect blocks the install | Tap **More details**, then **Install anyway**. |
+| *can't confirm who made it* | See [above](#android-cant-confirm-who-made-the-app). |
+| The switch for installing apps is greyed out | Android's Advanced Protection, Samsung's Auto Blocker, a work profile or parental controls lock it, and so does a phone call that is going on. Advanced Protection also stops later updates of the patched Discord. |
+| *The last run was cut off* | Android closed the manager while it worked. Start again; keep it open, or turn off battery optimisation for it (**Settings › Permissions**). |
+| *This Discord came with the phone* | It can't be uninstalled, so it can't be replaced. Install [beside it](#beside-the-official-discord-experimental). |
 | No progress notification | Allow the manager's notifications in Android's app settings. The work runs either way. |
 | *missing split* / `INSTALL_FAILED_MISSING_SPLIT` | Pick **all** `split_*.apk` files, or a complete bundle. |
-| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The installed Discord has another key. Uninstall it first. |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The installed Discord has another key. Uninstall it first. If you don't see one, look in Secure Folder, a cloned app, a work profile or another user of the phone. |
 | `INSTALL_FAILED_VERSION_DOWNGRADE` | The files are older than the installed Discord. Use newer files or uninstall first. |
 | `INSTALL_FAILED_NO_MATCHING_ABIS` | The files are for another processor type. Get the ones for your phone. |
 | Discord opens but Fushicho isn't there | Check that Phoenix is off (next row). Check `files/fushicho/logs/loader.log` and `core.log` (see [Logs](#logs)). On root, check the module is on and Discord is in its scope. |

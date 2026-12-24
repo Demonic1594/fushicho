@@ -3,7 +3,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "bluecord-anti-message-delete",
   name: "Anti message delete",
   description: "Deleted messages stay in the chat, in a colour you pick.",
-  version: "1.0.1",
+  version: "1.1.0",
+  api: 2,
   authors: ["Fushicho"],
   origin: { client: "bluecord", plugin: "Anti Message Delete", by: ["Blue"], differs: "Deleted messages aren't saved to a file." },
   settings: {
@@ -33,10 +34,22 @@ typeof fushicho === "object" && fushicho.plugins.register({
       if (event.isBefore || event.isAfter) return; // older or newer ones added to the same view
       deleted.forEach((channelId, id) => { if (channelId === event.channelId) deleted.delete(id); });
     });
+    // Turned off, the plugin leaves nothing that isn't there for others.
+    this.undo = () => {
+      const channels = new Map();
+      deleted.forEach((channelId, id) => channels.set(channelId, (channels.get(channelId) || []).concat(id)));
+      deleted.clear();
+      channels.forEach((ids, channelId) => d.dispatch({ type: "MESSAGE_DELETE_BULK", channelId: channelId, ids: ids }));
+    };
     d.onRow((row, message) => {
       if (!deleted.has(message.id)) return;
+      if (!message.content) d.addLabel(row, "deleted"); // no text to colour
       const color = api.settings.get("color");
       row.textColor = d.color(/^#[0-9a-f]{6}$/i.test(color) ? color : "#e00404");
     });
+  },
+  stop() {
+    if (this.undo) this.undo();
+    this.undo = null;
   },
 });

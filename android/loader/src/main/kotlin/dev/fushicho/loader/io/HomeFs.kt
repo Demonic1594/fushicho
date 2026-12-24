@@ -20,6 +20,17 @@ class HomeFs(home: File) {
     companion object {
         /** Largest file fs.read/fs.write will move across the bridge. */
         const val MAX_FILE_BYTES = 16 * 1024 * 1024
+
+        /** Files the core writes again and again: notes for the next start, and a cache it can build again. */
+        private val REWRITTEN = setOf("vendetta/start-guard.json", "vendetta/metro-cache.json")
+
+        /**
+         * Whether a write of [path] (relative to home, normalized) waits until it is on the disk.
+         * Logs and [REWRITTEN] files only have to outlive Discord's process, which they do without:
+         * a plugin's start waits for its line in the start guard, and logs/core.log is rewritten
+         * up to every 2 s. Settings, plugins and their storage must also survive a dead battery.
+         */
+        fun needsSync(path: String): Boolean = !path.startsWith("logs/") && path !in REWRITTEN
     }
 
     fun resolve(path: Any?, allowRoot: Boolean = false): File {
@@ -47,7 +58,7 @@ class HomeFs(home: File) {
         if (text !is String) throw IllegalArgumentException("text must be a string")
         val bytes = text.toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_FILE_BYTES) throw IOException("text is larger than $MAX_FILE_BYTES bytes")
-        AtomicFiles.write(resolve(path), bytes)
+        AtomicFiles.write(resolve(path), bytes, sync = needsSync(SafePath.normalize(path)))
     }
 
     /** Deletes a file, or a folder with everything in it (symlinks are removed, never followed). */

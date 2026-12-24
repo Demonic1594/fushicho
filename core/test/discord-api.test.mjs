@@ -398,6 +398,122 @@ test("onRow: a function that wants to be first sees the row before other plugins
   assert.equal(w.row({ content: "x" }).message.username, "Ada");
 });
 
+test("onRequest: what Discord asks its API for, and what plugins do", async () => {
+  const seen = [];
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onRequest(["del", "post"], (request, verb) => { seen.push(verb + " " + request.url); });
+    api.discord.onRequest(["del"], () => { throw new Error("broken"); });
+  } });
+  await w.request("del", { url: "/channels/30" });
+  await w.request("post", "/users/@me/x");
+  await w.request("get", { url: "/no" });
+  await w.api.discord.http().del({ url: "/mine" });
+  assert.deepEqual(seen, ["del /channels/30", "post /users/@me/x", "del /mine"]);
+  assert.equal(w.D.calls.filter((c) => /^http\./.test(c[0])).length, 4, "every request still goes out");
+  w.stop();
+  await w.request("del", { url: "/after" });
+  assert.equal(seen.length, 3);
+});
+
+test("onSend: hooks with an order run after the others, whichever started first", async () => {
+  const add = (letter, order) => ({ id: "plugin-" + letter, start(api) { api.discord.onSend((m) => { m.content += letter; }, order); } });
+  for (const plugins of [[add("a"), add("b", 1), add("c", 2)], [add("c", 2), add("b", 1), add("a")], [add("b", 1), add("c", 2), add("a")]]) {
+    const w = await discordWorld({ plugin() {} });
+    const original = w.find("sendMessage").sendMessage;
+    for (const p of plugins) { w.fushicho.plugins.register(p); w.fushicho.plugins.start(p.id); }
+    assert.equal(await w.send("-"), "-abc");
+    w.fushicho.plugins.stop("plugin-b");
+    assert.equal(await w.send("-"), "-ac");
+    w.fushicho.plugins.stop("plugin-a");
+    w.fushicho.plugins.stop("plugin-c");
+    assert.equal(w.find("sendMessage").sendMessage, original, "nothing left behind");
+  }
+});
+
+test("onSend: a hook with an order may hold back, split and wait like any other", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onSend((m) => Promise.resolve().then(() => (m.content.includes("no") ? false : undefined)), 2);
+    api.discord.onSend((m) => (m.content.includes("|") ? m.content.split("|") : undefined), 1);
+    api.discord.onSend((m) => { m.content = m.content.replace("bar", "|"); });
+  } });
+  await w.send("a bar b");
+  await w.settle(20);
+  assert.deepEqual(Array.from(w.D.sent, (s) => s.content), ["a ", " b"]);
+  await w.send("one bar no");
+  await w.settle(20);
+  assert.equal(w.D.sent.at(-1).content, "one ");
+  assert.equal(w.D.inserted.at(-1)[1], " no");
+  await w.send("no bar one");
+  await w.settle(20);
+  assert.equal(w.D.inserted.at(-1)[1], "no bar one");
+});
+
+test("addCommand: a text that is sent answers the message the reply bar is open for, and closes it", async () => {
+  const w = await discordWorld({ plugin(api) { api.discord.addCommand({ name: "say", description: "Says", run: () => "hi" }); api.discord.onSend((m) => { m.content += "!"; }); } });
+  assert.deepEqual((await w.command("say")).sent, ["hi!"]);
+  assert.equal(w.D.sent.at(-1).options.messageReference, undefined);
+  w.D.replies = { 10: { channel: { id: "10" }, message: { id: "500" } } };
+  assert.deepEqual((await w.command("say")).sent, ["hi!"]);
+  assert.equal(w.D.sent.at(-1).options.messageReference.message_id, "500");
+  assert.deepEqual(plain(w.D.dispatched.filter((e) => e.type === "DELETE_PENDING_REPLY").map((e) => e.channelId)), ["10"]);
+});
+
+test("replacing a store's function tells the store's readers, when it starts late, stops or a setting changes", async () => {
+  const w = await discordWorld({ page: { items: [{ type: "switch", key: "on", title: "On", default: true }] }, plugin(api) { api.discord.replace("store:RelationshipStore", "getPendingCount", () => 0); } });
+  const told = () => (w.D.emitted || []).filter((n) => n === "RelationshipStore").length;
+  await w.draw();
+  assert.equal(told(), 0, "not at a start of Discord");
+  w.api.settings.set("on", false);
+  await w.draw();
+  assert.equal(told(), 1);
+  w.fushicho.plugins.setEnabled("probe", false);
+  await w.draw();
+  assert.equal(told(), 2);
+  w.fushicho.plugins.setEnabled("probe", true);
+  await w.draw();
+  assert.equal(told(), 3);
+});
+
+test("onSettings: once after the last change, not for the plugin's own notes, and not after it stopped", async () => {
+  let n = 0;
+  const w = await discordWorld({ page: { items: [{ type: "text", key: "a", title: "A", default: "" }] }, plugin(api) { api.discord.onSettings(() => { n++; }); } });
+  for (const v of ["x", "xy", "xyz"]) { w.api.settings.set("a", v); w.tick(50); }
+  assert.equal(n, 0);
+  await w.draw();
+  assert.equal(n, 1);
+  w.api.storage.set("note", 1);
+  await w.draw();
+  assert.equal(n, 1);
+  w.api.settings.set("a", "q");
+  w.stop();
+  await w.draw();
+  assert.equal(n, 1);
+});
+
+test("dropMessages: what is in the open chat already goes at once, and comes back when the plugin stops", async () => {
+  const w = await discordWorld({ page: { items: [{ type: "text", key: "who", title: "Who", default: "200" }] }, plugin(api) { api.discord.dropMessages((m) => m.author.id === api.settings.get("who") || !!m.referenced_message && m.referenced_message.author.id === "300"); } });
+  w.message({ id: "500", author: "200" });
+  w.message({ id: "501", author: "100" });
+  w.message({ id: "502", author: "300" });
+  w.message({ id: "503", author: "100", type: 19, messageReference: { channel_id: "10", message_id: "502" } });
+  w.openChat();
+  const on = () => Object.keys(w.chat.rows).sort();
+  w.stop();
+  await w.draw();
+  assert.equal(plainCalls(w, "fetchMessages").length, 0, "nothing was dropped yet");
+  w.fushicho.plugins.start("probe");
+  await w.draw();
+  assert.deepEqual(on(), ["501", "502"], "a reply is dropped by what it answers, as when it arrives");
+  w.api.settings.set("who", "100");
+  await w.draw();
+  assert.deepEqual(on(), ["502"]);
+  assert.deepEqual(plainCalls(w, "fetchMessages").at(-1)[1], { channelId: "10", limit: 50 }, "Discord loads the others again");
+  const before = plainCalls(w, "fetchMessages").length;
+  w.stop();
+  await w.draw();
+  assert.equal(plainCalls(w, "fetchMessages").length, before + 1);
+});
+
 test("openChannel and finalUrl", async () => {
   const asked = [];
   const fetch = (url, o) => { asked.push([url, o.method]); return Promise.resolve({ status: 404, url: "https://long.example/x" }); };

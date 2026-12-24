@@ -183,10 +183,10 @@ start: function (api) {
 
 | Member | Description |
 |---|---|
-| `onSend(fn(message, channelId, options))` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input as the user typed it), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. |
+| `onSend(fn(message, channelId, options), order?)` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input as the user typed it), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. Hooks of different plugins run in no fixed order. Give an `order` if you need the text as it goes out: those run after all others, the lowest first (`1` for cutting it into parts, `2` for waiting with each part). |
 | `onEdit(fn(message, channelId, messageId))` | Before an edit is sent; change `message.content`. |
 | `onReply(fn(reply))` | Before the reply bar opens; `false` keeps it closed. |
-| `onUpload(fn(upload))` | Before a file is uploaded; change for example `upload.filename`. |
+| `onUpload(fn(upload))` | Before a file is uploaded; change for example `upload.filename` or `upload.spoiler` (whether it arrives covered; the name alone doesn't do that). |
 
 **Messages you see**
 
@@ -195,23 +195,27 @@ start: function (api) {
 | `onRow(fn(rowMessage, message, row, data), first?)` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. Pass `true` as `first` if you replace a part that other plugins add to, such as the time: your function then runs before theirs. |
 | `beforeRow(fn(data))` | Before it does. |
 | `addTag(rowMessage, text, background?, color?)`, `addText(rowMessage, text, first?)`, `colorName(rowMessage, "#rrggbb")` | A label next to the name, text after (or before) the message, the name's colour. |
-| `addLabel(rowMessage, word)`, `addSmallText(rowMessage, text)` | A word at the end of the message, small and muted in brackets like Discord's "(edited)" (give it without the brackets: the phone draws them), and small muted lines above the message. |
+| `addLabel(rowMessage, word)`, `addSmallText(rowMessage, text, last?)` | A word at the end of the message, small and muted in brackets like Discord's "(edited)" (give it without the brackets: the phone draws them), and small muted lines above the message, or below it with `last`. |
 | `highlight(row, background, gutter)` | Colours the whole row; takes `row`, not `rowMessage`. |
 | `spoilerMedia(rowMessage)`, `revealSpoilers(rowMessage)` | Covers pictures and files; uncovers all spoilers. |
 | `redraw(channelId, messageId, changes?)` | Draws a message again, at once if it is on screen. Call it when what your `onRow` does to a message changes. `changes` are put into Discord's stored message, only on this phone, so they use the names of a stored message (`d.message(...)`: `content`, `editedTimestamp`). Rows are drawn again by themselves when a plugin that changes rows starts, stops or gets another setting, and a message that gets a `MESSAGE_UPDATE` while such a plugin runs is drawn again also when its content is the same. The same goes for a plugin that patches `RowManager.prototype.generate` or `updateRows` itself through `api.patcher`. |
-| `dropMessages(test(message))` | Messages Discord shouldn't show: `true` drops one. |
+| `changesChat()` | Call it once in `start` if a function you `replace` changes how messages look: the open chat is then drawn again when your plugin starts, stops or gets another setting. Not needed with `onRow`. |
+| `redrawChat()` | Draws every message of the open chat again. |
+| `dropMessages(test(message))` | Messages Discord shouldn't show: `true` drops one. Also takes those out of the open chat, and has Discord load the channel again when your plugin stops or gets another setting. Returns a function to call when your `test` would answer differently for another reason. |
 
 **Menu, commands, events**
 
 | Member | Description |
 |---|---|
 | `addMessageAction({ label, icon, danger, show(message), run(message) })` | A row in a message's long-press menu. `label` may be a function of the message. |
-| `addCommand({ name, description, options, run(args, at) })` | A slash command. An option is `{ name, description, type, required, choices }`, its type `text`, `number`, `switch`, `user`, `channel` or `role`. `at` has `channelId`, `guildId` and `channel`. Return a text to send it, `{ local: text }` to show it only to the user. `addCommand` returns a function that removes the command. |
+| `addCommand({ name, description, options, run(args, at) })` | A slash command. An option is `{ name, description, type, required, choices }`, its type `text`, `number`, `switch`, `user`, `channel` or `role`. `at` has `channelId`, `guildId` and `channel`. Return a text to send it (as the answer, if the reply bar is open), `{ local: text }` to show it only to the user. `addCommand` returns a function that removes the command. |
 | `on(type, fn(event))` | Listens to one of Discord's Flux events. |
 | `intercept(types, fn(event))` | Before Discord handles these events; change `event`, or return `false` to drop it. |
 | `dispatch(event)` | Hands Discord an event. Plugins' `intercept` functions don't see it. |
 | `hold(target, method, fn(args))` | Asks before one of Discord's functions runs; `false`, or a promise of it, stops it. |
-| `replace(target, method, fn(args, original))` | Runs in place of one of Discord's functions. `target` is a list of exported names (`["call", "ring"]`), a store (`"store:UserStore"`) or a source file (`"path:modules/…/X.tsx"`). |
+| `replace(target, method, fn(args, original))` | Runs in place of one of Discord's functions. `target` is a list of exported names (`["call", "ring"]`), a store (`"store:UserStore"`) or a source file (`"path:modules/…/X.tsx"`). What reads a store is told when your plugin starts, stops or gets another setting. |
+| `onRequest(verbs, fn(request, verb))` | Before a request to Discord's API goes out, Discord's own ones too. `verbs` is a list of `get`, `post`, `put`, `patch` and `del`; `request.url` is the path. |
+| `onSettings(fn())` | After one of your plugin's settings was changed, once typing has stopped. |
 | `later(ms, fn)`, `every(ms, fn)` | Timers that end with the plugin. `later` returns a function that cancels it. |
 
 **Actions**
@@ -674,7 +678,8 @@ Vendetta's, written for Fushicho:
 | `ui.semanticColors`, `ui.rawColors` | Discord's colours. A colour name Discord renamed (for example `TEXT_NORMAL`, `HEADER_PRIMARY`, `BACKGROUND_PRIMARY`) gives the closest current one; the log says which. |
 | `utils`: `findInTree`, `findInReactTree`, `safeFetch`, `unfreeze`, `without`; `constants` (URL patterns, `ESCAPE_REGEX`, `PROXY_PREFIX`, `BUNNY_PROXY_PREFIX`, `GITHUB`, `DISCORD_SERVER`) | Works. `HTTP_REGEX` and `HTTP_REGEX_MULTI` take, after the host, only letters, digits and `-()@:%_+.~#?&/=`, as Vendetta's do: a link inside `\|\|spoilers\|\|`, `<no embed>`, quotes or `[brackets]` is found without them. |
 | `metro.common.i18n` | Discord's old i18n module when it has one (a module with `Messages` and `getLocale`; another module that only has a `Messages` object isn't taken for it); otherwise `Messages.KEY` is read from Discord's newer intl messages, and an unknown key reads as the key itself (never throws). `getLocale()` gives Discord's locale. |
-| `metro.findByProps` for names Discord renamed | `ActionSheetTitleHeader` and the other old action sheet names give Discord's current action sheet parts under the old names; `KeyboardAwareScrollView` gives the module that has it with its keyboard helpers. |
+| `metro.findByProps` for names Discord renamed | `ActionSheetTitleHeader` and the other old action sheet names give Discord's current action sheet parts under the old names; `KeyboardAwareScrollView` gives the module that has it with its keyboard helpers. `findByName("create")` gives the store maker plugins mean by it. |
+| The message menu | Plugins add rows to it as in other mods (`openLazy`, `MessageLongPressActionSheet`). One that still looks for the old list of `ButtonRow`s with `findInReactTree` gets a list of today's rows. |
 | `commands.registerCommand` | Works for simple commands added to Discord's built-in list; removed on stop. A returned `{ content }` is sent as a message in that channel; a private reply made with Discord's `sendBotMessage` is not sent again. When Discord's command list can't be found, the log says so and the rest of the plugin still runs. |
 | The global `bunny` (also `window.bunny`): `metro` (the finders above, `findByFilePath`, `findByFilePathLazy`, `factories.createFilterDefinition`, `factories.createSimpleFilter`, `lazy.createLazyModule`, `common.components`), `api.patcher` (with `.await`), `api.react.jsx.onJsxCreate` and `deleteJsxCreate`, `api.commands`, `api.assets`, `ui`, `utils` (with `lazy.proxyLazy` and `lazy.lazyDestructure`) | Works: the parts of Bunny's library that published plugins use, on top of Fushicho's own. Read it while your code runs (at the top, in `onLoad` or in a patch), so your patches are undone when the plugin stops. `fonts` and `themes` are there but empty, and `selectTheme` says themes aren't supported. Any other member is `undefined`, and the log names it once. |
 | `logger`, `debug.getDebugInfo`, `loader.identity`, `version` | Works (`loader.identity.type` is `"fushicho"`). `getDebugInfo()` has the fields plugins read: `vendetta`, `discord`, `react`, `hermes`, `os` and `device`. |

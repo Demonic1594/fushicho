@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-reply-timestamp",
   name: "Reply timestamp",
   description: "Shows when the message above a reply was sent.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "ReplyTimestamp", by: ["Kyuuhachi"] },
   start(api) {
@@ -12,8 +12,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
       const reference = message.messageReference;
       if (!answered || !reference || !reference.message_id || !answered.username) return;
       const at = d.idTime(reference.message_id); // a message's ID holds its time
-      const today = new Date(at).toDateString() === new Date().toDateString();
-      answered.username += " · " + d.formatDate(at, today ? "HH:mm" : "D MMM YYYY HH:mm");
+      const sameDay = new Date(at).toDateString() === new Date(+message.timestamp).toDateString();
+      answered.username += " · " + d.formatDate(at, sameDay ? "HH:mm" : "D MMM YYYY HH:mm");
     });
   },
 });

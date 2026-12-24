@@ -267,6 +267,14 @@ test("call-join-confirmation: asks before you join or call", async () => {
   await w.dispatch({ type: "CALL_CREATE", channelId: "30", ringing: ["100"] });
   w.find("selectVoiceChannel").selectVoiceChannel("30");
   assert.equal(w.alerts().length, asked, "neither the call just agreed to, nor one that rings");
+  await w.dispatch({ type: "CALL_CREATE", channelId: "31", ongoingRings: { 100: {} } }); // Discord 357
+  w.find("selectVoiceChannel").selectVoiceChannel("31");
+  assert.equal(w.alerts().length, asked);
+  await w.dispatch({ type: "CALL_UPDATE", channelId: "31", ongoingRings: {} });
+  w.find("selectVoiceChannel").selectVoiceChannel("31");
+  await w.settle();
+  assert.equal(w.alerts().length, asked + 1, "no longer rings");
+  await w.answer(false);
   const off = await world("call-join-confirmation", { voice: false, calls: false });
   off.find("stopRinging").call("20", true);
   off.find("selectVoiceChannel").selectVoiceChannel("11");
@@ -373,7 +381,8 @@ test("client-side-block: people you pick, blocked and ignored ones disappear", a
   await w.press("Hide this person");
   await w.answer(true);
   assert.equal(await arrives(w, { content: "x" }), false);
-  assert.deepEqual(plain(w.D.dispatched.filter((e) => e.type === "MESSAGE_DELETE").map((e) => e.id)), ["500"], "and what is on screen");
+  await w.draw();
+  assert.equal(w.D.messages["500"], undefined, "and what is loaded already");
   assert.equal(await arrives(w, { author: { id: "300", username: "bob" }, referenced_message: { author: { id: "200" } } }), false);
   assert.equal(await arrives(w, { author: { id: "300", username: "bob" } }), true);
   w.D.blocked["300"] = true;
@@ -612,7 +621,13 @@ test("client-side-block: messages in the open chat go at once, however somebody 
   await w.menu(w.D.messages["500"]);
   await w.press("Hide this person");
   await w.answer(true);
+  await w.draw();
   assert.deepEqual(shown(w), ["502"], "hidden in the menu");
+  const loads = () => w.D.calls.filter((c) => c[0] === "fetchMessages").length;
+  const n = loads();
+  changeSetting(w, "unbound-client-side-block", "DTextInput", "Hidden people", "");
+  await w.draw();
+  assert.equal(loads(), n + 1, "no longer hidden: Discord loads the channel again");
   const event = await open({ replies: false });
   event.D.blocked["200"] = true;
   await event.dispatch({ type: "RELATIONSHIP_ADD", relationship: { id: "200", type: 2 } });
@@ -628,6 +643,19 @@ test("client-side-block: messages in the open chat go at once, however somebody 
   later.fushicho.plugins.start("unbound-client-side-block");
   await later.pass(1000);
   assert.deepEqual(shown(later), ["502"], "turned on with the chat open");
+});
+
+test("client-side-block: the channel is only loaded again when somebody in it comes back", async () => {
+  const w = await world("client-side-block", { users: "200" });
+  w.openChat();
+  await incoming(w, { id: "600", channel_id: "10", author: { id: "200", username: "ada" }, content: "hidden" });
+  const loads = () => w.D.calls.filter((c) => c[0] === "fetchMessages").length;
+  changeSetting(w, "unbound-client-side-block", "DTextInput", "Hidden people", "200, 300");
+  await w.draw();
+  assert.equal(loads(), 0, "one more hidden: loading would throw you to the newest message");
+  changeSetting(w, "unbound-client-side-block", "DTextInput", "Hidden people", "300");
+  await w.draw();
+  assert.equal(loads(), 1, "one is back");
 });
 
 test("clean-channel-names: lists show it at once when it starts, stops or gets another setting", async () => {

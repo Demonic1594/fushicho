@@ -60,6 +60,7 @@ type Verdict = undefined | false | "taken" | string[];
 interface Outgoing { typed: string; part: boolean; back: { text: string; whole: boolean } | null }
 
 const MESSAGE_ROW = 1;
+const REPLY = 19; // a message's type
 // What Discord's chat does with a row it drew before (ChatManager.determineChangeType).
 const ROW_UNCHANGED = 0;
 const ROW_UPDATED = 2;
@@ -67,6 +68,8 @@ const REDRAWS_REMEMBERED = 2000;
 const CHAT_REDRAW_DELAY_MS = 150;
 /** The least time between two redraws of the whole chat for changes a plugin may be making by itself. */
 const CHAT_REDRAW_REST_MS = 2000;
+const RELOAD_LIMIT = 50; // messages, as many as Discord loads for a channel
+const SPOILER_FLAG = 8; // in an attachment's flags
 const SHEET_KEY = "MessageLongPressActionSheet";
 // Android opens the message menu itself, without openLazy (seen on Discord 350).
 const SHEET_PATH = "modules/messages/native/long_press/LongPressMessageActionSheet.tsx";
@@ -220,6 +223,20 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     } finally {
       direct--;
     }
+  }
+
+  // onSend hooks with an order, first to last. Discord's sendMessage is reached through one patch
+  // below all other hooks (put there before the first of them), which runs these.
+  interface OrderedSend { order: number; run: (args: any[], original: Fn) => any }
+  let orderedSends: OrderedSend[] = [];
+  let sendHooks = 0;
+  let undoOrdered: (() => unknown) | null = null;
+  function runOrdered(args: any[], original: Fn): any {
+    const hooks = orderedSends;
+    const from = function (i: number, a: any[]): any {
+      return i < hooks.length ? hooks[i].run(a, function (next: any[]) { return from(i + 1, next); }) : original(a);
+    };
+    return from(0, args);
   }
 
   // Shared by all plugins: one may hold back what another has changed already.
@@ -442,7 +459,12 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   function revealSpoilers(row: any): void {
     eachMedia(row, function (m) {
       if (Array.isArray(m.content)) m.content = revealNodes(m.content, 0);
-      const open = function (x: any): any { return x.spoiler || x.isSpoiler ? Object.assign({}, x, { isSpoiler: false, spoiler: undefined }) : x; };
+      const open = function (x: any): any {
+        if (!x.spoiler && !x.isSpoiler && !(x.flags & SPOILER_FLAG)) return x;
+        const shown = Object.assign({}, x, { isSpoiler: false, spoiler: undefined });
+        if (x.flags) shown.flags = x.flags & ~SPOILER_FLAG;
+        return shown;
+      };
       if (Array.isArray(m.attachments)) m.attachments = m.attachments.map(open);
       if (Array.isArray(m.embeds)) m.embeds = m.embeds.map(open);
     });
@@ -454,10 +476,10 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   function contentOf(row: any): any[] {
     return Array.isArray(row.content) ? row.content : typeof row.content === "string" && row.content ? [{ type: "text", content: row.content }] : [];
   }
-  /** Small, muted lines above a row's text, like Discord's own "-# small text". */
-  function addSmallText(row: any, text: string): void {
+  /** Small, muted lines above a row's text (`last`: below it), like Discord's own "-# small text". */
+  function addSmallText(row: any, text: string, last?: boolean): void {
     const lines: any[] = text.split("\n").map(function (line) { return { type: "subtext", content: [{ type: "text", content: line }] }; });
-    row.content = lines.concat(contentOf(row));
+    row.content = last ? contentOf(row).concat(lines) : lines.concat(contentOf(row));
   }
   /**
    * A word after a row's text, small and muted in brackets like "(edited)",
@@ -579,17 +601,20 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   }
   let chatTimer: Cancel | null = null;
   let chatTimerSince = 0;
+  let chatTimerRests = false;
   let chatRedrawnAt = -Infinity;
   /** `rest`: not soon after the last one, and also while the changes that ask for it go on. */
   function redrawChat(rest?: boolean): void {
     const now = clock();
     let wait = CHAT_REDRAW_DELAY_MS;
     if (rest) {
-      if (chatTimer && now - chatTimerSince > CHAT_REDRAW_REST_MS) return;
+      // One the user is waiting for isn't put off either.
+      if (chatTimer && (!chatTimerRests || now - chatTimerSince > CHAT_REDRAW_REST_MS)) return;
       wait = Math.max(wait, chatRedrawnAt + CHAT_REDRAW_REST_MS - now);
     }
     if (chatTimer) chatTimer(); // while someone types a setting: once, after the last letter
     else chatTimerSince = now;
+    chatTimerRests = !!rest;
     chatTimer = later(function () {
       chatTimer = null;
       try {
@@ -630,7 +655,8 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         if (!mine || scope.disposed) return undo;
         rowPatches.set(id, (rowPatches.get(id) || 0) + 1);
         // The first one is the plugin starting. Later ones may come and go with every row it draws.
-        if (!deps.isStarting()) redrawChat(watched);
+        // Those of a row being built are for that row: a redraw would only make them come and go again.
+        if (!deps.isStarting() && !(watched && buildingRow)) redrawChat(watched);
         if (!watched) {
           watched = true;
           watchUpdates();
@@ -644,7 +670,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
           const left = rowPatches.get(id);
           if (undone && left) {
             rowPatches.set(id, left - 1);
-            redrawChat(true);
+            if (!buildingRow) redrawChat(true);
           }
           return undone;
         };
@@ -690,7 +716,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     rowPatches.forEach(function (n) { if (n) any = true; });
     return any;
   }
-  let updates: Map<string, number> | null = null; // messages of the open channel -> when their row was asked for
+  let updates: Map<string, { channelId: string; at: number }> | null = null; // messages of the open channel, and when their row was asked for
   function updated(channelId: string, messageId: string): void {
     ask(messageId);
     if (channelId !== lookups.channelId()) return;
@@ -700,10 +726,50 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       later(function () {
         const list = updates!;
         updates = null;
-        list.forEach(function (at, id) { if (drawnTo < at) drawAgain(channelId, id); });
+        list.forEach(function (u, id) { if (drawnTo < u.at) drawAgain(u.channelId, id); });
       }, CHAT_REDRAW_DELAY_MS);
     }
-    updates.set(messageId, asked);
+    updates.set(messageId, { channelId: channelId, at: asked });
+  }
+
+  // What plugins want to know of changed settings, by plugin id.
+  const settingHooks = new Map<string, Set<() => void>>();
+  const settingTimers = new Map<string, Cancel>();
+  /**
+   * A setting of a plugin changed (index.ts): what it does to rows may look different now. Not when
+   * its row function changed it (a counter): drawing all rows for that would change it again, for ever.
+   * `rest`: it may be something the plugin wrote down by itself (a Vendetta plugin's storage).
+   */
+  function settingChanged(id: string, rest?: boolean): void {
+    if (buildingRow) return;
+    if (rowPlugins.has(id) || rowPatches.get(id)) redrawChat(rest);
+    if (!settingHooks.has(id)) return;
+    const running = settingTimers.get(id);
+    if (running) running(); // once, after the last letter
+    settingTimers.set(id, later(function () {
+      settingTimers.delete(id);
+      const fns = settingHooks.get(id);
+      if (fns) Array.from(fns).forEach(function (fn) { fn(); });
+    }, CHAT_REDRAW_DELAY_MS));
+  }
+
+  /** Not while Discord handles an event. In a timer an error nobody catches closes Discord: it costs a line in the log only. */
+  function soon(fn: () => void): void {
+    later(function () {
+      try {
+        fn();
+      } catch (e) {
+        deps.log.warn("telling Discord about a change failed:", e);
+      }
+    }, 0);
+  }
+
+  /** Has Discord load a channel's messages again. */
+  function reloadChannel(channelId: string): void {
+    const m = messages();
+    if (!m || typeof m.fetchMessages !== "function") return;
+    const loading = m.fetchMessages({ channelId: channelId, limit: RELOAD_LIMIT });
+    if (loading && typeof loading.then === "function") loading.then(undefined, function (e: unknown) { deps.log.warn("the channel could not be loaded again:", errorMessage(e)); });
   }
 
   function forPlugin(id: string, scope: Scope, log: Logger): any {
@@ -782,10 +848,20 @@ export function createDiscordHelpers(deps: DiscordDeps) {
      * false (not sent, the text goes back into the input as it was typed), a list of texts
      * (sent instead, in order), "taken" (the plugin deals with it), or a
      * promise of one of these.
+     *
+     * Hooks run in no fixed order. One that needs the text as it goes out gives
+     * an `order`: those run after all others, the lowest first. 1 is for
+     * cutting the text into parts, 2 for what waits with each part.
      */
-    function onSend(fn: (message: any, channelId: string, options: any) => any): void {
+    function onSend(fn: (message: any, channelId: string, options: any) => any, order?: number): void {
       scope.waitFor(messagesFilter, function (m) {
-        scope.patcher.instead(m, "sendMessage", function (args, original) {
+        if (!sendHooks++) undoOrdered = deps.scope.patcher.instead(m, "sendMessage", runOrdered);
+        scope.onDispose(function () {
+          if (--sendHooks) return;
+          undoOrdered!();
+          undoOrdered = null;
+        });
+        const run = function (args: any[], original: Fn): any {
           const message = args[1];
           if (direct || !message || typeof message.content !== "string") return original(args);
           let origin = outgoing.get(message)!;
@@ -824,7 +900,11 @@ export function createDiscordHelpers(deps: DiscordDeps) {
           if (result && typeof result.then === "function") result.then(forget, forget);
           else forget();
           return result;
-        });
+        };
+        if (!order) return void scope.patcher.instead(m, "sendMessage", run);
+        const own: OrderedSend = { order: order, run: run };
+        orderedSends = orderedSends.concat(own).sort(function (a, b) { return a.order - b.order; });
+        scope.onDispose(function () { orderedSends = orderedSends.filter(function (o) { return o !== own; }); });
       });
     }
 
@@ -855,7 +935,54 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
     /** Runs `fn(args, original)` in place of one of Discord's functions. */
     function replace(target: string[] | string, method: string, fn: (args: any[], original: Fn) => any): void {
-      whenLoaded(target, method, function (m) { scope.patcher.instead(m, method, fn as any); });
+      whenLoaded(target, method, function (m) {
+        scope.patcher.instead(m, method, fn as any);
+        if (typeof target === "string" && target.indexOf("store:") === 0) tellReaders(m);
+      });
+    }
+    const told = new Set<any>();
+    /** What reads a store asks it again when it says it changed: also when a plugin's answer in its place starts, stops or changes. */
+    function tellReaders(s: any): void {
+      if (told.has(s) || typeof s.emitChange !== "function") return;
+      told.add(s);
+      const tell = function (): void { soon(function () { s.emitChange(); }); };
+      if (!deps.isStarting()) tell();
+      onSettings(tell);
+      scope.onDispose(tell);
+    }
+    /** Runs `fn` after settings of this plugin were changed, once when several change at a time. */
+    function onSettings(fn: () => void): void {
+      if (typeof fn !== "function") throw new TypeError("onSettings needs a function");
+      const safe = function (): void {
+        try {
+          fn();
+        } catch (e) {
+          log.error("handling a changed setting failed:", e);
+        }
+      };
+      let fns = settingHooks.get(id);
+      if (!fns) settingHooks.set(id, (fns = new Set()));
+      const own = fns;
+      own.add(safe);
+      scope.onDispose(function () {
+        own.delete(safe);
+        if (!own.size && settingHooks.get(id) === own) settingHooks.delete(id);
+      });
+    }
+    /**
+     * Before a request to Discord's API goes out: `fn(request, verb)` sees it
+     * and may change it. Discord's own code uses a second set of the same
+     * functions, `HTTP`; both are watched.
+     */
+    function onRequest(verbs: string[], fn: (request: any, verb: string) => void): void {
+      scope.waitFor(f.byProps("getAPIBaseURL", "get", "post"), function (m) {
+        [m, m.HTTP].forEach(function (holder) {
+          if (holder) verbs.forEach(function (verb) {
+            if (typeof holder[verb] !== "function") return;
+            scope.patcher.before(holder, verb, function (args) { fn(typeof args[0] === "string" ? { url: args[0] } : args[0] || {}, verb); });
+          });
+        });
+      });
     }
     /** Asks `fn(args)` before one of Discord's functions runs: false, or a promise of false, stops it. A failing `fn` lets it run. */
     function hold(target: string[] | string, method: string, fn: (args: any[]) => any): void {
@@ -893,16 +1020,19 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     // ---------------------------------------------------------------- rows
+    /** For a plugin whose replaced functions change how the chat looks: it is drawn again when the plugin starts late, stops or gets another setting. */
+    function changesChat(): void {
+      if (rowPlugins.has(id)) return;
+      rowPlugins.add(id);
+      watchUpdates();
+      scope.onDispose(function () {
+        rowPlugins.delete(id);
+        redrawChat();
+      });
+      if (!deps.isStarting()) redrawChat(); // turned on while a chat may be open
+    }
     function rowManager(fn: (proto: any) => void): void {
-      if (!rowPlugins.has(id)) {
-        rowPlugins.add(id);
-        watchUpdates();
-        scope.onDispose(function () {
-          rowPlugins.delete(id);
-          redrawChat();
-        });
-        if (!deps.isStarting()) redrawChat(); // turned on while a chat may be open
-      }
+      changesChat();
       scope.waitFor(f.byName("RowManager"), function (R) {
         if (!R.prototype || typeof R.prototype.generate !== "function") {
           scope.noteMissing("RowManager.generate");
@@ -1042,6 +1172,15 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     // ------------------------------------------------------------ commands
+    /** Sends a command's text: as the answer to the message the reply bar is open for, if it is. */
+    function answer(channelId: string, content: string): any {
+      const m = messages();
+      const reply = fromStore("PendingReplyStore", "getPendingReply", [channelId]);
+      if (!reply || !m || typeof m.getSendMessageOptionsForReply !== "function") return { content: content };
+      const sent = m.sendMessage(channelId, { content: content, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }, undefined, m.getSendMessageOptionsForReply(reply) || {});
+      dispatch({ type: "DELETE_PENDING_REPLY", channelId: channelId });
+      return Promise.resolve(sent).then(function () { return undefined; });
+    }
     /** Returns a function that takes the command away again. */
     function addCommand(c: { name: string; description: string; options?: any[]; run: (args: any, ctx: any) => any }): () => void {
       if (!c || typeof c.name !== "string" || typeof c.run !== "function") throw new TypeError("addCommand needs { name, description, run }");
@@ -1062,7 +1201,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
             const channel = ctx && ctx.channel;
             const at = { channelId: channel ? channel.id : lookups.channelId(), guildId: ctx && ctx.guild ? ctx.guild.id : undefined, channel: channel };
             return Promise.resolve(c.run(values, at)).then(function (out: any) {
-              if (typeof out === "string") return out ? { content: out } : undefined;
+              if (typeof out === "string") return out ? answer(at.channelId, out) : undefined;
               if (out && typeof out.local === "string") sayLocally(at.channelId, out.local);
               return undefined;
             });
@@ -1109,13 +1248,67 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         });
       });
     }
-    /** Keeps messages away from Discord: new ones, and those in history as it loads. `test(message)` is true for each to drop. */
-    function dropMessages(test: (message: any) => boolean): void {
+    /**
+     * Keeps messages away from Discord: new ones, those in history as it
+     * loads, and those the open chat has already. `test(message)` is true for
+     * each to drop. When the plugin stops or gets another setting, the open
+     * channel is loaded again if something was dropped there. Returns a
+     * function for when `test` would answer differently for another reason.
+     */
+    function dropMessages(test: (message: any) => boolean): () => void {
+      const missing = new Map<string, any[]>(); // by channel: the last messages Discord didn't get
+      const drops = function (m: any): boolean {
+        if (!m || !m.author || !test(m)) return false;
+        const list = missing.get(m.channel_id);
+        if (!list) missing.set(m.channel_id, [m]);
+        else if (list.push(m) > RELOAD_LIMIT) list.shift();
+        return true;
+      };
       intercept(["MESSAGE_CREATE", "LOAD_MESSAGES_SUCCESS"], function (event) {
-        if (event.type === "MESSAGE_CREATE") return event.message && event.message.author && test(event.message) ? false : undefined;
-        if (Array.isArray(event.messages)) event.messages = event.messages.filter(function (m: any) { return !m || !m.author || !test(m); });
+        if (event.type === "MESSAGE_CREATE") return drops(event.message) ? false : undefined;
+        if (Array.isArray(event.messages)) event.messages = event.messages.filter(function (m: any) { return !drops(m); });
         return undefined;
       });
+      const sweep = function (): void {
+        const channelId = lookups.channelId();
+        const cache = props("getOrCreate", "commit");
+        const messageStore = store("MessageStore");
+        const before = channelId && cache && typeof cache.get === "function" ? cache.get(channelId) : null;
+        if (!before || typeof before.remove !== "function" || !messageStore) return;
+        let list = before;
+        lookups.loaded(channelId).slice().forEach(function (m) {
+          // A stored message, with the message it answers where one that arrives has it.
+          const ref = m && m.type === REPLY && m.messageReference;
+          const asked = ref ? Object.create(m, { referenced_message: { value: lookups.message(ref.channel_id, ref.message_id) } }) : m;
+          try {
+            if (drops(asked)) list = list.remove(m.id);
+          } catch (e) {
+            log.error("looking at a message failed:", e);
+          }
+        });
+        if (list === before) return;
+        cache.commit(list);
+        messageStore.emitChange();
+      };
+      /** Loading takes somebody who scrolled up to the newest message: only when there is something to bring back. */
+      const reload = function (stopped?: boolean): void {
+        const channelId = lookups.channelId();
+        const list = channelId && missing.get(channelId);
+        if (!list || !(stopped || list.some(function (m: any) { return !test(m); }))) return;
+        missing.delete(channelId);
+        reloadChannel(channelId);
+      };
+      const again = function (): void {
+        soon(function () {
+          if (scope.disposed) return;
+          reload();
+          sweep();
+        });
+      };
+      if (!deps.isStarting()) again();
+      onSettings(again);
+      scope.onDispose(function () { soon(function () { reload(true); }); });
+      return again;
     }
     /** Hands Discord an event; plugins' intercept hooks don't see it. */
     function dispatch(event: any): boolean {
@@ -1162,8 +1355,8 @@ export function createDiscordHelpers(deps: DiscordDeps) {
 
     return Object.freeze(Object.assign({}, lookups, {
       onSend: onSend, onEdit: onEdit, onReply: onReply, onUpload: onUpload,
-      hold: hold, replace: replace,
-      onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText, addSmallText: addSmallText, addLabel: addLabel, colorName: colorName, spoilerMedia: spoilerMedia, revealSpoilers: revealSpoilers,
+      hold: hold, replace: replace, onRequest: onRequest, onSettings: onSettings,
+      onRow: onRow, beforeRow: beforeRow, changesChat: changesChat, redrawChat: redrawChat, addTag: addTag, highlight: highlight, addText: addText, addSmallText: addSmallText, addLabel: addLabel, colorName: colorName, spoilerMedia: spoilerMedia, revealSpoilers: revealSpoilers,
       addMessageAction: addMessageAction, addCommand: addCommand,
       on: on, intercept: intercept, dropMessages: dropMessages, dispatch: dispatch, redraw: redraw,
       send: send, sayLocally: sayLocally,
@@ -1183,11 +1376,6 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   return {
     forPlugin: forPlugin,
     watchPatches: watchPatches,
-    /**
-     * A setting of a plugin changed (index.ts): what it does to rows may look different now. Not when
-     * its row function changed it (a counter): drawing all rows for that would change it again, for ever.
-     * `rest`: it may be something the plugin wrote down by itself (a Vendetta plugin's storage).
-     */
-    settingChanged: function (id: string, rest?: boolean): void { if ((rowPlugins.has(id) || rowPatches.get(id)) && !buildingRow) redrawChat(rest); },
+    settingChanged: settingChanged,
   };
 }

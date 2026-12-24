@@ -150,6 +150,11 @@ info = zipfile.ZipFile(sys.argv[1]).getinfo("assets/lspatch/origin.apk")
 data[info.header_offset + 30 + len(info.filename) + 40] ^= 0xFF
 open(sys.argv[2], "wb").write(data)
 PY
+    # A download that was cut off starts like a zip but has no file list at its end.
+    head -c 200000 "$tmp/big.apk" > "$tmp/cut.apk"
+    check "cut-off file still starts like a zip" is_zip "$tmp/cut.apk"
+    out="$(stage_inputs "$tmp/st7" "$tmp/cut.apk" 2>&1)"; check "cut-off file refused" test $? -ne 0
+    check "cut-off file named as that" grep -q 'download was cut off' <<<"$out"
     # Called like the main script does: "||" turns "set -e" off inside the function.
     stage_inputs "$tmp/st5" "$tmp/broken.apk" >/dev/null 2>&1 || staged_status=$?
     check "damaged original refused" test "${staged_status:-0}" -ne 0
@@ -235,6 +240,12 @@ exit 0
 SH
 out="$(PATH="$tmp/bin:$PATH" bash "$root/scripts/patch-discord.sh" -l "$tmp/base.apk" -d 2>&1)"
 check "phone without Discord is reported as that" grep -q 'Discord is not installed' <<<"$out"
+if command -v unzip >/dev/null 2>&1; then
+    cp "$tmp/cut.apk" "$tmp/cut.apkm"
+    out="$(PATH="$tmp/bin:$PATH" bash "$root/scripts/patch-discord.sh" -l "$tmp/base.apk" "$tmp/cut.apkm" 2>&1)"
+    check "cut-off bundle -> error" test $? -ne 0
+    check "cut-off bundle named as that" grep -q 'download was cut off' <<<"$out"
+fi
 
 # ---- optional real LSPatch smoke test (CI)
 if [[ -n "${FUSHICHO_SMOKE_LOADER:-}" && -n "${FUSHICHO_SMOKE_TARGET:-}" ]]; then

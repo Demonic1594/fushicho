@@ -4,7 +4,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-text-replace",
   name: "Text replace",
   description: "Replaces words in the messages you send, by rules you write.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "TextReplace", by: ["AutumnVN", "TheKodeToad"], differs: "Rules are lines of text instead of a form, and there is no \"only if it includes\" field: use a pattern for that." },
   settings: {
@@ -26,7 +26,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
         const find = line.slice(0, at);
         const to = line.slice(at + 4).replace(/\\n/g, "\n");
         const pattern = /^\/(.+)\/([a-z]*)$/.exec(find);
-        if (!pattern) return void rules.push((s) => s.split(find).join(to));
+        if (!pattern) return void rules.push((s) => (" " + s + " ").split(find).join(to).replace(/^\s|\s$/g, "")); // with spaces around it, so a rule like " u " finds the first and last word too
         try {
           const re = new RegExp(pattern[1], pattern[2].indexOf("g") === -1 ? pattern[2] + "g" : pattern[2]);
           rules.push((s) => s.replace(re, to));

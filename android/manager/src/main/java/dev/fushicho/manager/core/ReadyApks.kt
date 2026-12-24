@@ -2,6 +2,7 @@
 package dev.fushicho.manager.core
 
 import java.io.File
+import java.io.IOException
 
 /**
  * Tells whether the patched APKs a run left to be installed are still the ones it wrote. A later run
@@ -23,6 +24,22 @@ object ReadyApks {
             val file = File(parts[2])
             if (!file.isFile || file.length().toString() != parts[0] || file.lastModified().toString() != parts[1]) return null
             file
+        }
+    }
+
+    /**
+     * Whether Android has installed [files] although the manager never got the result: when the user
+     * swipes the manager away right after confirming, its task is gone, and Android 14 and newer
+     * don't start it again for the result. [installedBase] is the base APK of the installed app and
+     * [installedAt] when it was last updated. Only the same file, byte for byte, counts.
+     */
+    fun wereInstalled(files: List<File>, installedBase: File?, installedAt: Long): Boolean {
+        val base = files.firstOrNull { !it.name.startsWith(LSPatchLayout.SPLIT_PREFIX) } ?: return false
+        if (installedBase == null || installedAt < files.maxOf { it.lastModified() } || installedBase.length() != base.length()) return false
+        return try {
+            Checksums.sha256(base) == Checksums.sha256(installedBase)
+        } catch (e: IOException) {
+            false
         }
     }
 

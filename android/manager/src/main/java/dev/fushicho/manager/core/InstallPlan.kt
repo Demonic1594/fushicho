@@ -18,6 +18,8 @@ data class InstalledDiscord(
      * Null for Discord's own packages.
      */
     val originalPackage: String? = null,
+    /** It came with the phone: uninstalling only removes its updates and data, never the app itself. */
+    val partOfSystem: Boolean = false,
     /** Tells the embedded loader's file apart from other builds ([ApkZip.entryId]), null if unknown. */
     val embeddedLoaderId: String? = null,
 ) {
@@ -70,12 +72,23 @@ object InstallPlans {
             DiscordState.NOT_INSTALLED -> Planned.Error(
                 "Discord isn't installed. Install it from the Play Store first, or choose \"Use APK files\"."
             )
-            DiscordState.OFFICIAL -> Planned.Ok(InstallPlan(state, needsUninstall = true, repatchFromInstalled = false))
+            DiscordState.OFFICIAL -> if (installed!!.partOfSystem) Planned.Error(PART_OF_SYSTEM)
+            else Planned.Ok(InstallPlan(state, needsUninstall = true, repatchFromInstalled = false))
             DiscordState.FUSHICHO_OURS -> Planned.Ok(InstallPlan(state, needsUninstall = false, repatchFromInstalled = true))
             DiscordState.FUSHICHO_OTHER_KEY,
             DiscordState.OTHER_PATCH -> Planned.Ok(InstallPlan(state, needsUninstall = true, repatchFromInstalled = true))
         }
     }
+
+    private const val PART_OF_SYSTEM = "This Discord came with the phone, so it can't be uninstalled, and Android doesn't " +
+        "replace it with the patched one. Choose \"Beside the official Discord\" in the patch options instead. Nothing was changed."
+
+    /**
+     * A message when [plan] has to uninstall [installed] but can't: a Discord that came with the
+     * phone comes back in its first version, with its data gone and still signed by Discord.
+     */
+    fun systemAppProblem(installed: InstalledDiscord?, plan: InstallPlan): String? =
+        if (installed != null && installed.partOfSystem && plan.needsUninstall) PART_OF_SYSTEM else null
 
     /** Plans "install from APK files": only the installed app's signer matters. */
     fun forFileSource(installed: InstalledDiscord?, ourSignerSha256: String?): InstallPlan {
@@ -159,17 +172,47 @@ object InstallStatus {
     const val FAILURE_INCOMPATIBLE = 7
     const val FAILURE_TIMEOUT = 8
 
-    /** A message the user can act on, from the installer's status code and raw message. */
-    fun describe(status: Int, rawMessage: String?): String {
+    /**
+     * PackageInstaller.EXTRA_DEVELOPER_VERIFICATION_FAILURE_REASON (Android 16 QPR2 and newer): why
+     * Android's check of who made the app failed, one of the two below or 0 for "unknown".
+     */
+    const val EXTRA_DEVELOPER_CHECK = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON"
+    const val DEVELOPER_CHECK_NO_NETWORK = 1
+    const val DEVELOPER_CHECK_BLOCKED = 2
+
+    /** Whether the user stopped it. Android gives an install that its checks blocked the same status. */
+    fun cancelled(status: Int, rawMessage: String?): Boolean = status == FAILURE_ABORTED && "INSTALL_FAILED_VERIFICATION" !in rawMessage.orEmpty()
+
+    /**
+     * A message the user can act on, from the installer's status code and raw message.
+     * [developerCheck]: the value of [EXTRA_DEVELOPER_CHECK], null when it isn't there.
+     */
+    fun describe(status: Int, rawMessage: String?, developerCheck: Int? = null): String {
         val raw = rawMessage.orEmpty()
         val known = when {
+            developerCheck == DEVELOPER_CHECK_NO_NETWORK ->
+                "Android couldn't check who made the app because the phone is offline. Connect to the internet and try again."
+            developerCheck != null ->
+                "Android blocked the app because it can't confirm who made it: the patched Discord is signed with a key made " +
+                    "on this phone, not by a developer Google has verified. You can allow such apps in Android's developer " +
+                    "options (it takes a day), then try again. See Help."
+            "INSTALL_FAILED_VERIFICATION" in raw ->
+                "Android's app check (Play Protect) blocked it. Try again, and when Play Protect warns, tap \"More details\", " +
+                    "then \"Install anyway\"."
+            "INSTALL_FAILED_USER_RESTRICTED" in raw ->
+                "This phone doesn't allow the manager to install apps (a setting of the phone, a work profile or parental controls)."
+            "DELETE_FAILED_DEVICE_POLICY" in raw || "DELETE_FAILED_USER_RESTRICTED" in raw || "DELETE_FAILED_OWNER_BLOCKED" in raw ||
+                "DELETE_FAILED_APP_PINNED" in raw ->
+                "This phone doesn't allow Discord to be uninstalled (a work profile, parental controls or a pinned app)."
+            "DELETE_FAILED" in raw && status != FAILURE_ABORTED -> "Android couldn't uninstall it: $raw"
             "INSTALL_FAILED_MISSING_SPLIT" in raw ->
                 "A required split APK is missing. Select all of Discord's APK files (base and every split), " +
                     "or use the Discord installed from the Play Store."
             "INSTALL_FAILED_NO_MATCHING_ABIS" in raw ->
                 "These APK files are for a different processor type than this phone."
             "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in raw ->
-                "A Discord signed with a different key is still installed. Uninstall it first."
+                "A Discord signed with a different key is still installed. Uninstall it first. If you don't see one, look in " +
+                    "the phone's other places for apps: Secure Folder, a second or cloned app, a work profile, another user."
             "INSTALL_FAILED_VERSION_DOWNGRADE" in raw ->
                 "The installed Discord is newer than these files. Uninstall it first or pick newer files."
             "INSTALL_FAILED_INSUFFICIENT_STORAGE" in raw ->
@@ -207,6 +250,10 @@ object InstallStatus {
  * "Install Fushicho" again, which patches everything a second time.
  */
 object ResumeInstall {
+    /** Back from that screen, with the permission still off: say so, instead of doing nothing. */
+    fun stillRefused(awaitingPermission: Boolean, canInstall: Boolean, hasPending: Boolean, busy: Boolean): Boolean =
+        awaitingPermission && !canInstall && hasPending && !busy
+
     fun shouldContinue(awaitingPermission: Boolean, canInstall: Boolean, hasPending: Boolean, busy: Boolean): Boolean =
         awaitingPermission && canInstall && hasPending && !busy
 }

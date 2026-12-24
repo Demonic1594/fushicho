@@ -23,6 +23,7 @@ import dev.fushicho.manager.core.PlannedApk
 import dev.fushicho.manager.core.Planned
 import dev.fushicho.manager.core.PostPatch
 import dev.fushicho.manager.core.RequiredSplits
+import dev.fushicho.manager.core.RunFailure
 import dev.fushicho.manager.core.RunSteps
 import dev.fushicho.manager.core.SignerChecks
 import dev.fushicho.manager.core.SignerVerdict
@@ -209,11 +210,7 @@ class PatchJob(
                 else -> copied
             }
             for (f in files) {
-                when (ApkZip.kind(f)) {
-                    ZipKind.APK -> Unit
-                    ZipKind.BUNDLE -> throw UserFacingException("Select either one bundle file or APK files, not both.")
-                    else -> throw UserFacingException("${f.name} is not an APK file.")
-                }
+                ApkZip.problem(f.name, ApkZip.kind(f))?.let { throw UserFacingException(it) }
             }
             val set = when (val s = ApkSets.fromPicked(files, ApkZip::hasDex)) {
                 is Planned.Error -> throw UserFacingException(s.message)
@@ -245,6 +242,7 @@ class PatchJob(
             val found = if (separate != null) separateCopy(separate) else DiscordInfo.findPackage(pm, pkg, work.scratch)
             val plan = if (separate != null) InstallPlans.forSeparateTarget(found?.summary, existingKeySha(work))
             else InstallPlans.forFileSource(found?.summary, existingKeySha(work))
+            InstallPlans.systemAppProblem(found?.summary, plan)?.let { throw UserFacingException(it) }
             InstallPlans.downgradeProblem(found?.summary, plan, versionCode)?.let { throw UserFacingException(it) }
             if (found != null && separate == null) learnFromInstalled(found, plan.state)
             steps.succeed(
@@ -361,6 +359,7 @@ class PatchJob(
                 if (!tmp.renameTo(dest)) throw IOException("Can't write ${dest.name}")
             }
         } catch (e: IOException) {
+            if (RunFailure.outOfSpace(e)) throw e
             throw UserFacingException("This manager build doesn't contain the Fushicho loader. Download the manager again.")
         }
         val pkg = DiscordInfo.archivePackage(pm, dest)?.first
@@ -388,6 +387,7 @@ class PatchJob(
             try {
                 ApkZip.extractOriginal(apk.source, dest)
             } catch (e: IOException) {
+                if (RunFailure.outOfSpace(e)) throw e
                 throw UserFacingException("${apk.source.name} has no original APK inside: ${e.message}")
             }
             dest
@@ -407,7 +407,8 @@ class PatchJob(
             input.use { src -> dest.outputStream().use { src.copyTo(it, 1 shl 16) } }
         } catch (e: IOException) {
             dest.delete()
-            throw UserFacingException("Couldn't read $name: ${e.message}. If storage is full, free some space.")
+            if (RunFailure.outOfSpace(e)) throw e
+            throw UserFacingException("Couldn't read $name: ${e.message}. If the file is in the cloud, download it to the phone first.")
         }
         return dest
     }

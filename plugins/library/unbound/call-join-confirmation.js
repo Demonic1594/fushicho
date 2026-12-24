@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-call-join-confirmation",
   name: "Call join confirmation",
   description: "Asks before you join a voice channel or call someone.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Call Join Confirmation", by: ["adrian"] },
   settings: {
@@ -21,7 +21,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
     }
     function ring(event) {
       const me = (d.me() || {}).id;
-      if ((event.ringing || []).indexOf(me) !== -1) ringing.add(event.channelId);
+      if ((event.ringing || []).indexOf(me) !== -1 || !!(event.ongoingRings && event.ongoingRings[me])) ringing.add(event.channelId);
       else ringing.delete(event.channelId);
     }
     d.on("CALL_CREATE", ring);

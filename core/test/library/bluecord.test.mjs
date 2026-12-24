@@ -54,10 +54,11 @@ test("show-edit-timestamp and exact-timestamps", async () => {
 
 test("media-spoilers: pictures and videos you send are spoilers, other files not", async () => {
   const w = await world("media-spoilers");
-  const upload = (filename, mimeType) => { w.D.next = { filename, mimeType }; w.run(`new (fushicho.metro.findByProps("CloudUpload").CloudUpload)(__test.discord.next).upload()`); return w.D.uploads.at(-1); };
-  assert.equal(upload("a.png", "image/png"), "SPOILER_a.png");
-  assert.equal(upload("a.mp4", undefined), "SPOILER_a.mp4");
-  assert.equal(upload("a.txt", "text/plain"), "a.txt");
+  const upload = (filename, mimeType, old) => { w.D.next = { filename, mimeType, old }; w.run(`new (fushicho.metro.findByProps("CloudUpload").CloudUpload)(__test.discord.next).upload()`); return plain(w.D.uploaded); };
+  assert.deepEqual(upload("a.png", "image/png"), { filename: "a.png", spoiler: true });
+  assert.deepEqual(upload("a.mp4", undefined), { filename: "a.mp4", spoiler: true });
+  assert.deepEqual(upload("a.txt", "text/plain"), { filename: "a.txt", spoiler: false });
+  assert.deepEqual(upload("a.png", "image/png", true), { filename: "SPOILER_a.png" }, "a Discord without that switch goes by the name");
 });
 
 test("message-colors: names and texts, yours and other people's", async () => {
@@ -72,7 +73,7 @@ test("message-colors: names and texts, yours and other people's", async () => {
 
 test("high-quality-icons: profile pictures in the chat load larger", async () => {
   const w = await world("high-quality-icons");
-  assert.equal(w.row(w.message({})).message.avatarURL, "https://cdn.discordapp.com/avatars/1/a_b.webp?size=256");
+  assert.equal(w.row(w.message({})).message.avatarURL, "https://cdn.discordapp.com/avatars/1/a_b.webp?size=1024", "Discord 357 asks for 480 by itself");
 });
 
 test("reject-incoming-calls: a call neither rings nor waits", async () => {
@@ -208,4 +209,36 @@ test("message-colors: a deleted message keeps the colour that says so", async ()
   assert.equal(w.row(m).message.textColor, -16711936);
   await w.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10" });
   assert.equal(w.row(m).message.textColor, w.run("(0xffe00404 | 0)"));
+});
+
+test("exact-timestamps and high-quality-icons: rows without a time or a picture stay without", async () => {
+  const w = await world("exact-timestamps");
+  assert.equal(w.row(w.message({ noTime: true })).message.timestamp, undefined);
+  assert.equal(w.row(w.message({ type: 7 })).message.timestamp, undefined);
+  const icons = await world("high-quality-icons");
+  assert.equal(icons.row(icons.message({ noTime: true })).message.avatarURL, undefined);
+});
+
+test("anti-message-delete: a picture without text says that it was deleted; turned off, the plugin lets all go", async () => {
+  const w = await world("anti-message-delete");
+  w.message({ id: "500" });
+  w.message({ id: "501", content: "", attachments: [{ id: "1", url: "a.png" }] });
+  w.openChat();
+  for (const id of ["500", "501"]) await w.dispatch({ type: "MESSAGE_DELETE", id, channelId: "10" });
+  await w.draw();
+  assert.equal(w.chat.rows["500"].message.edited, "");
+  assert.equal(w.chat.rows["501"].message.edited, "deleted", "there is no text to colour");
+  w.stop();
+  await w.draw();
+  assert.deepEqual(Object.keys(w.chat.rows), []);
+});
+
+test("anti-reaction-delete: turned off, the plugin takes away what others had taken away", async () => {
+  const w = await world("anti-reaction-delete");
+  const e = { type: "MESSAGE_REACTION_REMOVE", userId: "200", messageId: "500", channelId: "10", emoji: { id: null, name: "👍" } };
+  await w.dispatch(e);
+  assert.equal(w.D.dispatched.length, 0);
+  w.stop();
+  await w.draw();
+  assert.deepEqual(plain(w.D.dispatched), [e]);
 });

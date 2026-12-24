@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { atPath, discordWorld, textOf } from "../helpers/discord.mjs";
+import { LIBRARY } from "../helpers/library-probe.mjs";
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const world = (name, settings, o) => discordWorld({ library: "vencord-" + name, settings, ...o });
@@ -29,9 +30,9 @@ test("unindent: code blocks lose the indentation all their lines share, tabs cou
 
 test("custom-commands: /tags creates, lists and deletes; every tag is a command of its own, with its arguments", async () => {
   const w = await world("custom-commands");
-  assert.match((await w.command("tags", { action: "create", name: "Hi", message: "Hello $name, $greeting(good day)!\\nBye" })).local[0], /\/hi/);
-  assert.deepEqual(await w.command("hi", { name: "Ada" }), { sent: ["Hello Ada, good day!\nBye"], local: [] });
-  assert.deepEqual(await w.command("hi", { name: "Ada", ephemeral: true }), { sent: [], local: ["Hello Ada, good day!\nBye"] });
+  assert.match((await w.command("tags", { action: "create", name: "Hi", message: "Hello {{Name}}, {{greeting = good day}}!\\nBye for $5" })).local[0], /\/hi/);
+  assert.deepEqual(await w.command("hi", { name: "Ada" }), { sent: ["Hello Ada, good day!\nBye for $5"], local: [] });
+  assert.deepEqual(await w.command("hi", { name: "Ada", ephemeral: true }), { sent: [], local: ["Hello Ada, good day!\nBye for $5"] });
   assert.match((await w.command("tags", { action: "list" })).local[0], /hi/);
   assert.match((await w.command("tags", { action: "create", name: "two words", message: "x" })).local[0], /letters/);
   assert.match((await w.command("tags", { action: "delete", name: "nope" })).local[0], /no/i);
@@ -69,7 +70,8 @@ test("anonymise-file-names: random, one name or the time; the ending and a spoil
     w.run(`new (fushicho.metro.findByProps("CloudUpload").CloudUpload)({ filename: __test.discord.newUpload, mimeType: "image/png" }).upload()`);
     return w.D.uploads[0];
   };
-  assert.match(await upload({}, "holiday in Rome.png"), /^[A-Za-z0-9]{7}\.png$/);
+  assert.match(await upload({ length: 60 }, "holiday in Rome.png"), /^[0-9bcdfghjklmnpqrstvwxyz]{60}\.png$/, "no vowels, so no words by accident");
+  assert.match(await upload({}, "holiday in Rome.png"), /^\w{7}\.png$/);
   assert.match(await upload({ length: 12 }, "backup.tar.gz"), /^[A-Za-z0-9]{12}\.tar\.gz$/);
   assert.equal(await upload({ method: "same", name: "image" }, "me.jpeg"), "image.jpeg");
   assert.equal(await upload({ method: "same", name: "image" }, "SPOILER_me.jpeg"), "SPOILER_image.jpeg");
@@ -79,7 +81,11 @@ test("anonymise-file-names: random, one name or the time; the ending and a spoil
 
 test("preview-message: /preview shows the text only to you", async () => {
   const w = await world("preview-message");
-  assert.deepEqual(await w.command("preview", { message: "**hi**" }), { sent: [], local: ["**hi**"] });
+  assert.deepEqual((await w.command("preview", { message: "**hi**" })).sent, []);
+  const [, channelId, shown] = plain(w.D.calls.find((c) => c[0] === "receiveMessage"));
+  assert.deepEqual([channelId, shown.content, shown.author.id, shown.author.bot, shown.flags], ["10", "**hi**", "100", false, 64], "it looks like your own message");
+  const old = await world("preview-message", {}, { without: [5042] });
+  assert.deepEqual(await old.command("preview", { message: "**hi**" }), { sent: [], local: ["**hi**"] });
 });
 
 test("dont-round-my-timestamps: Discord's dates round down while it is on", async () => {
@@ -178,6 +184,9 @@ test("message-latency: marks messages that took long to arrive", async () => {
   assert.match(await row({}, 5000), /5 s/);
   assert.match(await row({ millis: true }, 5250), /5\.25 s|5250 ms/);
   assert.equal(await row({}, 900), "Today at 12:00");
+  assert.equal(await row({}, 1600), "Today at 12:00 · sent 2 s late", "in whole seconds, as it is shown");
+  assert.equal(await row({}, 125000), "Today at 12:00 · sent 2 min 5 s late");
+  assert.equal(await row({}, -5000), "Today at 12:00 · clock 5 s ahead");
   assert.match(await row({ from: 0.5 }, 900), /late/);
   assert.equal(await row({ self: false }, 5000, "100"), "Today at 12:00");
   assert.match(await row({}, 100 * 3600e3), /^Today at 12:00$/, "a nonce that isn't a time is no latency");
@@ -190,7 +199,8 @@ test("hide-media: a message's pictures go and come back from its menu, also afte
   await w.press("Hide media");
   let row = w.row(m).message;
   assert.equal(row.attachments.length + row.embeds.length, 0);
-  assert.match(textOf(row.content), /look[\s\S]*hidden/i);
+  assert.equal(textOf(row.content), "look");
+  assert.equal(row.edited, "media hidden", "small and muted after the text");
   await w.menu(m);
   await w.press("Show media");
   row = w.row(m).message;
@@ -252,7 +262,9 @@ test("copy-user-urls and reverse-image-search: from a message's menu", async () 
   const w = await world("copy-user-urls");
   await w.menu(w.message({}));
   await w.press("Copy user URL");
-  assert.equal(w.D.copied, "https://discord.com/users/200");
+  assert.equal(w.D.copied, "<https://discord.com/users/200>", "in <>, so it shows no preview where it is pasted");
+  assert.deepEqual(Object.keys(await w.menu(w.message({ author: "300", webhookId: "300" }))), ["Copy user URL"], "a bot's answer to a command");
+  assert.deepEqual(Object.keys(await w.menu(w.message({ author: { id: "9", username: "Hook", bot: true, discriminator: "0000" }, webhookId: "9" }))), []);
   const img = await world("reverse-image-search", { engine: "yandex" });
   await img.menu(img.message({ attachments: [{ url: "https://cdn.example/a b.png", content_type: "image/png" }] }));
   await img.press("Search image");
@@ -276,10 +288,9 @@ test("relationship-notifier: tells who removed you and what you were removed fro
   await w.dispatch({ type: "CHANNEL_DELETE", channel: { id: "30", type: 3 } });
   assert.equal(title(), "You are no longer in the group Friends");
   const own = await world("relationship-notifier");
-  const http = own.find("getAPIBaseURL");
-  await http.del({ url: "/users/@me/relationships/200" });
-  await http.del({ url: "/users/@me/guilds/1" });
-  await http.del({ url: "/channels/30" });
+  await own.request("del", { url: "/users/@me/relationships/200" });
+  await own.request("del", { url: "/users/@me/guilds/1" });
+  await own.request("del", { url: "/channels/30" });
   await own.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
   await own.dispatch({ type: "GUILD_DELETE", guild: { id: "1" } });
   await own.dispatch({ type: "CHANNEL_DELETE", channel: { id: "30", type: 3 } });
@@ -459,7 +470,7 @@ test("message-latency: bots are left out, and a row without a time gets no \"und
   const w = await world("message-latency");
   const late = (m) => w.row(w.message({ id: id(1.7e12 + 5000), nonce: id(1.7e12), ...m })).message.timestamp;
   assert.equal(late({ author: "300" }), "Today at 12:00", "a bot's nonce is no sending time");
-  assert.equal(late({ noTime: true }), "sent 5 s late");
+  assert.equal(late({ noTime: true }), undefined, "one grouped under another has no time to put it next to, as in the original");
 });
 
 test("user-messages-pronouns: a row without a time stays without; line breaks in pronouns are left out", async () => {
@@ -530,7 +541,7 @@ test("relationship-notifier: a removal is remembered at once, so closing Discord
   const w = await world("relationship-notifier");
   await w.dispatch({ type: "CONNECTION_OPEN" });
   await w.pass(6000);
-  await w.find("getAPIBaseURL").del({ url: "/users/@me/relationships/200" });
+  await w.request("del", { url: "/users/@me/relationships/200" });
   await w.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
   w.D.friends = {};
   await w.pass(2000);
@@ -588,4 +599,213 @@ test("translate: \"@silent\" isn't text to translate, or the message would notif
   const w = await world("translate", { mine: true, sendTo: "de" }, { fetch: (url, o) => { bodies.push(o.body); return answers({ "tl=de": [[["Hallo", "Hello"]], null, "en"] })(url); } });
   assert.equal(await w.send("@silent Hello"), "@silent Hallo");
   assert.deepEqual(bodies, ["q=Hello"]);
+});
+
+test("reveal-all-spoilers: a picture Discord marks as a spoiler (flags & 8)", async () => {
+  const w = await world("reveal-all-spoilers");
+  const m = w.message({ content: "", attachments: [{ id: "1", url: "a.png", filename: "a.png", flags: 8 }] });
+  assert.equal(w.row(m).message.attachments[0].isSpoiler, true);
+  await w.menu(m);
+  await w.press("Reveal spoilers");
+  const [a] = w.row(m).message.attachments;
+  assert.equal(!a.isSpoiler && !a.spoiler && !(a.flags & 8), true);
+  assert.equal(w.D.messages["500"].attachments[0].flags, 8, "Discord's own message stays as it is");
+});
+
+test("show-me-your-name: a system row without a name stays without", async () => {
+  const w = await world("show-me-your-name");
+  assert.equal(w.row(w.message({ type: 7 })).message.username, undefined);
+});
+
+/** That plugin next to an open chat with these messages. */
+async function open(name, settings, messages, o) {
+  const w = await world(name, settings, o);
+  messages.forEach((m, i) => w.message({ id: String(500 + i), ...m }));
+  w.openChat();
+  w.onScreen = () => Object.keys(w.chat.rows).sort();
+  w.shown = (id) => w.chat.rows[id].message;
+  return w;
+}
+
+test("custom-commands: tags from version 1.0.0 with $word are taken over", async () => {
+  const w = await world("custom-commands", { tags: { hi: "Hello $name, $greeting(good day)! $ephemeral" } });
+  assert.deepEqual((await w.command("hi", { name: "Ada" })).sent, ["Hello Ada, good day! $ephemeral"]);
+  const saved = async () => { await w.pass(2000); return w.savedConfig().plugins.settings["vencord-custom-commands"]; };
+  assert.equal((await saved()).tags.hi, "Hello {{name}}, {{greeting=good day}}! $ephemeral");
+  await w.command("tags", { action: "create", name: "price", message: "costs $much" });
+  const again = await world("custom-commands", await saved());
+  assert.deepEqual((await again.command("price")).sent, ["costs $much"], "only once: a $ is an ordinary sign now");
+});
+
+test("custom-rpc: links on the lines and pictures, a party and your own times; a changed setting shows at once", async () => {
+  const w = await world("custom-rpc", { name: "Chess", details: "A", detailsUrl: "https://a.example", state: "B", stateUrl: "nonsense", largeImage: "board", largeUrl: "https://b.example", partySize: 2, partyMax: 4, time: "custom", startTime: "1700000000000", endTime: "x" });
+  const shown = () => plain(w.D.dispatched.filter((e) => e.type === "LOCAL_ACTIVITY_UPDATE").map((e) => e.activity));
+  await w.pass(1000);
+  const a = shown()[0];
+  assert.deepEqual([a.details_url, a.state_url, a.assets.large_url, a.party, a.timestamps], ["https://a.example", undefined, "https://b.example", { size: [2, 4] }, { start: 1700000000000 }]);
+});
+
+test("blur-nsfw: channels and categories you name stay as they are", async () => {
+  const cover = async (except) => {
+    const w = await world("blur-nsfw", { except });
+    w.D.channels["11"].parent_id = "9";
+    return w.row(w.message({ channel_id: "11", attachments: [{ url: "a.png" }] })).message.attachments[0].isSpoiler;
+  };
+  assert.equal(await cover(""), true);
+  assert.equal(await cover("5, 11"), undefined);
+  assert.equal(await cover("9"), undefined);
+});
+
+test("irc-colors: a word of your own deals the colours anew", async () => {
+  const color = async (seed) => { const w = await world("irc-colors", seed === undefined ? {} : { seed }); return w.row(w.message({})).message.roleColor; };
+  assert.equal(await color(""), await color());
+  assert.notEqual(await color("x"), await color());
+});
+
+test("image-link: the open chat is drawn again when it is turned on or off; i-love-spam changes nothing there", async () => {
+  const modules = [atPath(6021, "modules/messages/isSpam.tsx", "exports.isSpam = function () { return true; }; exports.isSpammer = function () { return true; }"), { id: 6020, code: "module.exports = { hasOnlySimpleEmbed: function () { return true; }, isSingleLinkContent: function () { return true; } };" }];
+  for (const [name, change] of [["i-love-spam", 0], ["image-link", 1]]) {
+    const w = await open(name, {}, [{}, {}], { modules });
+    w.fushicho.plugins.setEnabled("vencord-" + name, false);
+    await w.draw();
+    assert.equal(w.chat.changes.length, change, name);
+    w.fushicho.plugins.setEnabled("vencord-" + name, true);
+    await w.draw();
+    assert.equal(w.chat.changes.length, 2 * change, name);
+  }
+});
+
+test("no-blocked-messages: blocking, unblocking and the switches show in the open chat at once", async () => {
+  const w = await open("no-blocked-messages", { ignored: false }, [{ author: "200" }, { author: "100" }, { author: "300" }]);
+  const loads = () => calls(w, "fetchMessages").length;
+  w.D.blocked["200"] = true;
+  await w.dispatch({ type: "RELATIONSHIP_ADD", relationship: { id: "200", type: 2 } });
+  await w.draw();
+  assert.deepEqual(w.onScreen(), ["501", "502"]);
+  assert.equal(loads(), 0);
+  delete w.D.blocked["200"];
+  await w.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { id: "200", type: 2 } });
+  await w.draw();
+  assert.equal(loads(), 1, "Discord loads what was left out");
+});
+
+test("message-logger: turned off, it lets Discord delete what it kept", async () => {
+  const w = await open("message-logger", {}, [{}, { attachments: [{ id: "1", filename: "a.png", url: "a" }, { id: "2", filename: "b.png", url: "b" }] }]);
+  await w.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10" });
+  await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "501", channel_id: "10", attachments: [{ id: "2", filename: "b.png", url: "b" }] } });
+  await w.draw();
+  assert.deepEqual(w.onScreen(), ["500", "501"]);
+  assert.deepEqual(plain(w.shown("501").attachments.map((a) => a.id)), ["1", "2"], "a file taken out of a message stays too");
+  assert.equal(w.shown("501").edited, "file deleted");
+  w.stop();
+  await w.draw();
+  assert.deepEqual(w.onScreen(), ["501"]);
+  assert.deepEqual(plain(w.shown("501").attachments.map((a) => a.id)), ["2"]);
+});
+
+test("message-logger: files taken out of a message can be let go, or not kept at all", async () => {
+  const files = { attachments: [{ id: "1", filename: "a.png", url: "a" }] };
+  const gone = () => ({ type: "MESSAGE_UPDATE", message: { id: "500", channel_id: "10", attachments: [] } });
+  const w = await open("message-logger", {}, [files]);
+  await w.dispatch(gone());
+  await w.menu(w.D.messages["500"]);
+  await w.press("Remove logged message");
+  await w.draw();
+  assert.equal(w.shown("500").attachments.length, 0);
+  assert.equal(w.shown("500").edited, "");
+  const off = await open("message-logger", { files: false }, [files]);
+  await off.dispatch(gone());
+  await off.draw();
+  assert.equal(off.shown("500").attachments.length, 0);
+});
+
+test("message-logger: a new message can't take the place of an old one to wipe it", async () => {
+  const w = await open("message-logger", {}, [{ content: "secret", state: "SENT" }]);
+  const next = (id, nonce, author) => w.dispatch({ type: "MESSAGE_CREATE", channelId: "10", message: { id, nonce, channel_id: "10", content: ".", author: w.D.users[author] } });
+  await next("600", "500", "200");
+  assert.deepEqual(w.onScreen(), ["500", "600"]);
+  w.message({ id: "700", author: "100", state: "SENDING" });
+  await next("701", "700", "100");
+  assert.deepEqual(w.onScreen(), ["500", "600", "701"], "your own message still replaces the one that was on its way");
+});
+
+test("reply-timestamp: only the time when both messages are of the same day", async () => {
+  const w = await world("reply-timestamp");
+  w.message({ id: "175928847299117063" });
+  const at = new Date("2016-04-30T11:18:25.796Z");
+  const name = (timestamp) => w.row(w.message({ id: "601", timestamp, messageReference: { message_id: "175928847299117063", channel_id: "10" } })).message.referencedMessage.message.username;
+  assert.match(name(new Date(+at + 60000)), /^Ada · \d\d:\d\d$/);
+  assert.match(name(new Date(+at + 3 * 864e5)), /2016/);
+});
+
+test("reverse-image-search: Bing too", async () => {
+  const w = await world("reverse-image-search", { engine: "bing" });
+  await w.menu(w.message({ attachments: [{ url: "https://cdn.example/a.png", content_type: "image/png" }] }));
+  await w.press("Search image");
+  assert.match(w.T.opened.at(-1), /^https:\/\/www\.bing\.com\/.*imgurl:https%3A%2F%2Fcdn\.example%2Fa\.png$/);
+});
+
+test("server-info: also the language and how strictly members are checked", async () => {
+  const w = await world("server-info");
+  Object.assign(w.D.guilds["1"], { preferredLocale: "en-GB", verificationLevel: 2 });
+  const [text] = (await w.command("serverinfo")).local;
+  assert.match(text, /en-GB/);
+  assert.match(text, /Verification level: Medium/);
+});
+
+test("streamer-mode-on-stream: turned off while you stream, it turns streamer mode off", async () => {
+  const w = await world("streamer-mode-on-stream");
+  const modes = () => plain(w.D.dispatched.filter((e) => e.type === "STREAMER_MODE_UPDATE").map((e) => e.value));
+  w.stop();
+  assert.deepEqual(modes(), [], "but only if it had turned it on");
+  w.fushicho.plugins.start("vencord-streamer-mode-on-stream");
+  await w.dispatch({ type: "STREAM_CREATE", streamKey: "guild:1:12:100" });
+  await w.pass(1000);
+  w.stop();
+  assert.deepEqual(modes(), [true, false]);
+});
+
+test("text-replace: a rule with a space at its ends also finds the first and last word", async () => {
+  const w = await world("text-replace", { rules: " u  =>  you " });
+  assert.equal(await w.send("u and u"), "you and you");
+  assert.equal(await w.send("ufo"), "ufo");
+});
+
+test("translate: under the message, with the language small and muted; also what AutoMod caught", async () => {
+  const w = await open("translate", {}, [{ content: "Hallo Welt" }, { content: "", type: 24, embeds: [{ type: "auto_moderation_message", rawDescription: "Hallo Welt" }] }], { fetch: answers({ "translate.googleapis.com": GOOGLE }) });
+  for (const id of ["500", "501"]) {
+    await w.menu(w.D.messages[id]);
+    await w.press("Translate");
+    await w.draw();
+  }
+  assert.deepEqual(plain(w.shown("500").content).map((n) => [n.type, textOf(n.content)]), [["text", "Hallo Welt"], ["text", "\nHello world"], ["subtext", "(translated from German)"]]);
+  assert.deepEqual(plain(w.shown("501").content).map((n) => [n.type, textOf(n.content)]), [["text", "Hello world"], ["subtext", "(translated from German)"]]);
+});
+
+test("unindent: also the code blocks you read", async () => {
+  const w = await open("unindent", {}, [{ nodes: [{ type: "text", content: "  a" }, { type: "blockQuote", content: [{ type: "codeBlock", lang: "js", content: "    if (a)\n\tb();\n\n      c();" }] }] }, { nodes: [{ type: "codeBlock", content: "a\n  b" }] }]);
+  const nodes = plain(w.shown("500").content);
+  assert.equal(nodes[0].content, "  a");
+  assert.deepEqual(nodes[1].content[0], { type: "codeBlock", lang: "js", content: "if (a)\nb();\n\n  c();" });
+  assert.equal(w.shown("501").content[0].content, "a\n  b");
+  assert.match(w.D.messages["500"].nodes[1].content[0].content, /^ {4}if/, "Discord's own nodes stay as they are");
+});
+
+test("user-messages-pronouns: not for bots; they appear in the open chat once a profile has loaded", async () => {
+  const w = await open("user-messages-pronouns", {}, [{ author: "200" }, { author: "300" }, { author: "100" }]);
+  w.D.profiles = { 200: { pronouns: "she/her" }, 300: { pronouns: "it/its" } };
+  await w.dispatch({ type: "USER_PROFILE_FETCH_SUCCESS", userId: "200", userProfile: { user_profile: { pronouns: "she/her" } } });
+  await w.draw();
+  assert.deepEqual(plain(w.chat.changes), [[[2, "500"]]], "only that person's messages are drawn again");
+  assert.equal(w.shown("500").timestamp, "Today at 12:00 · she/her");
+  assert.equal(w.shown("501").timestamp, "Today at 12:00");
+});
+
+test("custom-rpc: a changed setting shows within two seconds", async () => {
+  const { def } = LIBRARY.find((p) => p.id === "vencord-custom-rpc");
+  const w = await discordWorld({ page: def.settings, settings: { name: "Chess" }, plugin: (api) => def.start(api) });
+  await w.pass(1000);
+  w.api.settings.set("name", "Go");
+  await w.pass(2000);
+  assert.deepEqual(plain(w.D.dispatched.filter((e) => e.type === "LOCAL_ACTIVITY_UPDATE").map((e) => e.activity.name)), ["Chess", "Go"]);
 });

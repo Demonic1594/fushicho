@@ -9,6 +9,7 @@ import { errorMessage, later } from "../util";
 import { createCommands } from "./commands";
 import { createCommon } from "./common";
 import { createBunny } from "./bunny";
+import { guardEarlyLoads } from "./earlyLoad";
 import { createEager, vdFilters } from "./eager";
 import {
   checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, normalizeSource, PLUGIN_ID_PREFIX, slugFor, STORAGE_DIR, versionOf,
@@ -280,7 +281,15 @@ export function createCompat(deps: CompatDeps) {
     findAll: function (filter: any) { return all(filter); },
     findByProps: function (...props: any[]) { return fallbacks.findByProps(props, byPropsOne); },
     findByPropsAll: function (...props: any[]) { return all(f.byProps.apply(null, props)); },
-    findByName: function (name: string, defaultExp?: boolean) { return one(f.byName(name, defaultExp)); },
+    findByName: function (name: string, defaultExp?: boolean) {
+      // Plugins that ask for "create" mean the library that makes stores, whose
+      // default export it is; other functions have that name too. As in Kettu and Revenge.
+      if (name === "create" && defaultExp === undefined) {
+        const m = one(f.byName(name, false));
+        if (m != null) return m.default;
+      }
+      return one(f.byName(name, defaultExp));
+    },
     findByNameAll: function (name: string, defaultExp?: boolean) { return all(f.byName(name, defaultExp)); },
     findByDisplayName: function (name: string, defaultExp?: boolean) { return one(f.byDisplayName(name, defaultExp)); },
     findByDisplayNameAll: function (name: string, defaultExp?: boolean) { return all(f.byDisplayName(name, defaultExp)); },
@@ -748,8 +757,11 @@ export function createCompat(deps: CompatDeps) {
   // there) or is about to reload, every pending save (also of storages plugins
   // made themselves) and the module cache are written at once.
   // Listened for from the first Vendetta plugin start on, never at boot.
+  let earlyLoadsGuarded = false;
   let appStateHooked = false;
+  /** Before Discord reloads and when it is left. */
   function flushAll(): void {
+    startGuard.leaving();
     // A copy: saving takes a storage out of the set (or puts it back when it fails).
     Array.from(unsavedStorages).forEach(function (s) { s.flush(); });
     try {
@@ -870,6 +882,10 @@ export function createCompat(deps: CompatDeps) {
     const id = d.meta.id;
     const name = d.meta.manifest.name;
     const before = eager.stats();
+    if (!earlyLoadsGuarded && deps.guardPatcher) {
+      earlyLoadsGuarded = true;
+      guardEarlyLoads({ metro: deps.metro, patcher: deps.guardPatcher, log: log, loading: eager.loading });
+    }
     ensureGlobals();
     hookAppState();
     const vendetta = vendettaFor(api, d, d.storage ? d.storage.proxy : {}, run);

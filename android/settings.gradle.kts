@@ -1,3 +1,4 @@
+// CI caches what is downloaded from these repositories under a key made from the Gradle files.
 pluginManagement {
     repositories {
         google()

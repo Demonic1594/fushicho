@@ -13,6 +13,17 @@ import java.io.File
 import java.io.IOException
 
 class ApkZipTest {
+    /** A download that was cut off has no zip directory at its end. */
+    @Test fun aCutOffDownloadIsNamedAsThat() {
+        val whole = TestZips.apk(tmp.newFile("whole.apk"), extra = mapOf("lib/x.so" to ByteArray(20_000)))
+        assertEquals(null, ApkZip.problem("whole.apk", ApkZip.kind(whole)))
+        val cut = tmp.newFile("cut.apk").apply { writeBytes(whole.readBytes().let { it.copyOf(it.size / 2) }) }
+        val text = ApkZip.problem("cut.apk", ApkZip.kind(cut))!!
+        assertTrue(text, "cut off" in text && "download it again" in text)
+        assertTrue("without any APK" in ApkZip.problem("x.zip", ZipKind.OTHER_ZIP)!!)
+        assertTrue("not both" in ApkZip.problem("x.apks", ZipKind.BUNDLE)!!)
+    }
+
     @get:Rule val tmp = TemporaryFolder()
 
     @Test fun kinds() {

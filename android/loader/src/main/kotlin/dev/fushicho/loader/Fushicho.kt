@@ -7,11 +7,11 @@ import dev.fushicho.loader.io.AtomicFiles
 import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.CounterFile
 import dev.fushicho.loader.io.ConfigStore
-import dev.fushicho.loader.io.CoreExtractor
 import dev.fushicho.loader.io.ExitReasons
 import dev.fushicho.loader.io.FastCoreFiles
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.io.NativeStartGuard
+import dev.fushicho.loader.io.PlainCore
 import android.os.Build
 import dev.fushicho.loader.diagnostics.HookCheck
 import dev.fushicho.loader.diagnostics.NetworkProbe
@@ -49,11 +49,13 @@ class Fushicho(
     val home = File(dataDir, "files/fushicho")
     private val pluginsDir = File(home, "plugins")
     private val nativeFile = File(home, "native.js")
-    private val coreFile = File(home, "fushicho.js")
     private val devCoreFile = File(home, "dev/fushicho.js")
 
     private val configStore = ConfigStore(File(home, "config.json"))
     private val fastCore = FastCoreFiles(home, modulePath?.let(::File))
+    private val plainCore = PlainCore(modulePath?.let(::File), LoaderInfo.CORE_ASSET, File(home, "fushicho.js")) {
+        Fushicho::class.java.classLoader?.getResourceAsStream(LoaderInfo.CORE_ASSET)
+    }
     private val bootGuard = BootGuard(File(home, "boot-count"), ExitReasons)
 
     /** `System.currentTimeMillis()` when the loader started in this process (the payload's `startedAt`). */
@@ -235,7 +237,7 @@ class Fushicho(
         val config = loadConfig { configStore.loadForNewCore() }
 
         val devCore = devCorePath(config)
-        val packagedCore = packagedCorePath()
+        val packagedCore = plainCore.find()
         // A start that can never send boot.ok (no bridge, or no core at all) must not count
         // toward the crash loop, or a healthy Discord would end up in safe mode.
         val countable = SafeModePolicy.countsTowardCrashLoop(bridgeInstalled, devCore, packagedCore)
@@ -249,7 +251,8 @@ class Fushicho(
         // Safe mode still loads the packaged core so the user can turn safe mode off in Discord;
         // the core keeps plugins and JS tweaks off. The dev core is never used in safe mode.
         val chosenCore = SafeModePolicy.chooseCore(devCore, packagedCore, decision.safeMode)
-        val corePath = precompiled(chosenCore, decision.safeMode) ?: chosenCore
+        val corePath = precompiled(chosenCore, decision.safeMode)
+            ?: if (chosenCore == packagedCore) plainCore.verify() else chosenCore
         if (corePath == null) Logger.e("No core available; Discord loads without Fushicho")
 
         val versions = DiscordInfo.versions(packageName)
@@ -285,7 +288,7 @@ class Fushicho(
             if (nativeOutcomes.any { it.id == FastCore.id && !it.enabled }) fastCore.forget()
             return null
         }
-        if (safeMode || core != coreFile.absolutePath) {
+        if (safeMode || core != plainCore.target.absolutePath) {
             FastCore.result = TweakResult(note = if (safeMode) "safe mode runs the plain core" else "the dev core runs instead")
             return null
         }
@@ -296,6 +299,7 @@ class Fushicho(
 
     /** React Native couldn't load the precompiled core; the plain one runs in this start. */
     private fun precompiledFailed() {
+        plainCore.verify()
         fastCore.notUsed()
         FastCore.result = TweakResult(note = "the precompiled core could not be loaded; the plain core is used")
     }
@@ -309,28 +313,6 @@ class Fushicho(
         }
         Logger.w("devCore is on but ${devCoreFile.absolutePath} is missing; using the packaged core")
         return null
-    }
-
-    /** Extracts (or repairs) the packaged core and returns its path, or null if there is none. */
-    private fun packagedCorePath(): String? {
-        val ok = try {
-            if (modulePath != null && File(modulePath).isFile) {
-                CoreExtractor.fromApk(File(modulePath), LoaderInfo.CORE_ASSET, coreFile)
-            } else {
-                CoreExtractor.fromStream({ Fushicho::class.java.classLoader?.getResourceAsStream(LoaderInfo.CORE_ASSET) }, coreFile)
-            }
-        } catch (t: Throwable) {
-            Logger.e("Could not extract the core", t)
-            false
-        }
-        return when {
-            ok -> coreFile.absolutePath
-            coreFile.isFile -> {
-                Logger.w("Using the previously extracted core")
-                coreFile.absolutePath
-            }
-            else -> null
-        }
     }
 
     private inline fun step(name: String, block: () -> Unit) {

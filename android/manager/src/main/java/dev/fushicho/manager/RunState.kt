@@ -2,6 +2,7 @@
 package dev.fushicho.manager
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import dev.fushicho.manager.core.ApkZip
@@ -324,6 +325,15 @@ data class Pending(
     /** Keep the APKs after a successful install ([PatchJob.keepInstalledApks]). */
     val keepApks: Boolean = false,
 ) {
+    /** Whether Android installed these APKs without the manager hearing of it (see [ReadyApks.wereInstalled]). */
+    @Suppress("DEPRECATION")
+    fun wereInstalled(context: Context): Boolean = try {
+        val info = context.packageManager.getPackageInfo(packageName, 0)
+        ReadyApks.wereInstalled(outputs, info.applicationInfo?.sourceDir?.let(::File), info.lastUpdateTime)
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
+    }
+
     companion object {
         private const val PREFS = "pending"
 

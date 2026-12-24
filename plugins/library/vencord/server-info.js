@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-server-info",
   name: "Server info",
   description: "/serverinfo tells who owns this server, how old it is, and how many members, channels and roles it has.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "ServerInfo", by: ["Ven", "Nuckyz"], differs: "A slash command that answers in the chat, only to you, instead of a window. It doesn't list friends and blocked people in the server." },
   start(api) {
@@ -28,6 +28,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
           "Channels: " + Object.keys(channels || {}).length,
           "Roles: " + Object.keys(d.roles(guild.id)).filter((id) => id !== guild.id).length,
           "Boost level: " + (guild.premiumTier || 0) + (guild.premiumSubscriberCount ? ", " + guild.premiumSubscriberCount + " boosts" : ""),
+          guild.preferredLocale ? "Language: " + guild.preferredLocale : null,
+          "Verification level: " + (["None", "Low", "Medium", "High", "Highest"][guild.verificationLevel || 0] || "unknown"),
           guild.vanityURLCode ? "Link: https://discord.gg/" + guild.vanityURLCode : null,
           guild.icon ? "Icon: <" + image("icons", guild.icon) + ">" : null,
           guild.banner ? "Banner: <" + image("banners", guild.banner) + ">" : null,
