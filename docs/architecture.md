@@ -273,7 +273,8 @@ Starts are not counted when the bridge or the core isn't present, because no `bo
 could arrive then.
 
 How the last counted start ended (Android 11 and newer). When the loader counts a start it also
-writes `home/boot-start` (`<pid> <ms>`). The next process, the first time it reads the count
+writes `home/boot-start` (`<pid> <ms>`, then ` x<n>` when this
+process made n of the counts: a reload before `boot.ok` counts too). The next process, the first time it reads the count
 (at its start, or when Discord's bundle loads if Android can't be asked that early), asks Android
 how that process ended (`ActivityManager.getHistoricalProcessExitReasons` for that pid, this app's
 own processes only) and removes the file:
@@ -282,7 +283,7 @@ own processes only) and removes the file:
   crash signal such as SIGSEGV or SIGABRT, or `System.exit` with a status other than 0): it
   counts, as before;
 - anything else (the user closed Discord, Android stopped it in the background, it was updated):
-  it is taken off the count (`count - 1`), so closing Discord before it finishes starting never
+  what it counted is taken off again, so closing Discord before it finishes starting never
   leads to crash-loop safe mode;
 - no answer (Android 10 or older, no record for that pid, `REASON_UNKNOWN`, a record older than
   the start, or the call failed): it counts, as before.

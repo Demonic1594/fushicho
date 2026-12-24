@@ -222,4 +222,30 @@ class ExitReasonsTest {
         // The uncountable start left no record, so nothing is taken off twice.
         assertEquals(1, process(android).readCount())
     }
+
+    @Test fun reloadsInAProcessThatDidNotCrashAllComeOff() {
+        val android = FakeAndroid()
+        repeat(4) {
+            val guard = process(android)
+            assertFalse("start $it", guard.onInject(false).safeMode)
+            assertFalse("reload in start $it", guard.onInject(false).safeMode) // before boot.ok
+            android.end(10) // closed by the user
+        }
+        assertEquals(0, process(android).readCount())
+    }
+
+    @Test fun anEarlierProcessWithThisPidIsSettledToo() {
+        val android = FakeAndroid()
+        process(android).onInject(false)
+        android.end(10)
+        android.pid = 100 // the phone restarted and Discord got the same pid
+        assertEquals(0, process(android).readCount())
+    }
+
+    @Test fun startRecordsOfAProcessThatCountedMoreThanOnce() {
+        val r = StartRecord(4321, 1_765_000_000_123, starts = 2)
+        assertEquals("4321 1765000000123 x2", SafeModePolicy.formatStartRecord(r))
+        assertEquals(r, SafeModePolicy.parseStartRecord("4321 1765000000123 x2"))
+        for (bad in listOf("1 2 x", "1 2 x0", "1 2 x-1", "1 2 x2 3")) assertNull(bad, SafeModePolicy.parseStartRecord(bad))
+    }
 }
