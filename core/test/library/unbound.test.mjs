@@ -546,3 +546,18 @@ test("keyword-notify: whole words also in other alphabets", async () => {
   assert.equal(await hits("\u03BD\u03B1\u03B9", "\u03BD\u03B1\u03B9;"), 1);
   assert.equal(await hits("\u732B", "\u732B\u304C\u597D\u304D"), 1, "no spaces between words there");
 });
+
+test("uwuifier: @everyone still works, and a message isn't made too long to send", async () => {
+  const w = await world("uwuifier", { on: true, faces: false, stutter: false });
+  assert.equal(await w.send("really @everyone and @here"), "weawwy @everyone and @here");
+  const long = "no ".repeat(660).trim();
+  assert.equal(await w.send(long), long);
+});
+
+test("aussie-speech: in the middle of a sentence, with a curly apostrophe, and not too long to send", async () => {
+  const w = await world("aussie-speech");
+  assert.equal(await w.send("Well I don't know. I don't know"), "Well dunno. Dunno");
+  assert.equal(await w.send("I don\u2019t know"), "Dunno");
+  const long = "hi ".repeat(660).trim();
+  assert.equal(await w.send(long), long);
+});
