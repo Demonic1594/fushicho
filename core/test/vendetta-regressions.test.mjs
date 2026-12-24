@@ -170,6 +170,17 @@ test("Reload Discord on a plugin's page saves what its storage still has waiting
   assert.ok(writes.findIndex((x) => x.startsWith("fs.write vendetta/storage/")) < writes.indexOf("app.reload"), writes.join(", "));
 });
 
+test("Reload and restart from anywhere else save what Vendetta storages still have waiting too", async () => {
+  for (const how of ["reload", "restart"]) {
+    const { w, vd } = await vdWorld();
+    vd.plugin.storage.picked = "blue";
+    w.fushicho.app[how]();
+    await w.settle(20);
+    assert.equal(how === "reload" ? w.T.reloads : w.T.restarts, 1, how);
+    assert.equal((stored(w) || {}).picked, "blue", how);
+  }
+});
+
 test("createMMKVBackend with a plugin's id is that plugin's storage, as in Vendetta (sync plugins copy settings with it)", async () => {
   const { w, vd, plugin } = await vdWorld();
   vd.plugin.storage.picked = "blue";

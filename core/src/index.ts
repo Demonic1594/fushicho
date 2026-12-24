@@ -444,7 +444,10 @@ function main(): void {
   let bootOkSent = false;
   const appActions = createAppActions({
     bridge: bridge, metro: metro, log: createLogger("app"), toast: function (t) { toast(t); },
-    flush: function () { return config.flush(); },
+    flush: function () {
+      compat.flushStorage(); // first: the bridge then does these writes before the reload
+      return config.flush();
+    },
     beforeReload: function () {
       if (bootOkSent || !ready) return Promise.resolve();
       return bridge.call("boot.ok").then(function () {
