@@ -462,3 +462,19 @@ test("unit-converter: a decimal comma after 0, very small sizes, and C# are read
   assert.equal(text("a 10 km' b"), "a 10 km (\u2248 6.21 mi)' b");
   for (const s of ["5 C# devs", "10 C++ jobs", "the 5 C's"]) assert.equal(text(s), s);
 });
+
+test("cron-explainer: uneven steps are said as they run, and */2 leaves the weekday in charge", async () => {
+  const w = await world("cron-explainer");
+  const cron = async (expression) => (await w.command("cron", { expression })).local[0];
+  assert.match(await cron("*/40 * * * *"), /at minute 0, 40/i);
+  assert.doesNotMatch(await cron("*/40 * * * *"), /every 40/i);
+  assert.match(await cron("*/20 */2 * * *"), /every 20 minutes, every 2 hours/i);
+  assert.doesNotMatch(await cron("*/10 */5 * * *"), /every 5 hours/i);
+  // crontab(5): either day is enough only if neither field starts with *.
+  const days = (out) => out.match(/<t:(\d+):F>/g).map((t) => new Date(Number(t.slice(3, -3)) * 1000));
+  const both = await cron("0 0 */2 * MON");
+  assert.ok(days(both).every((d) => d.getDay() === 1 && d.getDate() % 2 === 1), both);
+  assert.doesNotMatch(both, / or on /);
+  assert.ok(days(await cron("0 0 1 * MON")).some((d) => d.getDate() !== 1));
+  assert.match(await cron("0 0 1 * MON"), / or on Monday/);
+});

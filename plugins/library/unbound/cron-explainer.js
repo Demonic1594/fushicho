@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-cron-explainer",
   name: "Cron explainer",
   description: "/cron 30 9 * * MON-FRI says when that runs, and its next five runs.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Cron Explainer", by: ["adrian"], differs: "Reads schedules in your phone's time zone only." },
   start(api) {
@@ -42,19 +42,21 @@ typeof fushicho === "object" && fushicho.plugins.register({
       });
       return runs.map((r) => name(r[0]) + (r[1] > r[0] ? (r[1] > r[0] + 1 ? "–" : ", ") + name(r[1]) : "")).join(", ");
     }
+    // With both days given, either one is enough; not if one of the fields starts with *, as */2 does.
+    const eitherDay = (parts) => parts[2].charAt(0) !== "*" && parts[4].charAt(0) !== "*";
     function explain(text, lists) {
       const parts = text.split(" ");
-      const every = (i, unit) => {
+      const every = (i, unit, all) => { // */40 is no "every 40 minutes": it runs at :00 and :40, then at :00 again
         const step = /^\*(?:\/(\d+))?$/.exec(parts[i]);
-        return step ? "every " + (step[1] && step[1] !== "1" ? step[1] + " " + unit + "s" : unit) : null;
+        return step && all % Number(step[1] || 1) === 0 ? "every " + (step[1] && step[1] !== "1" ? step[1] + " " + unit + "s" : unit) : null;
       };
       const minutes = lists[0];
       const hours = lists[1];
       let out;
       if (minutes.length * hours.length <= 6) out = "At " + [].concat.apply([], hours.map((h) => minutes.map((m) => pad(h) + ":" + pad(m)))).join(", ");
-      else out = (every(0, "minute") || "at minute " + say(minutes, String)) + (parts[1] === "*" ? "" : ", " + (every(1, "hour") || "in the hours " + say(hours, (h) => pad(h) + ":00")));
+      else out = (every(0, "minute", 60) || "at minute " + say(minutes, String)) + (parts[1] === "*" ? "" : ", " + (every(1, "hour", 24) || "in the hours " + say(hours, (h) => pad(h) + ":00")));
       if (parts[2] !== "*") out += ", on day " + say(lists[2], String) + " of the month";
-      if (parts[4] !== "*") out += (parts[2] !== "*" ? " or on " : ", on ") + say(lists[4], (n) => DAYS[n]);
+      if (parts[4] !== "*") out += (parts[2] === "*" ? ", on " : eitherDay(parts) ? " or on " : " and only on ") + say(lists[4], (n) => DAYS[n]);
       if (parts[3] !== "*") out += ", in " + say(lists[3], (n) => MONTHS[n - 1]);
       return out.charAt(0).toUpperCase() + out.slice(1);
     }
@@ -66,10 +68,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
       day.setHours(0, 0, 0, 0);
       const out = [];
       for (let i = 0; i < 366 * 8 + 3 && out.length < 5; i++, day.setDate(day.getDate() + 1)) { // eight years: 29 February can be that far
-        // As cron does it: with both days given, either one is enough.
         const inMonth = has(2, day.getDate());
         const inWeek = has(4, day.getDay());
-        if (!has(3, day.getMonth() + 1) || !(parts[2] !== "*" && parts[4] !== "*" ? inMonth || inWeek : inMonth && inWeek)) continue;
+        if (!has(3, day.getMonth() + 1) || !(eitherDay(parts) ? inMonth || inWeek : inMonth && inWeek)) continue;
         lists[1].forEach((h) => lists[0].forEach((m) => {
           const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
           if (out.length < 5 && at.getTime() > now && at.getHours() === h) out.push(at); // an hour the clocks skip doesn't run
