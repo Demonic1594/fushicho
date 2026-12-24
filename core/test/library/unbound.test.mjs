@@ -578,3 +578,9 @@ test("discord-status: an answer it can't read isn't good news", async () => {
     assert.match((await w.command("discordstatus")).local[0], /can't ask/i, body);
   }
 });
+
+test("uwuifier: a silent message stays silent", async () => {
+  const w = await world("uwuifier", { on: true, faces: false, stutter: false });
+  assert.equal(await w.send("@silent hello"), "@silent hewwo");
+  assert.equal(await w.send("really @silent"), "weawwy @siwent", "only at the start it means something");
+});
