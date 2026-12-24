@@ -60,7 +60,7 @@ Everything lives in Discord's data folder, `files/fushicho/` (`home`):
 |---|---|---|
 | `config.json` | loader, bridge | Settings (contract §3). A corrupted file is kept as `config.json.corrupt` and replaced by defaults. |
 | `native.js` | loader | Payload set as `globalThis.__fushicho_native` before anything else runs (contract §2). |
-| `fushicho.js` | loader | The core, copied out of the loader APK when its size or CRC differs. |
+| `fushicho.js` | loader | The core, copied out of the loader APK when its size differs, or its CRC when it is about to run. |
 | `dev/fushicho.js` | you | Used instead of the packaged core when `config.devCore` is `true`. |
 | `plugins/*.js` | you / core | Plugins, run in file-name order (code-point order, hidden files skipped). |
 | `boot-count` | loader, bridge | Crash-loop counter (contract §5). |

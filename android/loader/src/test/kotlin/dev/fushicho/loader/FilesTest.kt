@@ -5,7 +5,9 @@ import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.CoreExtractor
 import dev.fushicho.loader.io.CounterFile
+import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.io.NativeStartGuard
+import dev.fushicho.loader.io.PlainCore
 import dev.fushicho.loader.logic.JsonValues
 import dev.fushicho.loader.logic.SafeModePolicy
 import org.junit.Assert.assertArrayEquals
@@ -393,5 +395,40 @@ class FilesTest {
         s.file.writeText("[2]")
         s.load()
         assertEquals("[2]", s.corruptFile.readText())
+    }
+
+    @Test fun thePlainCoreIsReadOnlyWhenItRuns() {
+        val target = File(tmp.root, "home/fushicho.js")
+        val core = PlainCore(apkWith("assets/fushicho.js", "the core".toByteArray()), "assets/fushicho.js", target) { null }
+        assertEquals("extracted when it is missing", target.absolutePath, core.find())
+        assertEquals("the core", target.readText())
+        target.writeText("older") // another size: a new loader, or a write that was cut short
+        core.find()
+        assertEquals("the core", target.readText())
+        target.writeText("THE CORE") // damaged
+        assertEquals(target.absolutePath, core.find())
+        assertEquals("a start on the precompiled core doesn't read it", "THE CORE", target.readText())
+        assertEquals(target.absolutePath, core.verify())
+        assertEquals("repaired before it runs", "the core", target.readText())
+    }
+
+    @Test fun thePlainCoreWithoutAnApkComesFromTheResource() {
+        val target = File(tmp.root, "home/fushicho.js")
+        assertNull(PlainCore(null, "assets/fushicho.js", target) { null }.find())
+        assertEquals(target.absolutePath, PlainCore(null, "assets/fushicho.js", target) { "res".byteInputStream() }.find())
+        assertEquals("res", target.readText())
+        // Nothing to extract from any more: what is there is better than nothing.
+        assertEquals(target.absolutePath, PlainCore(File(tmp.root, "gone.apk"), "assets/fushicho.js", target) { null }.verify())
+    }
+
+    @Test fun onlyFilesThatMustSurviveAPowerCutWaitForTheDisk() {
+        for (path in listOf("logs/core.log", "vendetta/start-guard.json", "vendetta/metro-cache.json")) assertFalse(path, HomeFs.needsSync(path))
+        for (path in listOf("config.json", "plugins/lib-a.js", "plugins/vd-b.js", "vendetta/storage/b.json", "vendetta/files/logs/x", "vendetta/mmkv/c.json", "crashes.json", "logs")) {
+            assertTrue(path, HomeFs.needsSync(path))
+        }
+        // The names are the core's own (core/src/compat): a rename there must show here.
+        val core = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "core/src/compat") }.first { it.isDirectory }
+        assertTrue(File(core, "startGuard.ts").readText().contains("START_GUARD_FILE = \"vendetta/start-guard.json\""))
+        assertTrue(File(core, "index.ts").readText().contains("METRO_CACHE_FILE = \"vendetta/metro-cache.json\""))
     }
 }

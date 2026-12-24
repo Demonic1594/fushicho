@@ -106,7 +106,8 @@ class WorkService : Service() {
 
     /**
      * The manager was swiped away (see [BackgroundRules.swipingAwayEndsRun]). If the user had
-     * already confirmed, Android still installs and its result is handled as usual.
+     * already confirmed, Android still installs; its result may not arrive any more, so Home checks
+     * for that when it opens again ([dev.fushicho.manager.core.ReadyApks.wereInstalled]).
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)

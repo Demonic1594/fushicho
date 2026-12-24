@@ -55,6 +55,10 @@ jobs:
           FUSHICHO_SMOKE_TARGET: ${{ github.workspace }}/android/manager/build/outputs/apk/release/manager-release.apk
         run: |
           shellcheck -x scripts/*.sh scripts/test/*.sh
+          bash scripts/test/check-signatures.test.sh
+          # The same check the publish job makes, with the real apksigner on the APKs built above.
+          bash scripts/check-signatures.sh "$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" \
+            "$FUSHICHO_SMOKE_LOADER" "$FUSHICHO_SMOKE_TARGET"
           bash scripts/test/patch-discord.test.sh
 
       # The APKs themselves aren't uploaded as Actions artifacts (the account's artifact storage
@@ -147,11 +151,8 @@ jobs:
         id: certs
         run: |
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          for apk in android/loader/build/outputs/apk/release/loader-release.apk android/manager/build/outputs/apk/release/manager-release.apk; do
-            "$apksigner" verify --print-certs "$apk" | grep -m1 "SHA-256" | tee -a "$RUNNER_TEMP/certs.txt"
-          done
-          sha=$(head -1 "$RUNNER_TEMP/certs.txt" | awk '{print $NF}')
-          [ "$(awk '{print $NF}' "$RUNNER_TEMP/certs.txt" | sort -u | wc -l)" = 1 ] || { echo "::error::loader and manager are signed with different keys"; exit 1; }
+          sha=$(bash scripts/check-signatures.sh "$apksigner" \
+            android/loader/build/outputs/apk/release/loader-release.apk android/manager/build/outputs/apk/release/manager-release.apk)
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
           rm -f "$RUNNER_TEMP/fushicho.p12"
 

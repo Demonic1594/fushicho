@@ -51,4 +51,20 @@ class ReadyApksTest {
         assertFalse(ReadyApks.sameKey(null, "ab".repeat(32)))
         assertFalse(ReadyApks.sameKey(null, null))
     }
+
+    /** Android 14+ drops the result of an install that finishes after the manager was swiped away. */
+    @Test fun apksThatAndroidInstalledMeanwhileAreFound() {
+        val base = apk("base-487-lspatched.apk", 900, 1_000_000)
+        val files = listOf(base, apk("split_config.en-487-lspatched.apk", 80, 1_001_000))
+        val installed = File(tmp.newFolder("app"), "base.apk").apply { writeBytes(base.readBytes()) }
+        assertTrue(ReadyApks.wereInstalled(files, installed, installedAt = 1_002_000))
+        assertFalse("installed before these were written", ReadyApks.wereInstalled(files, installed, installedAt = 1_000_500))
+        installed.writeBytes(ByteArray(900) { 1 })
+        assertFalse("another build of the same size", ReadyApks.wereInstalled(files, installed, installedAt = 1_002_000))
+        installed.writeBytes(ByteArray(901))
+        assertFalse("another app", ReadyApks.wereInstalled(files, installed, installedAt = 1_002_000))
+        assertFalse(ReadyApks.wereInstalled(files, File(tmp.root, "gone.apk"), installedAt = 1_002_000))
+        assertFalse(ReadyApks.wereInstalled(files, null, installedAt = 1_002_000))
+        assertFalse(ReadyApks.wereInstalled(emptyList(), installed, installedAt = 1_002_000))
+    }
 }
