@@ -389,3 +389,15 @@ test("more-tags: a bot's answer to a command isn't a webhook", async () => {
   assert.equal(tag({ id: "900", username: "hook", discriminator: "0000", bot: true }), "WEBHOOK");
   assert.equal(tag({ id: "900", username: "hook", bot: true }), "WEBHOOK");
 });
+
+test("better-spoiler: threads count as the channel they are in, channels not as their category", async () => {
+  const covered = async (settings, channel) => {
+    const w = await world("better-spoiler", settings);
+    w.D.channels["40"] = { id: "40", guild_id: "1", name: "x", ...channel };
+    return w.row(w.message({ channel_id: "40", attachments: [{ url: "a" }] })).message.attachments[0].isSpoiler === true;
+  };
+  assert.equal(await covered({ nsfw: true }, { type: 11, parent_id: "11" }), true);
+  assert.equal(await covered({ channels: "11" }, { type: 11, parent_id: "11" }), true);
+  assert.equal(await covered({ nsfw: true }, { type: 11, parent_id: "10" }), false);
+  assert.equal(await covered({ channels: "11" }, { type: 0, parent_id: "11" }), false);
+});
