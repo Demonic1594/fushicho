@@ -432,9 +432,10 @@ Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core sti
   depends on Discord's internals and may not appear in every Discord version.
 - **From Discord's icon.** Long-press Discord's icon on the home screen and pick **Fushicho
   safe mode**. Discord opens (or reloads) in safe mode, even when Fushicho's settings page
-  doesn't show. The shortcut appears after Discord has been opened once with Fushicho. If
-  Discord's own shortcuts already fill the launcher's slots it can't be added; `loader.log`
-  then has a `Recovery:` line saying so.
+  doesn't show. The shortcut appears after Discord has been opened once with Fushicho. It
+  takes the place of the least important of Discord's own shortcuts (recent chats) when they
+  fill all of them. On Android 9 and 10 it can't do that; `loader.log` then has a `Recovery:`
+  line saying so.
 - **Two-finger hold.** Right after opening Discord (within about 5 seconds), hold two fingers
   on the screen for 3 seconds. A dialog offers **Reload**, **Start in safe mode**, **Turn off
   all plugins** (every plugin is switched off at the next normal start; turn them back on one

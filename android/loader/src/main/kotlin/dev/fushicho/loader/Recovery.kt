@@ -14,6 +14,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -354,9 +355,16 @@ class Recovery(
             .setIntent(intent)
         drawIcon(context)?.let(builder::setIcon)
         val added = try {
-            manager.addDynamicShortcuts(listOf(builder.build()))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // Discord fills every slot with recent chats. A push makes room, as Discord's own do:
+                // Android drops the lowest-ranked one. Rank 0: a launcher only shows the first few.
+                manager.pushDynamicShortcut(builder.setRank(0).build())
+                manager.dynamicShortcuts.any { it.id == RecoveryLogic.SHORTCUT_ID }
+            } else {
+                manager.addDynamicShortcuts(listOf(builder.build()))
+            }
         } catch (e: IllegalArgumentException) {
-            // Discord's own shortcuts can fill the launcher's slots.
+            // Before Android 11, Discord's own shortcuts can fill the launcher's slots.
             Logger.w("Recovery: launcher shortcut not added: ${e.message} (limit ${manager.maxShortcutCountPerActivity}); use the two-finger hold")
             return
         } catch (e: IllegalStateException) {

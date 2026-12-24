@@ -368,6 +368,8 @@ on Android 17; the core runs inside Discord (its start notice shows).
   runs. All of them were always "unknown".
 - A tweak whose needed parts are all there says "Active" at once, not "Waiting for
   Discord…" for half a minute because of an optional part.
+- The **Fushicho safe mode** shortcut on Discord's icon shows up also when Discord
+  has filled all 15 places with recent chats: it takes the least important one's.
 - The Discord check says when Discord really loads the send button (send a message
   once) and the spam check (tap a reply to jump to its message once).
 

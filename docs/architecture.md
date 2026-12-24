@@ -308,7 +308,9 @@ uses the safe mode above; every step logs one `Recovery:` line in `loader.log`.
 
 - **Launcher shortcut.** On Discord's first screen the loader publishes a dynamic shortcut
   "Fushicho safe mode" (id `fushicho-safe-mode`, icon drawn in code) with
-  `ShortcutManager.addDynamicShortcuts`, so it never replaces Discord's own shortcuts. Its
+  `ShortcutManager.pushDynamicShortcut`. Discord fills every slot (15 on a Samsung phone) with
+  recent chats; the push makes room as Discord's own do: Android drops the lowest-ranked one.
+  Before Android 11 there is no push, only `addDynamicShortcuts`, which needs a free slot. Its
   intent targets Discord's launcher activity with the action `dev.fushicho.action.SAFE_MODE`.
   The launcher activity's `onCreate` (hooked on `Activity`) and `onNewIntent` see that action,
   replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. A screen
@@ -319,8 +321,8 @@ uses the safe mode above; every step logs one `Recovery:` line in `loader.log`.
   Native's reload, or a restart when that isn't found); otherwise the start that is loading
   reads the flag. An
   injection that read the config just before the flag was written reloads once
-  (`RecoveryLogic.SafeModeRequests`). When Discord's own shortcuts fill the launcher's slots,
-  the log says so and the two-finger hold remains.
+  (`RecoveryLogic.SafeModeRequests`). When it can't be added, the log says so and the
+  two-finger hold remains.
 - **Two-finger hold.** For `HOLD_WINDOW_MS` (5 s) after Discord's first screen opens, the most
   derived `dispatchTouchEvent` of that activity is hooked. Two fingers held for 3 s (a hint at
   1.5 s; lifting a finger or a third finger cancels) open a native dialog: Reload, Start in
