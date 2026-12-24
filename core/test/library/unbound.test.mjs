@@ -451,3 +451,14 @@ test("calculator: whole numbers stay whole, thousands and rounding are right, sp
   ]) assert.equal(await calc(sum), want, sum);
   for (const bad of ["sqrt(2,25)", "round(2.345, 2)", "log(8, 2)"]) assert.match((await w.command("calc", { sum: bad })).local[0], /can't/i, bad);
 });
+
+test("unit-converter: a decimal comma after 0, very small sizes, and C# are read right", async () => {
+  const w = await world("unit-converter", { to: "both" });
+  const text = (content) => w.rowText(w.message({ content }));
+  assert.equal(text("0,500 kg"), "0,500 kg (\u2248 1.1 lb)");
+  assert.equal(text("12,500 kg"), "12,500 kg (\u2248 27558 lb)");
+  assert.equal(text("0.1 g"), "0.1 g (\u2248 0.0035 oz)");
+  assert.equal(text("0 km"), "0 km (\u2248 0 in)");
+  assert.equal(text("a 10 km' b"), "a 10 km (\u2248 6.21 mi)' b");
+  for (const s of ["5 C# devs", "10 C++ jobs", "the 5 C's"]) assert.equal(text(s), s);
+});
