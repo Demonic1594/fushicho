@@ -54,7 +54,8 @@ function part(key: string, does: string, methods?: string[], hint?: string, at?:
 }
 
 export const PARTS: Part[] = [
-  part("props:sendMessage,receiveMessage", "Sending, editing and deleting messages", ["editMessage", "deleteMessage", "sendBotMessage", "jumpToMessage"]),
+  part("props:sendMessage,receiveMessage", "Sending, editing and deleting messages", ["editMessage", "deleteMessage", "sendBotMessage", "jumpToMessage", "fetchMessages", "getSendMessageOptionsForReply"]),
+  part("props:createBotMessage", "Messages only you see"),
   part("name:RowManager", "How messages look", ["generate"], "Open a channel once.", "prototype"),
   part("name:ChatManager", "Changing messages that are on screen", ["determineChangeType", "createChangeset"], "Open a channel once.", "prototype"),
   part("props:getOrCreate,commit", "Drawing one message on screen again", undefined, "Open a channel once."),
@@ -91,6 +92,7 @@ export const PARTS: Part[] = [
   part("path:modules/suspicious_downloads/SuspiciousDownloadUtils.tsx", "Warnings about downloads", ["isSuspiciousDownload"], "Tap a file in a chat once."),
   part("store:UserStore", "People", ["getCurrentUser", "getUser"]),
   part("store:UserProfileStore", "Profiles", ["getUserProfile", "getGuildMemberProfile"], "Open someone's profile once."),
+  part("store:PendingReplyStore", "The message you are replying to", ["getPendingReply"]),
   part("store:RelationshipStore", "Friends and blocked people", ["getFriendIDs", "isBlocked", "isFriend", "getPendingCount"]),
   part("store:PresenceStore", "Who is online and what they play", ["getActivities"]),
   part("store:ChannelStore", "Channels", ["getChannel", "getMutableGuildChannelsForGuild"]),
