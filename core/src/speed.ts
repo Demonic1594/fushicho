@@ -31,6 +31,8 @@ const MOST = 3;
 
 const DOES: Record<string, string> = {
   generate: "drawing messages",
+  createMessageContent: "drawing messages",
+  updateRows: "updates of the message list",
   FastImage: "drawing pictures",
   dispatch: "Discord's events",
   sendMessage: "sending messages",

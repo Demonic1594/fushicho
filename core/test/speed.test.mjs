@@ -100,6 +100,7 @@ test("in words: what is slowed down and by how much, or that nothing is", async 
   for (const [times, slow, text] of [
     [[t("generate", 1200, 2.04, 14)], true, "Slows drawing messages by about 2 ms each (1200 so far, at worst 14 ms)"],
     [[t("generate", 1, 30)], true, "Slows drawing messages by about 30 ms each (1 so far)"],
+    [[t("updateRows", 40, 5)], true, "Slows updates of the message list by about 5 ms each (40 so far)"],
     [[t("getRole", 50, 1.26)], true, "Slows Discord's getRole by about 1.3 ms each time (50 so far)"],
     // Quick, but asked for all the time.
     [[t("getChannel", 120000, 0.03)], true, "Takes about 6% of Discord's time in Discord's getChannel (120000 calls)"],
