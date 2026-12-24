@@ -62,7 +62,7 @@ test("first-message: the link to a channel's or a person's first message", async
   assert.deepEqual((await w.command("firstmessage", { user: "200" })).local, ["https://discord.com/channels/1/11/7"]);
   const search = w.D.calls.filter((c) => c[0] === "http.get").at(-1)[1];
   assert.equal(search.url, "/guilds/1/messages/search");
-  assert.deepEqual(plain(search.query), { author_id: "200", sort_by: "timestamp", sort_order: "asc", offset: 0 });
+  assert.deepEqual(plain(search.query), { author_id: "200", sort_by: "timestamp", sort_order: "asc", offset: 0, include_nsfw: true });
   assert.deepEqual((await w.command("firstmessage", {}, "20")).local, ["https://discord.com/channels/@me/20/3"]);
   w.D.http = () => ({ ok: true, body: { messages: [] } });
   assert.match((await w.command("firstmessage", { user: "300" })).local[0], /no message/i);
@@ -407,4 +407,13 @@ test("reaction-notifier: also for people this phone doesn't know yet", async () 
   w.message({ author: "100", channel_id: "11", content: "my message" });
   await w.dispatch({ type: "MESSAGE_REACTION_ADD", channelId: "11", messageId: "500", userId: "999", emoji: { name: "x" } });
   assert.deepEqual(w.toasts(), ["Someone reacted with x to: my message"]);
+});
+
+test("first-message: searches age-restricted channels too, and says when Discord can't search yet", async () => {
+  const w = await world("first-message");
+  w.D.http = () => ({ ok: true, status: 202, body: { message: "Index not yet available. Try again later", code: 110000, retry_after: 2 } });
+  const out = (await w.command("firstmessage", { user: "200" })).local[0];
+  assert.doesNotMatch(out, /no message/i);
+  assert.match(out, /try again/i);
+  assert.equal(w.D.calls.filter((c) => c[0] === "http.get").at(-1)[1].query.include_nsfw, true);
 });
