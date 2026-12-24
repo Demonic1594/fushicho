@@ -194,10 +194,6 @@ class PatchJob(
         return copy
     }
 
-    /** Extra space for writing the largest output again when its manifest changes. [inputs]: sizes of the unpatched APKs. */
-    private fun rewriteSpace(options: PatchOptions, inputs: List<Long>): Long =
-        if (PostPatch.needed(options.separatePackage, options.appName)) 2 * (inputs.maxOrNull() ?: 0) else 0
-
     /** "Use APK files": the user picked APKs or one .apks/.xapk/.apkm bundle. */
     fun fromUris(uris: List<Uri>, options: PatchOptions): PatchResult {
         if (uris.isEmpty()) throw UserFacingException("No files were selected.")
@@ -423,14 +419,14 @@ class PatchJob(
 
     /** [recover]: [set] is patched already, and the originals inside it are unpacked first. */
     private fun checkStorage(set: ApkSet, recover: Boolean, options: PatchOptions) {
-        val sizes = set.apks.map { ApkZip.originalSize(it.source) }
-        val inputBytes = sizes.sum()
-        val stagedBytes = (if (recover) inputBytes else 0) + rewriteSpace(options, sizes)
+        val inputBytes = set.totalBytes(ApkZip::originalSize)
+        val stagedBytes = if (recover) inputBytes else 0
+        val rewritten = PostPatch.rewrittenBytes(options.separatePackage, options.appName, ApkZip.originalSize(set.base.source), inputBytes)
         val free = freeBytes(context, work.root)
         val leftovers = WorkFiles.size(listOf(work.input, work.out))
         log("Storage: APKs ${Storage.mb(inputBytes)}, free ${Storage.mb(free)}")
-        Storage.check(inputBytes, stagedBytes, free, leftovers)?.let { throw UserFacingException(it) }
-        val needed = Storage.requiredBytes(inputBytes, stagedBytes)
+        Storage.check(inputBytes, stagedBytes, free, leftovers, rewritten)?.let { throw UserFacingException(it) }
+        val needed = Storage.requiredBytes(inputBytes, stagedBytes, rewritten)
         claimSpace((needed - leftovers).coerceAtLeast(0))
         steps.succeed(StepId.CHECK_SPACE, "${Storage.mb(needed)} needed, ${Storage.mb(free + leftovers)} free")
     }
