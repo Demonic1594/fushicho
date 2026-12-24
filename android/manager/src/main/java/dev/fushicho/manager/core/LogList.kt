@@ -24,6 +24,13 @@ object LogList {
         return if (d < 0 || d > 24L * 60 * 60 * 1000) null else Durations.format(d)
     }
 
+    /**
+     * Whether the newest run was cut off: its log still says "running", but nothing runs and no
+     * patched Discord waits. Android closed the manager, or the phone was turned off. Said for a day.
+     */
+    fun wasCutOff(newest: LogEntry?, busy: Boolean, hasPending: Boolean, now: Long): Boolean =
+        newest != null && newest.outcome == RunOutcome.RUNNING && !busy && !hasPending && now - newest.id in 0..24L * 60 * 60 * 1000
+
     fun tone(outcome: RunOutcome?): Tone = when (outcome) {
         RunOutcome.INSTALLED -> Tone.SUCCESS
         RunOutcome.FAILED -> Tone.ERROR

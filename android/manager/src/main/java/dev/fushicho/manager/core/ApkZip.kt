@@ -38,6 +38,14 @@ object ApkZip {
         ZipKind.NOT_ZIP
     }
 
+    /** Why the picked file [name] can't be used as an APK, or null when it is one. */
+    fun problem(name: String, kind: ZipKind): String? = when (kind) {
+        ZipKind.APK -> null
+        ZipKind.BUNDLE -> "Select either one bundle file or APK files, not both."
+        ZipKind.OTHER_ZIP -> "$name is a zip file without any APK in it."
+        ZipKind.NOT_ZIP -> "$name can't be opened. It isn't an APK file, or its download was cut off: download it again."
+    }
+
     /** True if the APK contains code (`classes.dex`). Config splits never do. */
     fun hasDex(file: File): Boolean = try {
         ZipFile(file).use { it.getEntry("classes.dex") != null }

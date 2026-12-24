@@ -40,12 +40,14 @@ import dev.fushicho.manager.core.InstallPlans
 import dev.fushicho.manager.core.InstallStatus
 import dev.fushicho.manager.core.InstalledDiscord
 import dev.fushicho.manager.core.InstallerChoice
+import dev.fushicho.manager.core.LogList
 import dev.fushicho.manager.core.ManagerKeys
 import dev.fushicho.manager.core.PatchChoiceKeys
 import dev.fushicho.manager.core.PatchChoices
 import dev.fushicho.manager.core.PermissionChecklist
 import dev.fushicho.manager.core.PermissionFacts
 import dev.fushicho.manager.core.ResumeInstall
+import dev.fushicho.manager.core.RunFailure
 import dev.fushicho.manager.core.RunOutcome
 import dev.fushicho.manager.core.RunPlans
 import dev.fushicho.manager.core.RunSteps
@@ -158,6 +160,16 @@ class MainActivity : ScreenActivity() {
                 busy = State.busy,
             )
             if (resume) continueInstall()
+            else if (ResumeInstall.stillRefused(true, packageManager.canRequestPackageInstalls(), Pending.load(this) != null, State.busy)) {
+                dialog().icon(Icon.WARNING).title("Installing isn't allowed yet")
+                    .message("The switch for this manager is still off, so Android won't let it install the patched Discord. " +
+                        "The patched Discord stays ready.\n\nIf the switch can't be turned on, something on the phone blocks it: " +
+                        "Android's Advanced Protection, Samsung's Auto Blocker, a work profile, parental controls, or a phone " +
+                        "call going on right now.")
+                    .button("Not now")
+                    .button("Open the setting", ButtonStyle.PRIMARY, action = ::openInstallPermission)
+                    .show()
+            }
         } else if (installWhenBack) {
             // Patching ended while another manager screen was on top: offer the install now.
             installWhenBack = false
@@ -369,7 +381,7 @@ class MainActivity : ScreenActivity() {
                     State.log(Log.getStackTraceString(e))
                     steps.failRunning("${e.javaClass.simpleName}: ${e.message.orEmpty()}")
                     RunRecorder.savePatch(app, RunOutcome.FAILED, e)
-                    State.end("Patching failed: ${e.message ?: e.javaClass.simpleName}. Open \"Install logs\" and share the " +
+                    State.end(RunFailure.message(e) ?: "Patching failed: ${e.message ?: e.javaClass.simpleName}. Open \"Install logs\" and share the " +
                         "newest one when reporting this.", RunOutcome.FAILED)
                 } finally {
                     main.post {
@@ -397,13 +409,23 @@ class MainActivity : ScreenActivity() {
         if (!packageManager.canRequestPackageInstalls()) {
             confirm("Allow installing apps", "Android needs your permission for this manager to install apps. " +
                 "Turn on \"Allow from this source\" and come back. The install then continues by itself.") {
-                awaitingInstallPermission = true
-                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                openInstallPermission()
             }
             return
         }
         withPlayProtectNote {
             withNotificationPermission { startInstall(pending) }
+        }
+    }
+
+    /** Android's "install unknown apps" switch for the manager; the install goes on when the user comes back ([onResume]). */
+    private fun openInstallPermission() {
+        awaitingInstallPermission = true
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+        } catch (e: ActivityNotFoundException) {
+            awaitingInstallPermission = false
+            toast("This phone has no settings screen for that.")
         }
     }
 
@@ -423,7 +445,13 @@ class MainActivity : ScreenActivity() {
         val found = DiscordInfo.findPackage(packageManager, pending.packageName, workspace.scratch)
         val plan = InstallPlans.forFileSource(found?.summary, currentKeySha())
         val root = installer() == InstallerChoice.ROOT
-        if (plan.needsUninstall) {
+        val problem = InstallPlans.systemAppProblem(found?.summary, plan)
+        if (problem != null) {
+            steps.fail(StepId.UNINSTALL_OLD, problem)
+            steps.skip(StepId.INSTALL, "The old Discord is still installed")
+            saveInstallLog(RunOutcome.FAILED)
+            State.end(problem, RunOutcome.FAILED)
+        } else if (plan.needsUninstall) {
             val (title, message) = uninstallFirstText(pending.packageName)
             confirm(title, message, ok = "Uninstall", danger = true, icon = Icon.UNINSTALL,
                 onCancel = {
@@ -495,9 +523,11 @@ class MainActivity : ScreenActivity() {
             } catch (e: Exception) {
                 Log.e(TAG, "Install failed", e)
                 State.log(Log.getStackTraceString(e))
-                steps.fail(StepId.INSTALL, e.message ?: e.javaClass.simpleName)
+                val full = RunFailure.outOfSpace(e)
+                val reason = if (full) InstallStatus.describe(InstallStatus.FAILURE_STORAGE, null) else e.message ?: e.javaClass.simpleName
+                steps.fail(StepId.INSTALL, reason)
                 RunRecorder.saveInstall(app, RunOutcome.FAILED)
-                State.end("Install failed: ${e.message}", RunOutcome.FAILED)
+                State.end(if (full) reason else "Install failed: $reason", RunOutcome.FAILED)
             }
         }
     }
@@ -517,7 +547,8 @@ class MainActivity : ScreenActivity() {
         dialog().icon(Icon.SHIELD).title("If Play Protect warns")
             .message("Google Play Protect may say the patched Discord is unsafe or block it, because it was signed on " +
                 "this phone and Play Protect hasn't seen it before.\n\nIf that happens, tap \"More details\" and then " +
-                "\"Install anyway\". The manager doesn't turn Play Protect off.")
+                "\"Install anyway\". The manager doesn't turn Play Protect off.\n\nIn some countries Android also blocks apps " +
+                "whose maker Google hasn't verified. Allowing them takes a day, so do that before Discord is uninstalled: see Help.")
             .button("Cancel")
             .button("Don't show again") {
                 prefs.edit().putBoolean(ManagerKeys.PLAY_PROTECT_DISMISSED, true).apply()
@@ -580,7 +611,8 @@ class MainActivity : ScreenActivity() {
         PackageOps.finish(this, intent)
         val uninstall = action == PackageOps.ACTION_UNINSTALL_RESULT
         val thenInstall = intent.getBooleanExtra(PackageOps.EXTRA_THEN_INSTALL, false)
-        onPackageResult(uninstall, thenInstall, status, message)
+        val developerCheck = if (intent.hasExtra(InstallStatus.EXTRA_DEVELOPER_CHECK)) intent.getIntExtra(InstallStatus.EXTRA_DEVELOPER_CHECK, 0) else null
+        onPackageResult(uninstall, thenInstall, status, message, developerCheck)
         return true
     }
 
@@ -588,8 +620,9 @@ class MainActivity : ScreenActivity() {
      * The end of an install or uninstall: a verified result from Android's installer, or the root
      * installer's outcome. [status] is one of [InstallStatus].
      */
-    private fun onPackageResult(uninstall: Boolean, thenInstall: Boolean, status: Int, message: String?) {
-        State.log("${if (uninstall) "Uninstall" else "Install"} result: $status ${message.orEmpty()}")
+    private fun onPackageResult(uninstall: Boolean, thenInstall: Boolean, status: Int, message: String?, developerCheck: Int? = null) {
+        State.log("${if (uninstall) "Uninstall" else "Install"} result: $status ${message.orEmpty()}" +
+            (developerCheck?.let { " (developer check $it)" } ?: ""))
         if (uninstall && !thenInstall) {
             // The separate "Uninstall" button: not part of a run.
             State.end(if (status == InstallStatus.SUCCESS) "Discord was uninstalled." else InstallStatus.describe(status, message))
@@ -637,9 +670,9 @@ class MainActivity : ScreenActivity() {
                     RunOutcome.INSTALLED)
             }
             else -> {
-                val reason = InstallStatus.describe(status, message)
+                val reason = InstallStatus.describe(status, message, developerCheck)
                 steps.fail(StepId.INSTALL, reason)
-                val outcome = if (status == InstallStatus.FAILURE_ABORTED) RunOutcome.CANCELLED else RunOutcome.FAILED
+                val outcome = if (InstallStatus.cancelled(status, message)) RunOutcome.CANCELLED else RunOutcome.FAILED
                 saveInstallLog(outcome)
                 State.end(reason, outcome)
             }
@@ -676,7 +709,11 @@ class MainActivity : ScreenActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
         } catch (e: ActivityNotFoundException) {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
+            } catch (e2: ActivityNotFoundException) {
+                toast("This phone has no Play Store and no browser to get Discord with. Use Discord's APK files instead.")
+            }
         }
     }
 
@@ -732,6 +769,8 @@ class MainActivity : ScreenActivity() {
         val bundledLoader: LoaderBuild?,
         val pending: Pending?,
         val icons: Map<String, Drawable>,
+        /** The newest run was cut off ([LogList.wasCutOff]). */
+        val cutOff: Boolean,
     )
 
     private var snapshot: Snapshot? = null
@@ -764,9 +803,12 @@ class MainActivity : ScreenActivity() {
             val icons = apps.mapNotNull { a ->
                 runCatching { a.info.packageName to pm.getApplicationIcon(a.info.packageName) }.getOrNull()
             }.toMap()
+            val pending = Pending.load(app)
+            val newestLog = runCatching { RunRecorder.store(app).list().firstOrNull() }.getOrNull()
             val snap = Snapshot(
                 apps, found?.summary, target?.summary, InstallPlans.state(target?.summary, keySha), choices,
-                runCatching { LoaderInfo.bundled(app) }.getOrNull(), Pending.load(app), icons,
+                runCatching { LoaderInfo.bundled(app) }.getOrNull(), pending, icons,
+                LogList.wasCutOff(newestLog, State.busy, pending != null, System.currentTimeMillis()),
             )
             main.post {
                 if (isFinishing || isDestroyed) return@post
@@ -867,6 +909,11 @@ class MainActivity : ScreenActivity() {
     /** A warning at the top while something the manager can't install without is missing. */
     private fun renderBanner() {
         bannerBox.removeAllViews()
+        if (snapshot?.cutOff == true && !State.busy) {
+            ui.banner(bannerBox, Tone.WARNING, "The last run was cut off", "The manager was closed before it was done. " +
+                "You can start again. If it happens when you switch apps, keep the manager open or " +
+                "turn off battery optimisation for it (Settings › Permissions).")
+        }
         val facts = PermissionFacts(
             sdk = Build.VERSION.SDK_INT,
             canInstallApps = packageManager.canRequestPackageInstalls(),

@@ -71,6 +71,61 @@ class InstallPlanTest {
         assertEquals("Installation failed.", InstallStatus.describe(42, null))
     }
 
+    /** Android reports an install that Play Protect blocked with the same status as one the user cancelled. */
+    @Test fun aBlockedInstallIsNotCalledCancelled() {
+        for (raw in listOf("INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed", "INSTALL_FAILED_VERIFICATION_TIMEOUT")) {
+            val text = InstallStatus.describe(InstallStatus.FAILURE_ABORTED, raw)
+            assertTrue(text, "Play Protect" in text && "Cancelled" !in text)
+        }
+        assertEquals("Cancelled.", InstallStatus.describe(InstallStatus.FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions"))
+        // The log and the result card must not call it cancelled either.
+        assertFalse(InstallStatus.cancelled(InstallStatus.FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: x"))
+        assertTrue(InstallStatus.cancelled(InstallStatus.FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions"))
+        assertTrue(InstallStatus.cancelled(InstallStatus.FAILURE_ABORTED, null))
+        assertFalse(InstallStatus.cancelled(InstallStatus.FAILURE, null))
+        val restricted = InstallStatus.describe(InstallStatus.FAILURE_INCOMPATIBLE, "INSTALL_FAILED_USER_RESTRICTED: Install canceled by user")
+        assertTrue(restricted, "doesn't allow" in restricted && "compatible" !in restricted)
+    }
+
+    /** Android 16 QPR2 and newer check who made an app; the reason comes in an extra of the result. */
+    @Test fun theDeveloperCheckSaysWhatToDo() {
+        fun text(check: Int) = InstallStatus.describe(InstallStatus.FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: x", check)
+        assertTrue(text(InstallStatus.DEVELOPER_CHECK_NO_NETWORK), "offline" in text(InstallStatus.DEVELOPER_CHECK_NO_NETWORK))
+        for (check in listOf(0, InstallStatus.DEVELOPER_CHECK_BLOCKED)) {
+            assertTrue(text(check), "can't confirm who made it" in text(check) && "Install anyway" !in text(check))
+        }
+    }
+
+    /** Uninstalling it would delete its data and leave Discord's own app in place: the patched one could never go over it. */
+    @Test fun aDiscordThatCameWithThePhoneIsNotUninstalled() {
+        val d = InstalledDiscord("com.discord", "1", 100, false, null, setOf("bb".repeat(32)), partOfSystem = true)
+        val plan = InstallPlans.forInstalledSource(d, null)
+        assertTrue(plan is Planned.Error && "Beside the official Discord" in plan.message)
+        assertTrue(InstallPlans.systemAppProblem(d, InstallPlans.forFileSource(d, null)) != null)
+        assertEquals(null, InstallPlans.systemAppProblem(d.copy(partOfSystem = false), InstallPlans.forFileSource(d, null)))
+        assertEquals(null, InstallPlans.systemAppProblem(null, InstallPlans.forFileSource(null, null)))
+        // Beside it, the official app is only read.
+        assertTrue(InstallPlans.forSeparateFromInstalled(d, null, null) is Planned.Ok)
+    }
+
+    @Test fun comingBackWithoutThePermissionIsNotSilent() {
+        assertTrue(ResumeInstall.stillRefused(awaitingPermission = true, canInstall = false, hasPending = true, busy = false))
+        assertFalse(ResumeInstall.stillRefused(true, true, true, false))
+        assertFalse(ResumeInstall.stillRefused(false, false, true, false))
+        assertFalse(ResumeInstall.stillRefused(true, false, false, false))
+        assertFalse(ResumeInstall.stillRefused(true, false, true, true))
+    }
+
+    @Test fun aFailedUninstallIsNotCalledAnInstall() {
+        for (raw in listOf("DELETE_FAILED_DEVICE_POLICY_MANAGER", "DELETE_FAILED_OWNER_BLOCKED", "DELETE_FAILED_USER_RESTRICTED")) {
+            val text = InstallStatus.describe(InstallStatus.FAILURE_BLOCKED, raw)
+            assertTrue(text, "uninstall" in text && "Installation" !in text)
+        }
+        val other = InstallStatus.describe(InstallStatus.FAILURE, "DELETE_FAILED_INTERNAL_ERROR")
+        assertTrue(other, "uninstall" in other && "Installation" !in other && "DELETE_FAILED_INTERNAL_ERROR" in other)
+        assertEquals("Cancelled.", InstallStatus.describe(InstallStatus.FAILURE_ABORTED, "DELETE_FAILED_ABORTED"))
+    }
+
     @Test fun resumeInstallOnlyAfterThePermissionScreen() {
         assertTrue(ResumeInstall.shouldContinue(awaitingPermission = true, canInstall = true, hasPending = true, busy = false))
         // Not sent to the permission screen: an ordinary resume never starts an install.
