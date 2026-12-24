@@ -94,7 +94,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Quoter](aliucord/quoter.js) | Puts a message into your message box as a quote.<br>*Different here:* The quote goes in where the cursor is. | Quoter | Nyako |
 | [Reaction notifier](aliucord/reaction-notifier.js) | Tells you when someone reacts to a message of yours.<br>*Different here:* For messages Discord has loaded, and as a short note you can't tap. | ReactionNotifier | Nyako |
 | [Role members](aliucord/role-members.js) | /rolemembers lists who has a role.<br>*Different here:* Lists the members this phone has loaded; it doesn't ask Discord for the others. | RoleMembers | Nyako |
-| [Slash nick](aliucord/slash-nick.js) | /nick changes your nickname in this server. | SlashNick | rushii |
+| [Slash nick](aliucord/slash-nick.js) | /nick changes your nickname in this server.<br>*Different here:* Only where Discord has no /nick of its own; Discord 357 has one. | SlashNick | rushii |
 | [Snowflake utilities](aliucord/snowflake-utilities.js) | /snowflake tells when the message, user or server with an ID was made. | SnowflakeUtilities | catsoft |
 | [Split messages](aliucord/split-messages.js) **Built in** | Sends a text that is too long for one message as several.<br>*Different here:* Cuts at the end of a line or word instead of in the middle. A text that needs more messages than you allow isn't sent at all instead of being cut off. | SplitMessages | rushii |
 | [Startup channel](aliucord/startup-channel.js) | /startupchannel makes Discord open in a channel you pick.<br>*Different here:* A slash command instead of a row in the channel's menu. | StartupChannel | Nyako |
