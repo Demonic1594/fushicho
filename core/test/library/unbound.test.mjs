@@ -440,3 +440,14 @@ test("slowmode-queue: a message waits for slow mode to end, in order", async () 
   await w.settle();
   assert.deepEqual(plain(w.D.inserted).at(-1), ["10", "four"], "nothing is lost when the plugin is turned off");
 });
+
+test("calculator: whole numbers stay whole, thousands and rounding are right, spare arguments are refused", async () => {
+  const w = await world("calculator");
+  const calc = async (sum) => (await w.command("calc", { sum })).local[0].split(" = ")[1];
+  for (const [sum, want] of [
+    ["30370 * 30371", "922367270"], ["922338667 + 0", "922338667"], ["63203013616608 * 1", "63203013616608"], ["2^53", "9007199254740992"], ["123456789.5 * 2", "246913579"], ["1234567890.12 * 1", "1234567890.12"],
+    ["1,000 + 1", "1001"], ["1,234,567.5 * 2", "2469135"], ["0,125 * 8", "1"], ["1,5 + 1,25", "2.75"], ["max(1,000, 5)", "5"],
+    ["0.1 + 0.2 - 0.3", "0"], ["0.3 - 0.1 * 3", "0"], ["sin(pi)", "0"], ["cos(pi / 2)", "0"], ["1 - 0.9", "0.1"], ["1 / 70000000", "1.428571429e-8"], ["10^-12", "1e-12"], ["1 / 3", "0.3333333333"], ["10^-12 + 10^-12", "2e-12"],
+  ]) assert.equal(await calc(sum), want, sum);
+  for (const bad of ["sqrt(2,25)", "round(2.345, 2)", "log(8, 2)"]) assert.match((await w.command("calc", { sum: bad })).local[0], /can't/i, bad);
+});
