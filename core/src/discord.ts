@@ -124,18 +124,36 @@ function editNode(node: any, fn: (text: string) => string, depth: number): any {
 export function formatDate(date: any, pattern: string): string {
   const d = new Date(typeof date === "object" && date !== null ? +date : date);
   if (isNaN(+d)) return "";
-  const h = d.getHours();
-  const parts: Record<string, string> = {
-    YYYY: String(d.getFullYear()), YY: pad(d.getFullYear() % 100),
-    MMMM: MONTHS[d.getMonth()], MMM: MONTHS[d.getMonth()].slice(0, 3), MM: pad(d.getMonth() + 1), M: String(d.getMonth() + 1),
-    dddd: DAYS[d.getDay()], ddd: DAYS[d.getDay()].slice(0, 3), DD: pad(d.getDate()), D: String(d.getDate()),
-    HH: pad(h), H: String(h), hh: pad(h % 12 || 12), h: String(h % 12 || 12),
-    mm: pad(d.getMinutes()), m: String(d.getMinutes()), ss: pad(d.getSeconds()), s: String(d.getSeconds()),
-    SSS: (d.getMilliseconds() < 100 ? "0" : "") + pad(d.getMilliseconds()), A: h < 12 ? "AM" : "PM", a: h < 12 ? "am" : "pm",
-  };
-  return pattern.replace(/\[([^\][]*)\]|YYYY|YY|MMMM|MMM|MM|M|dddd|ddd|DD|D|HH|H|hh|h|mm|m|SSS|ss|s|A|a/g, function (token, literal) {
-    return literal !== undefined ? literal : parts[token];
-  });
+  return pattern.replace(DATE_PARTS, function (token, literal) { return literal !== undefined ? literal : datePart(d, token); });
+}
+
+const DATE_PARTS = /\[([^\][]*)\]|YYYY|YY|MMMM|MMM|MM|M|dddd|ddd|DD|D|HH|H|hh|h|mm|m|SSS|ss|s|A|a/g;
+
+/** Only what a pattern asks for: some plugins write a date on every row. */
+function datePart(d: Date, token: string): string {
+  switch (token) {
+    case "YYYY": return String(d.getFullYear());
+    case "YY": return pad(d.getFullYear() % 100);
+    case "MMMM": return MONTHS[d.getMonth()];
+    case "MMM": return MONTHS[d.getMonth()].slice(0, 3);
+    case "MM": return pad(d.getMonth() + 1);
+    case "M": return String(d.getMonth() + 1);
+    case "dddd": return DAYS[d.getDay()];
+    case "ddd": return DAYS[d.getDay()].slice(0, 3);
+    case "DD": return pad(d.getDate());
+    case "D": return String(d.getDate());
+    case "HH": return pad(d.getHours());
+    case "H": return String(d.getHours());
+    case "hh": return pad(d.getHours() % 12 || 12);
+    case "h": return String(d.getHours() % 12 || 12);
+    case "mm": return pad(d.getMinutes());
+    case "m": return String(d.getMinutes());
+    case "ss": return pad(d.getSeconds());
+    case "s": return String(d.getSeconds());
+    case "SSS": return (d.getMilliseconds() < 100 ? "0" : "") + pad(d.getMilliseconds());
+    case "A": return d.getHours() < 12 ? "AM" : "PM";
+    default: return d.getHours() < 12 ? "am" : "pm";
+  }
 }
 
 /** The ids in a settings field: "123, 456" as ["123", "456"]. */
