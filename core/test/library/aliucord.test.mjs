@@ -360,3 +360,12 @@ test("startup-channel: a channel picked today isn't opened when Discord connects
   await w.pass(1000);
   assert.equal(w.D.calls.filter((c) => c[0] === "transitionToChannel").length, 0);
 });
+
+test("hide-messages: a hidden message stays away when the channel loads again", async () => {
+  const w = await world("hide-messages");
+  await w.menu(w.message({ id: "500" }));
+  await w.press("Hide message");
+  const author = { id: "200", username: "ada" };
+  await w.dispatch({ type: "LOAD_MESSAGES_SUCCESS", channelId: "10", messages: [{ id: "500", channel_id: "10", author }, { id: "501", channel_id: "10", author }] });
+  assert.deepEqual(plain(w.D.dispatched.at(-1).messages.map((m) => m.id)), ["501"]);
+});
