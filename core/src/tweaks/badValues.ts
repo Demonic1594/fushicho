@@ -149,9 +149,17 @@ export function createBadValues(deps: BadValuesDeps): TweakDef {
         how: "props sendMessage, receiveMessage",
         filter: hinted({ only: "object", needs: "receiveMessage" }, function (e) { return typeof e.sendMessage === "function" && typeof e.receiveMessage === "function"; }),
       }], function (m) {
-        ctx.patcher.before(m, "sendMessage", function (args) {
-          return args[3] == null && deps.pluginsRun() ? [args[0], args[1], args[2], {}] : undefined;
-        });
+        const complete = function (args: any[]): any[] {
+          if (args[3] != null || !deps.pluginsRun()) return args;
+          const out = args.slice();
+          while (out.length < 3) out.push(undefined);
+          out[3] = {};
+          return out;
+        };
+        // Before the plugins' own hooks, which read the options too, and after them: one of those may
+        // pass on a message without any.
+        ctx.patcher.before(m, "sendMessage", complete);
+        ctx.patcher.instead(m, "sendMessage", function (args, original) { return original(complete(args)); });
       });
       ctx.waitForTarget("rowManager", [{
         how: "RowManager.prototype.generate",
