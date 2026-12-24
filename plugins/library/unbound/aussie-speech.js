@@ -2,10 +2,15 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-aussie-speech",
   name: "Aussie speech",
   description: "Turns your messages into Aussie English.",
-  version: "1.0.1",
+  version: "1.1.0",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Aussie Speech", by: ["adrian"], differs: "Switched with /aussie or in the settings instead of with a button by the message box." },
-  settings: { items: [{ type: "switch", key: "on", title: "Change my messages", default: true }] },
+  settings: {
+    items: [
+      { type: "switch", key: "on", title: "Change my messages", default: true },
+      { type: "switch", key: "once", title: "Off again after one message", default: false },
+    ],
+  },
   start(api) {
     const d = api.discord;
     const WORDS = {
@@ -29,7 +34,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
       return word.charAt(0) !== word.charAt(0).toLowerCase() ? next.charAt(0).toUpperCase() + next.slice(1) : next;
     }
     d.onSend((message) => {
-      if (!api.settings.get("on")) return;
+      if (!api.settings.get("on") || !message.content) return;
+      if (api.settings.get("once")) api.settings.set("on", false);
       const next = d.outsideCode(message.content, (text) => text.split(KEEP).map((part, i) => (i % 2 ? part : part.replace(FIND, change))).join(""));
       if (next.length <= LIMIT || message.content.length > LIMIT) message.content = next;
     });

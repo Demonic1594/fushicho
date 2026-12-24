@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { discordWorld, textOf } from "../helpers/discord.mjs";
+import { IDS } from "../helpers/bundle.mjs";
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const world = (name, settings, o) => discordWorld({ library: "aliucord-" + name, settings, ...o });
@@ -57,8 +58,11 @@ test("slash-nick: changes or resets your nickname, only where you may", async ()
 test("first-message: the link to a channel's or a person's first message", async () => {
   const w = await world("first-message");
   w.D.http = (verb, o) => ({ ok: true, body: o.url.includes("search") ? { messages: [[{ id: "7", channel_id: "11" }]] } : [{ id: "3", channel_id: o.url.split("/")[2] }] });
-  assert.deepEqual((await w.command("firstmessage")).local, ["https://discord.com/channels/1/10/3"]);
-  assert.deepEqual((await w.command("firstmessage", { send: true })).sent, ["https://discord.com/channels/1/10/3"]);
+  const asked = () => w.D.calls.filter((c) => c[0] === "http.get").at(-1)[1];
+  assert.deepEqual((await w.command("firstmessage")).local, ["https://discord.com/channels/1/11/7"], "of the whole server");
+  assert.deepEqual(plain(asked().query), { min_id: "0", sort_by: "timestamp", sort_order: "asc", offset: 0, include_nsfw: true });
+  assert.deepEqual((await w.command("firstmessage", { channel: "10" })).local, ["https://discord.com/channels/1/10/3"]);
+  assert.deepEqual((await w.command("firstmessage", { channel: "10", send: true })).sent, ["https://discord.com/channels/1/10/3"]);
   assert.deepEqual((await w.command("firstmessage", { user: "200" })).local, ["https://discord.com/channels/1/11/7"]);
   const search = w.D.calls.filter((c) => c[0] === "http.get").at(-1)[1];
   assert.equal(search.url, "/guilds/1/messages/search");
@@ -68,8 +72,17 @@ test("first-message: the link to a channel's or a person's first message", async
   assert.match((await w.command("firstmessage", { user: "300" })).local[0], /no message/i);
 });
 
+test("first-message: joining isn't a message, and a thread starts with its own ID", async () => {
+  const w = await world("first-message");
+  w.D.http = (verb, o) => ({ ok: true, body: o.url.includes("search") ? { messages: [[{ id: "7", channel_id: "11", type: 7 }], [{ id: "8", channel_id: "11", type: 0 }]] } : [{ id: "12", channel_id: "10", type: 0 }, { id: "4", channel_id: "10", type: 0 }, { id: "3", channel_id: "10", type: 7 }] });
+  assert.deepEqual((await w.command("firstmessage")).local, ["https://discord.com/channels/1/11/8"]);
+  assert.deepEqual((await w.command("firstmessage", { channel: "10" })).local, ["https://discord.com/channels/1/10/4"]);
+  w.D.channels["15"] = { id: "15", type: 11, guild_id: "1", parent_id: "10", name: "a thread" };
+  assert.deepEqual((await w.command("firstmessage", {}, "15")).local, ["https://discord.com/channels/1/15/15"]);
+});
+
 test("whois: what Discord tells about a user, also one you share nothing with", async () => {
-  const w = await world("whois");
+  const w = await world("whois", {}, { without: [5042] }); // cards can't be shown: as text
   w.D.http = (verb, o) => (o.url === "/users/175928847299117063" ? { ok: true, body: { id: "175928847299117063", username: "stranger", global_name: "Some One", public_flags: 64, bot: false } } : new Error("Unknown User"));
   const out = (await w.command("whois", { id: "175928847299117063" })).local[0];
   assert.match(out, /Some One/);
@@ -84,6 +97,33 @@ test("whois: what Discord tells about a user, also one you share nothing with", 
   assert.match((await w.command("whois", { id: "abc" })).local[0], /ID/);
 });
 
+test("whois: a card with picture, banner, bio, permissions, badges and mutual servers", async () => {
+  const w = await world("whois");
+  const user = { id: "200", username: "ada", global_name: "Ada", avatar: "a_1f", banner: "b1", banner_color: "#336699", public_flags: 64 };
+  w.D.guilds["1"].roles["77"].permissions = String(1 + 8192 + 2 ** 24);
+  w.D.guilds["1"].roles["1"].permissions = String(2 ** 10);
+  w.D.http = (verb, o) => ({ ok: true, body: o.url === "/users/200/profile" ? { user, user_profile: { bio: "I count" }, badges: [{ id: "premium", description: "Subscriber since 2020" }, { id: "hypesquad_house_1", description: "HypeSquad Bravery" }], mutual_guilds: [{ id: "1" }, { id: "9" }] } : user });
+  const { cards: [card], local } = await w.command("whois", { user: "200" });
+  assert.deepEqual(local, []);
+  assert.deepEqual(plain(w.D.calls.find((c) => c[0] === "http.get")[1]), { url: "/users/200/profile", query: { with_mutual_guilds: true, guild_id: "1" } });
+  assert.equal(card.author.name, "Ada (ada)");
+  assert.equal(card.description, "I count");
+  assert.equal(card.color, 0x336699);
+  assert.equal(card.thumbnail.url, "https://cdn.discordapp.com/avatars/200/a_1f.gif?size=512");
+  assert.equal(card.image.url, "https://cdn.discordapp.com/banners/200/b1.png?size=1024");
+  const field = (name) => (card.fields.find((f) => f.name.startsWith(name)) || {}).value;
+  assert.equal(field("Permissions"), "Create Invite, View Channels, Manage Messages, Move Members");
+  assert.equal(field("Badges"), "Subscriber since 2020, HypeSquad Bravery");
+  assert.equal(card.fields.find((f) => f.name.startsWith("Mutual")).name, "Mutual servers (2)");
+  assert.equal(field("Mutual"), "\u2022 Home\n\u2022 9");
+  assert.match(field("Joined"), /<t:1577934245:F>/);
+  assert.equal(field("Roles"), "Mods");
+  w.D.guilds["1"].roles["77"].permissions = "8";
+  assert.equal((await w.command("whois", { user: "200" })).cards[0].fields.find((f) => f.name === "Permissions").value, "Administrator: all of them");
+  const dm = (await w.command("whois", { user: "200" }, "20")).cards[0];
+  assert.equal(dm.fields.some((f) => /Joined|Roles|Permissions/.test(f.name)), false);
+});
+
 test("friends-exporter: your friends' names and IDs as text", async () => {
   const w = await world("friends-exporter");
   assert.match((await w.command("friendsexport")).local[0], /1 friend/);
@@ -92,15 +132,36 @@ test("friends-exporter: your friends' names and IDs as text", async () => {
 
 test("xkcd: a comic by number, or the newest", async () => {
   const comic = (num) => ({ num, safe_title: "Title " + num, alt: "Hover text", img: "https://imgs.xkcd.com/comics/x.png", day: "1", month: "2", year: "2020" });
-  const w = await world("xkcd", {}, { fetch: answers({ "/353/info.0.json": comic(353), "xkcd.com/info.0.json": comic(3000) }) });
-  assert.match((await w.command("xkcd", { num: 353 })).local[0], /Title 353[\s\S]*Hover text[\s\S]*https:\/\/imgs\.xkcd\.com/);
-  assert.match((await w.command("xkcd")).local[0], /Title 3000/);
+  const fetch = answers({ "/353/info.0.json": comic(353), "xkcd.com/info.0.json": comic(3000) });
+  const w = await world("xkcd", {}, { fetch });
+  const [card] = (await w.command("xkcd", { num: 353 })).cards;
+  assert.equal(card.title, "Title 353");
+  assert.equal(card.url, "https://xkcd.com/353");
+  assert.equal(card.image.url, "https://imgs.xkcd.com/comics/x.png");
+  assert.ok(card.image.width > 0 && card.image.height > 0, "Discord leaves out a picture without a size");
+  assert.deepEqual(card.footer, { text: "Hover text" });
+  assert.equal(card.timestamp, "2020-02-01T12:00:00.000Z");
+  assert.equal((await w.command("xkcd")).cards[0].title, "Title 3000");
   assert.match((await w.command("xkcd", { num: 999999 })).local[0], /couldn't/i);
+  // A picture's real size, when React Native can tell it; no failure when it can't.
+  const sized = async (getSize) => { const s = await world("xkcd", {}, { fetch }); s.run("(function (f) { __r(" + IDS.reactNative + ").Image = { getSize: f }; })")(getSize); return (await s.command("xkcd")).cards[0].image; };
+  assert.deepEqual(await sized((url, ok) => ok(740, 209)), { url: "https://imgs.xkcd.com/comics/x.png", proxy_url: "https://imgs.xkcd.com/comics/x.png", width: 740, height: 209 });
+  assert.equal((await sized((url, ok, failed) => failed(new Error("no")))).width, 1280);
+  assert.equal((await sized(() => { throw new Error("no"); })).width, 1280);
+  const text = await world("xkcd", {}, { fetch, without: [5042] });
+  assert.match((await text.command("xkcd", { num: 353 })).local[0], /Title 353[\s\S]*Hover text[\s\S]*https:\/\/imgs\.xkcd\.com/);
 });
 
 test("aur-search: the first five packages found", async () => {
   const results = [1, 2, 3, 4, 5, 6].map((n) => ({ Name: "pkg" + n, Description: "Number " + n, Version: "1." + n }));
-  const w = await world("aur-search", {}, { fetch: answers({ "aur.archlinux.org": { resultcount: 6, results } }) });
+  const fetch = answers({ "aur.archlinux.org": { resultcount: 6, results } });
+  const [card] = (await (await world("aur-search", {}, { fetch })).command("aur", { query: "a b" })).cards;
+  assert.equal(card.title, "AUR search");
+  assert.equal(card.description, "[All results](https://aur.archlinux.org/packages/?K=a%20b)");
+  assert.deepEqual(card.fields.map((f) => f.name), ["pkg1 1.1", "pkg2 1.2", "pkg3 1.3", "pkg4 1.4", "pkg5 1.5"]);
+  assert.equal(card.fields[4].value, "Number 5\n[Link](https://aur.archlinux.org/packages/pkg5)");
+  assert.equal(card.footer.text, "6 found, the first 5 shown");
+  const w = await world("aur-search", {}, { fetch, without: [5042] });
   const out = (await w.command("aur", { query: "a b" })).local[0];
   assert.match(out, /pkg1[\s\S]*Number 5/);
   assert.doesNotMatch(out, /pkg6/);
@@ -113,6 +174,19 @@ test("role-members: who has a role, among the members this phone knows", async (
   assert.match(out, /Mods.*1/);
   assert.match(out, /Countess \(ada\)/);
   assert.match((await w.command("rolemembers", { role: "1" })).local[0], /everyone/);
+});
+
+test("role-members: asks Discord who has the role, also people this phone hasn't loaded", async () => {
+  const w = await world("role-members");
+  w.D.http = () => ({ ok: true, body: ["200", "999"] });
+  w.D.flux.subscribe("GUILD_MEMBERS_REQUEST", () => { w.D.users["999"] = { id: "999", username: "zoe" }; });
+  const out = (await w.command("rolemembers", { role: "77" })).local[0];
+  assert.equal(w.D.calls.find((c) => c[0] === "http.get")[1].url, "/guilds/1/roles/77/member-ids");
+  assert.deepEqual(plain(w.D.dispatched.find((e) => e.type === "GUILD_MEMBERS_REQUEST")), { type: "GUILD_MEMBERS_REQUEST", guildIds: ["1"], userIds: ["999"], presences: false });
+  assert.equal(out, "**Mods** \u00B7 2\nCountess (ada)\nzoe");
+  const failed = await world("role-members");
+  failed.D.http = () => failed.run('new Error("no")');
+  assert.match((await failed.command("rolemembers", { role: "77" })).local[0], /1 loaded\nCountess/);
 });
 
 const RULES = { providers: {
@@ -143,8 +217,8 @@ test("translate: the translation takes the message's place until you tap again; 
   await w.menu(m);
   await w.press("Show original");
   assert.equal(w.rowText(m), "Hallo");
-  assert.deepEqual((await w.command("translate", { text: "Hello", to: "fr" })).local, ["Bonjour"]);
-  assert.deepEqual((await w.command("translate", { text: "Hello", to: "fr", send: true })).sent, ["Bonjour"]);
+  assert.deepEqual((await w.command("translate", { text: "Hello", to: "fr" })).sent, ["Bonjour"]);
+  assert.deepEqual(await w.command("translate", { text: "Hello", to: "fr", send: false }), { sent: [], local: ["Bonjour"] });
 });
 
 test("hide-messages: a message leaves your screen only", async () => {
@@ -193,6 +267,39 @@ test("more-tags: webhook, owner, admin, staff and moderator", async () => {
   assert.equal(await tag({ author: { id: "900", username: "hook", bot: true }, webhookId: "900" }), "WEBHOOK");
   assert.equal(await tag({ author: "200", channel_id: "30" }), "OWNER", "of the group");
   assert.equal(await tag({ author: "200", channel_id: "20" }), undefined);
+  assert.equal(await tag({ author: "200" }, perms(2 ** 24)), "VOICE MOD");
+  assert.equal(await tag({ author: "200" }, perms(2 ** 24), { voice: false }), undefined);
+});
+
+test("more-tags: what Discord calls APP or SERVER says what it is", async () => {
+  const tag = async (m, settings, setup) => { const w = await world("more-tags", settings); if (setup) setup(w.D); return w.row(w.message(m)).message; };
+  const hook = { author: { id: "900", username: "hook", bot: true, discriminator: "0000" }, webhookId: "900" };
+  assert.equal((await tag(hook)).tagText, "WEBHOOK");
+  assert.equal((await tag(hook, { webhook: false })).tagText, "APP");
+  assert.equal((await tag({ ...hook, flags: 2 })).tagText, "SERVER", "news of another server");
+  const clyde = { author: { id: "901", username: "discord", bot: true, system: true, discriminator: "0000" } };
+  assert.equal((await tag(clyde)).tagText, "SYSTEM");
+  assert.equal((await tag(clyde, { system: false })).tagText, "APP");
+  const admin = (D) => { D.members["1:300"] = { userId: "300", roles: ["77"] }; D.guilds["1"].roles["77"].permissions = "8"; };
+  assert.equal((await tag({ author: "300" }, {}, admin)).tagText, "APP \u00B7 ADMIN");
+  assert.equal((await tag({ author: "300" }, { botOnly: true }, admin)).tagText, "APP");
+});
+
+test("more-tags: the role's name in place of the kind, and tags for every role", async () => {
+  const tag = async (settings, setup) => {
+    const w = await world("more-tags", { owner: false, ...settings });
+    w.D.guilds["1"].roles["78"] = { id: "78", name: "Regulars", color: 0, position: 2, permissions: "0" };
+    w.D.members["1:200"].roles = ["78", "77"];
+    setup(w.D);
+    return w.row(w.message({ author: "200" })).message.tagText;
+  };
+  const mod = (D) => { D.guilds["1"].roles["77"].permissions = "8192"; };
+  assert.equal(await tag({}, mod), "MOD");
+  assert.equal(await tag({ roleName: true }, mod), "MODS");
+  const plainRoles = (D) => { D.guilds["1"].roles["77"].permissions = "0"; };
+  assert.equal(await tag({}, plainRoles), undefined);
+  assert.equal(await tag({ allRoles: true }, plainRoles), "MODS", "the highest one");
+  assert.equal(await tag({ allRoles: true }, (D) => { plainRoles(D); D.members["1:200"].hoistRoleId = "78"; }), "REGULARS", "the one they are listed under");
 });
 
 test("no-reactions, no-timestamps and message-timestamps", async () => {
@@ -387,7 +494,7 @@ test("more-tags: each permission alone, also from two roles, as Discord keeps th
 test("more-tags: a bot's answer to a command isn't a webhook", async () => {
   const w = await world("more-tags");
   const tag = (author) => w.row(w.message({ author, webhookId: "900" })).message.tagText;
-  assert.equal(tag({ id: "300", username: "bob", discriminator: "1234", bot: true }), undefined);
+  assert.equal(tag({ id: "300", username: "bob", discriminator: "1234", bot: true }), "APP");
   assert.equal(tag({ id: "900", username: "hook", discriminator: "0000", bot: true }), "WEBHOOK");
   assert.equal(tag({ id: "900", username: "hook", bot: true }), "WEBHOOK");
 });

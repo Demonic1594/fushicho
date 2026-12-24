@@ -2,9 +2,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-discord-status",
   name: "Discord status",
   description: "Tells you when Discord itself has an outage.",
-  version: "1.0.1",
+  version: "1.0.2",
   authors: ["Fushicho"],
-  origin: { client: "unbound", plugin: "Discord Status", by: ["adrian"] },
+  origin: { client: "unbound", plugin: "Discord Status", by: ["adrian"], differs: "The note has no button to the details; /discordstatus gives the link." },
   settings: {
     items: [
       { type: "switch", key: "minor", title: "Small problems too", default: false },

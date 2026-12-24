@@ -208,7 +208,7 @@ start: function (api) {
 | Member | Description |
 |---|---|
 | `addMessageAction({ label, icon, danger, show(message), run(message) })` | A row in a message's long-press menu. `label` may be a function of the message. |
-| `addCommand({ name, description, options, run(args, at) })` | A slash command. An option is `{ name, description, type, required, choices }`, its type `text`, `number`, `switch`, `user`, `channel` or `role`. `at` has `channelId`, `guildId` and `channel`. Return a text to send it (as the answer, if the reply bar is open), `{ local: text }` to show it only to the user. `addCommand` returns a function that removes the command. |
+| `addCommand({ name, description, options, run(args, at) })` | A slash command. An option is `{ name, description, type, required, choices }`, its type `text`, `number`, `switch`, `user`, `channel` or `role`. `at` has `channelId`, `guildId` and `channel`. Return a text to send it (as the answer, if the reply bar is open), `{ local: text }` to show it only to the user, or `{ local: text, embeds: […] }` to show cards (see `sayLocally`). `addCommand` returns a function that removes the command. |
 | `on(type, fn(event))` | Listens to one of Discord's Flux events. |
 | `intercept(types, fn(event))` | Before Discord handles these events; change `event`, or return `false` to drop it. |
 | `dispatch(event)` | Hands Discord an event. Plugins' `intercept` functions don't see it. |
@@ -223,7 +223,7 @@ start: function (api) {
 | Member | Description |
 |---|---|
 | `send(channelId, text)` | Sends a message as the user, past the `onSend` functions. Resolves to `true` once Discord sent it, otherwise `false`. |
-| `sayLocally(channelId, text)` | A message only the user sees. |
+| `sayLocally(channelId, text, embeds?)` | A message only the user sees. `embeds` are cards shown in its place, in the shape of [Discord's API](https://discord.com/developers/docs/resources/message#embed-object): `{ title, url, description, color, fields, thumbnail, image, footer, … }`. The text is shown where cards can't be, and by Fushicho versions without them. A picture needs its `width` and `height`. |
 | `edit(channelId, id, text)`, `remove(channelId, id)`, `jump(channelId, id)`, `openChannel(channelId)` | `false` when Discord's function isn't there, or the channel is gone (`openChannel`). |
 | `insertText(channelId, text)`, `copy(text, toast?)`, `share(text, title?)`, `openUrl(url)` | |
 | `confirm({ title, body, confirm, cancel, danger })` | Asks the user; resolves to `true` or `false`. |

@@ -93,8 +93,10 @@ export const DISCORD_MODULES = [
       // Seen on Discord 357.17: a message grouped under the one above (noTime) has no time and no picture,
       // a system row like "joined the server" (type 7) no name and no time. "edited" is a word or "".
       var ref = m.messageReference && D.messages[m.messageReference.message_id];
+      // A bot's tag; the server's news and messages of Discord itself have one of their own.
+      var tag = m.flags & 2 ? "SERVER" : m.author.bot ? "APP" : undefined;
       return { rowType: 1, message: {
-        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.type === 7 ? undefined : m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: m.noTime || m.type === 7 ? undefined : "Today at 12:00", edited: m.editedTimestamp ? "edited" : "",
+        tagText: tag, tagVerified: !!m.author.system, id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.type === 7 ? undefined : m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: m.noTime || m.type === 7 ? undefined : "Today at 12:00", edited: m.editedTimestamp ? "edited" : "",
         content: m.nodes || (text ? [{ type: "text", content: text }] : []), embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; if (a.flags & 8) { o.isSpoiler = true; o.spoiler = "SPOILER"; } return o; }), reactions: (m.reactions || []).slice(), messageSnapshots: m.messageSnapshots && m.messageSnapshots.map(function (s) { return { message: { content: s.message.nodes || [{ type: "text", content: s.message.content }], attachments: (s.message.attachments || []).slice(), embeds: (s.message.embeds || []).slice() } }; }), avatarURL: m.noTime ? undefined : "https://cdn.discordapp.com/avatars/1/a_b.webp?size=480", state: "SENT",
       } };
     };
@@ -275,15 +277,17 @@ export async function discordWorld(o = {}) {
   /** Lets an open chat draw what is due. */
   w.draw = async () => { for (let i = 0; i < 4; i++) { w.tick(100); await w.settle(); } };
   w.dispatch = (action) => { D.flux.dispatch(action); return w.settle(); };
-  /** Runs a slash command; `args` by option name. Resolves to what was sent or shown. */
+  /** Runs a slash command; `args` by option name. Resolves to what was sent or shown; `cards` when there were any. */
   w.command = async (name, args = {}, channelId = "10") => {
     const c = w.find("getBuiltInCommands").getBuiltInCommands(1).find((x) => x.name === name);
     if (!c) throw new Error("no command /" + name);
     const sent = D.sent.length;
     const local = D.local.length;
+    const calls = D.calls.length;
     c.execute(Object.keys(args).map((k) => ({ name: k, type: 3, value: args[k] })), { channel: D.channels[channelId], guild: D.guilds["1"] });
     await w.settle(12);
-    return { sent: Array.from(D.sent).slice(sent).map((s) => s.content), local: Array.from(D.local).slice(local).map((s) => s.content) };
+    const cards = Array.from(D.calls).slice(calls).filter((c) => c[0] === "receiveMessage").flatMap((c) => JSON.parse(JSON.stringify(c[2].embeds)));
+    return { sent: Array.from(D.sent).slice(sent).map((s) => s.content), local: Array.from(D.local).slice(local).map((s) => s.content), ...(cards.length ? { cards } : {}) };
   };
   w.commands = () => [...w.find("getBuiltInCommands").getBuiltInCommands(1)].map((c) => c.name).filter((n) => n !== "shrug");
   /** Opens the long-press menu of a message; returns our rows by label. */

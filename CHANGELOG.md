@@ -41,6 +41,23 @@ on Android 17; the core runs inside Discord (its start notice shows).
   colors can deal the colours anew, Blur NSFW has exceptions, Reverse image search
   has Bing, Server info shows language and verification level, and Unindent also
   tidies code blocks you read.
+- **Closer to the originals**, after comparing all 112 plugins with them:
+  - xkcd, AUR search and Whois answer with a card with pictures and links instead
+    of plain text. Whois also shows the banner, about me, permissions and the
+    servers you share.
+  - First message searches a whole server, and takes a channel. Role members asks
+    Discord who has the role, also people this phone hasn't seen yet.
+  - More tags: tags for every role or with the role's own name, VOICE MOD, and
+    WEBHOOK and SYSTEM in place of APP.
+  - Keyword notify: a message with your word is highlighted and counted like one
+    that mentions you. Client-side block also hides words.
+  - Cron explainer reads a schedule in any time zone and shows up to 10 runs. Clean
+    channel names has an advanced way that keeps emoji. Unit converter starts with
+    the units of your region. Message transcript copies from one message to another
+    with their menus. Uwuifier and Aussie speech can switch themselves off after
+    one message. Find reply also finds answers that aren't loaded.
+- For plugin authors: a slash command can answer with cards,
+  `{ local: text, embeds: [...] }`, and `sayLocally` takes them too.
 - For plugin authors: `api.discord` has `onRequest`, `onSettings`, `changesChat` and
   `redrawChat`, an order for `onSend`, and `dropMessages` also clears what is on
   screen. A library plugin that needs them says `api: 2`.
@@ -345,6 +362,14 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 **Plugins**
 
+- More tags no longer shows "APP · WEBHOOK" and "SERVER · WEBHOOK".
+- Mention guard asks about @everyone only where it reaches somebody.
+- Client-side block never hides your own messages.
+- Plugins that hide messages could make an open channel jump to its newest message
+  after another setting changed, and one odd message could let all the others
+  through.
+- A Vendetta plugin that crashes Discord right after you come back to it, within
+  its first seconds, is noticed again.
 - **Slash commands and other plugins that send a message do so again on Discord
   357**, which no longer takes a message without its options.
 - Plugins that change the same part of a message (time, name, colours, spoilers)
@@ -448,6 +473,9 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 **Manager and scripts**
 
+- An install the manager didn't hear of (Android closed it meanwhile) is settled
+  like any other: "Installed" goes into the right log, and "The last run was cut
+  off" no longer shows for a run that is still writing its log.
 - On Android 9 and 10, updating the loader and **Use APK files** no longer stop
   with "Android couldn't read the signature".
 - Picked APK files with a split missing are refused before anything is patched or

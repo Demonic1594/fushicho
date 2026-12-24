@@ -15,6 +15,7 @@ import dev.fushicho.manager.core.KnownSigners
 import dev.fushicho.manager.core.LoaderBuild
 import dev.fushicho.manager.core.LogEnvironment
 import dev.fushicho.manager.core.ReadyApks
+import dev.fushicho.manager.core.RunLogIds
 import dev.fushicho.manager.core.RunOutcome
 import dev.fushicho.manager.core.RunSteps
 import dev.fushicho.manager.core.StatusText
@@ -110,7 +111,6 @@ object State {
  */
 object RunRecorder {
     private const val PREFS = "run_log"
-    private const val KEY_ID = "id"
     private const val MAX_RUN_LINES = 3000
 
     private val lock = Any()
@@ -148,7 +148,7 @@ object RunRecorder {
             active = true
             errorText = null
             earlierInstall = null
-            remember(context, id)
+            logIds(context).started(id)
         }
         savePatch(context, RunOutcome.RUNNING)
     }
@@ -177,6 +177,7 @@ object RunRecorder {
             synchronized(lock) {
                 inInstall = true
                 installLines = ArrayList()
+                logIds(context).installing(id)
             }
             return
         }
@@ -192,7 +193,8 @@ object RunRecorder {
             earlierInstall = null
             active = true
             inInstall = false
-            remember(context, id)
+            logIds(context).started(id)
+            logIds(context).installing(id)
         }
         savePatch(context, RunOutcome.PATCHED)
         synchronized(lock) { inInstall = true }
@@ -200,18 +202,19 @@ object RunRecorder {
 
     /**
      * An install or uninstall result arrived. If this process didn't start the install (it was
-     * restarted while Android's dialog was open), the run's log is picked up from storage.
+     * restarted while Android's dialog was open), or another run began since, the log of the run
+     * that started it is picked up from storage.
      */
     fun resumeIfNeeded(context: Context) {
         synchronized(lock) {
             if (active && inInstall) return
-            val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_ID, 0)
+            val saved = logIds(context).ofLastInstall()
             if (saved <= 0) return
             val existing = store(context).read(saved) ?: return
             id = saved
             active = true
             inInstall = true
-            installLines = arrayListOf("(The manager was restarted while Android's dialog was open.)")
+            installLines = arrayListOf("(The manager was closed or restarted before Android was done.)")
             earlierInstall = existing.substringAfter("\n${InstallLogFormat.INSTALL_MARKER}\n", "").trimEnd().ifEmpty { null }
         }
     }
@@ -238,8 +241,9 @@ object RunRecorder {
     private fun installSteps(): String =
         State.steps?.rows()?.filter { it.id.group == StepGroup.INSTALL }?.let(StepText::render).orEmpty()
 
-    private fun remember(context: Context, runId: Long) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_ID, runId).commit()
+    private fun logIds(context: Context): RunLogIds {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return RunLogIds({ prefs.getLong(it, 0) }, { key, id -> prefs.edit().putLong(key, id).commit() })
     }
 
     private fun write(context: Context, runId: Long, text: String) {

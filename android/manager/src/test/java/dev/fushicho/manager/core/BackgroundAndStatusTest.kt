@@ -99,9 +99,9 @@ class BackgroundAndStatusTest {
     @Test fun aRunThatWasCutOffIsReported() {
         val now = 1_800_000_000_000
         fun log(outcome: RunOutcome?, at: Long = now - 60_000) = LogEntry(at, File("x"), outcome, null)
-        assertTrue(LogList.wasCutOff(log(RunOutcome.RUNNING), busy = false, hasPending = false, now = now))
-        assertFalse("still running", LogList.wasCutOff(log(RunOutcome.RUNNING), busy = true, hasPending = false, now = now))
-        assertFalse("the card offers the install", LogList.wasCutOff(log(RunOutcome.RUNNING), busy = false, hasPending = true, now = now))
+        assertTrue(LogList.wasCutOff(log(RunOutcome.RUNNING), ranHere = false, hasPending = false, now = now))
+        assertFalse("still running, or done and its log is being written", LogList.wasCutOff(log(RunOutcome.RUNNING), ranHere = true, hasPending = false, now = now))
+        assertFalse("the card offers the install", LogList.wasCutOff(log(RunOutcome.RUNNING), ranHere = false, hasPending = true, now = now))
         for (o in RunOutcome.entries - RunOutcome.RUNNING) assertFalse(LogList.wasCutOff(log(o), false, false, now))
         assertFalse("old news", LogList.wasCutOff(log(RunOutcome.RUNNING, now - 3 * 24 * 60 * 60 * 1000L), false, false, now))
         assertFalse(LogList.wasCutOff(null, false, false, now))

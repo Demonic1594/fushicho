@@ -2,9 +2,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-sensitive-paste-guard",
   name: "Sensitive paste guard",
   description: "Stops passwords, keys and tokens before you send them.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
-  origin: { client: "unbound", plugin: "Sensitive Paste Guard", by: ["adrian"] },
+  origin: { client: "unbound", plugin: "Sensitive Paste Guard", by: ["adrian"], differs: "To send it all the same, send the same text again." },
   start(api) {
     const d = api.discord;
     const HIDDEN = "[redacted]";
@@ -20,7 +20,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
       ["a Google key", /(?<![\w-])AIza[\w-]{35}(?![\w-])/g],
       ["an AI service's key", /(?<![\w-])sk-[\w-]{32,}/g],
       ["a login token (JWT)", /(?<![\w-])eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/g],
-      ["a password", /(?<!\w)((?:password|passwd|passphrase|secret|api[_-]?key|(?:access|auth)[_-]?token)["']?\s?[:=]\s?)[^\s\[]\S{5,}/gi],
+      ["a password", /(?<!\w)((?:password|passwd|pwd|passphrase|secret|api[_-]?key|(?:access|auth)[_-]?token)["']?\s?[:=]\s?)[^\s\[]\S{5,}/gi],
     ];
     let refused = { text: "", at: 0 };
     d.onSend((message) => {

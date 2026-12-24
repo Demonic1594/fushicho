@@ -2,9 +2,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-message-timestamps",
   name: "Message timestamps",
   description: "Writes the time of messages the way you want.",
-  version: "1.0.1",
+  version: "1.0.2",
   authors: ["Fushicho"],
-  origin: { client: "aliucord", plugin: "MessageTimestamps", by: ["LampDelivery"] },
+  origin: { client: "aliucord", plugin: "MessageTimestamps", by: ["LampDelivery"], differs: "One format for all messages, without words of its own for today and yesterday." },
   settings: {
     items: [
       { type: "text", key: "format", title: "Format", default: "D MMM YYYY HH:mm", placeholder: "D MMM YYYY HH:mm", maxLength: 60 },

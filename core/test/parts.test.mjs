@@ -48,7 +48,8 @@ test("the check tells found, changed and not seen parts apart, and names the plu
 test("before Discord loaded its modules every part is 'not seen', with a hint where one has to be opened first", async () => {
   const w = await discordWorld({ late: true, plugin() {} });
   const list = plain(w.fushicho.app.discordCheck());
-  assert.ok(list.every((p) => p.state === "not seen" || p.key.startsWith("store:")), JSON.stringify(list.filter((p) => p.state !== "not seen").map((p) => p.key)));
+  const early = (key) => key.startsWith("store:") || key === "props:Image,View"; // React Native itself is there first
+  assert.ok(list.every((p) => p.state === "not seen" || early(p.key)), JSON.stringify(list.filter((p) => p.state !== "not seen").map((p) => p.key)));
   assert.match(list.find((p) => /LongPressMessageActionSheet/.test(p.key)).hint, /hold/i);
 });
 

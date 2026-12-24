@@ -2,12 +2,13 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-uwuifier",
   name: "Uwuifier",
   description: "Turns what you send into uwu speak: with /uwu, or all of it.",
-  version: "1.0.2",
+  version: "1.1.0",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Uwuifier", by: ["adrian"], differs: "Switched on in the settings instead of with a button by the message box." },
   settings: {
     items: [
       { type: "switch", key: "on", title: "All messages", description: "Off: only what you send with /uwu", default: false },
+      { type: "switch", key: "once", title: "Off again after one message", default: false },
       { type: "switch", key: "stutter", title: "S-stutter now and then", default: true },
       { type: "switch", key: "faces", title: "End sentences with a face now and then", default: true },
     ],
@@ -33,7 +34,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
       run: (args) => uwu(String(args.message)),
     });
     d.onSend((message) => {
-      if (!api.settings.get("on")) return;
+      if (!api.settings.get("on") || !message.content) return;
+      if (api.settings.get("once")) api.settings.set("on", false);
       const next = uwu(message.content);
       if (next.length <= LIMIT || message.content.length > LIMIT) message.content = next;
     });
