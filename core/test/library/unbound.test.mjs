@@ -478,3 +478,19 @@ test("cron-explainer: uneven steps are said as they run, and */2 leaves the week
   assert.ok(days(await cron("0 0 1 * MON")).some((d) => d.getDate() !== 1));
   assert.match(await cron("0 0 1 * MON"), / or on Monday/);
 });
+
+test("sed-corrections: never edits the wrong message, and s/he/they is no correction", async () => {
+  const w = await world("sed-corrections");
+  w.message({ id: "500", author: "100", content: "the cat" });
+  assert.equal(await w.send("s/he/they"), "s/he/they");
+  assert.equal(w.D.edited.length, 0);
+  await w.send("s/he/a/");
+  assert.equal(w.D.edited.at(-1).content, "ta cat");
+  await w.send("s/cat/\\2dog\\1/");
+  assert.equal(w.D.edited.at(-1).content, "the dog", "groups the pattern doesn't have are empty");
+  const edits = w.D.edited.length;
+  w.D.scrolledUp = true; // the newest messages aren't loaded: the last one here isn't the last one
+  assert.equal(await w.send("s/cat/dog/"), null);
+  assert.equal(w.D.edited.length, edits);
+  assert.deepEqual(plain(w.D.inserted), [["10", "s/cat/dog/"]]);
+});
