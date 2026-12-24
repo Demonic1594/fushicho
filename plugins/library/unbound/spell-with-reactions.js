@@ -4,7 +4,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-spell-with-reactions",
   name: "Spell with reactions",
   description: "/spell puts a word on a message, letter by letter, as reactions.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Spell With Reactions", by: ["adrian"], differs: "Pick the message in its menu and type the word with /spell; there is no preview. Without a pick it takes the newest message." },
   start(api) {
@@ -14,7 +14,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
     const ALIKE = { a: "🅰️", b: "🅱️", c: "©️", h: "♓", i: "ℹ️", m: "Ⓜ️", o: "⭕ 🅾️", p: "🅿️", r: "®️", s: "💲", t: "✝️", x: "❌ ✖️", z: "💤", "!": "❗ ❕", "?": "❓ ❔" };
     let picked = null;
     const choices = (c) => (c >= "a" && c <= "z" ? [String.fromCodePoint(0x1F1E6 + c.charCodeAt(0) - 97)] : c >= "0" && c <= "9" ? [c + "\uFE0F\u20E3"] : []).concat(ALIKE[c] ? ALIKE[c].split(" ") : []);
-    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const wait = (ms) => new Promise((resolve) => d.later(ms, resolve));
 
     d.addMessageAction({
       label: "Spell a word on this", icon: "ReactionIcon",
@@ -27,7 +27,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
       name: "spell", description: "Put a word on a message as reactions",
       options: [{ name: "word", description: "Letters, numbers, ! and ?", required: true }],
       run(args, at) {
-        const loaded = d.loaded(at.channelId);
+        const store = d.store("MessageStore");
+        const list = store && store.getMessages(at.channelId);
+        const loaded = list && list.hasMoreAfter ? [] : d.loaded(at.channelId); // scrolled up: the last one here isn't the newest
         const target = picked && picked.channelId === at.channelId ? d.message(picked.channelId, picked.id) : loaded[loaded.length - 1];
         if (!target) return { local: "Pick a message first: long-press it, then \"Spell a word on this\"." };
         const used = (target.reactions || []).map((r) => r.emoji && r.emoji.name);

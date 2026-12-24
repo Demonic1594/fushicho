@@ -494,3 +494,19 @@ test("sed-corrections: never edits the wrong message, and s/he/they is no correc
   assert.equal(w.D.edited.length, edits);
   assert.deepEqual(plain(w.D.inserted), [["10", "s/cat/dog/"]]);
 });
+
+const REACTIONS = { modules: [{ id: 6010, code: `var D = __test.discord; module.exports = { addReaction: function (c, m, e) { (D.reacted = D.reacted || []).push([c, m, e.name]); return Promise.resolve(); }, removeReaction: function () {} };` }] };
+test("spell-with-reactions: not on an old message by accident, and it ends with the plugin", async () => {
+  const w = await world("spell-with-reactions", {}, REACTIONS);
+  const m = w.message({ id: "500", content: "hi" });
+  w.D.scrolledUp = true;
+  assert.match((await w.command("spell", { word: "a" })).local[0] || "", /pick a message/i);
+  assert.equal(w.D.reacted, undefined);
+  await w.menu(m);
+  await w.press("Spell a word on this");
+  await w.command("spell", { word: "abc" });
+  assert.equal(w.D.reacted.length, 1);
+  w.stop();
+  for (let i = 0; i < 6; i++) { w.tick(1000); await w.settle(); }
+  assert.equal(w.D.reacted.length, 1);
+});
