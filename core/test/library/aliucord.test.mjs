@@ -428,3 +428,13 @@ test("whois: only an unknown user is called that", async () => {
   assert.doesNotMatch(await ask(429), /no user/i);
   assert.match(await ask(429), /couldn't be asked/i);
 });
+
+test("translate: an edited message shows its new text, not the old one's translation", async () => {
+  const w = await world("translate", { to: "en" }, { fetch: answers({ "tl=en": [[["Hello", "Hallo"]], null, "de"] }) });
+  const m = w.message({ content: "Hallo" });
+  await w.menu(m);
+  await w.press("Translate message");
+  assert.equal(w.rowText(m), "Hello (translated: de \u2192 en)");
+  m.content = "Hallo zusammen";
+  assert.equal(w.rowText(m), "Hallo zusammen");
+});

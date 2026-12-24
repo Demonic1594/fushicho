@@ -3,7 +3,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-translate",
   name: "Translate in place",
   description: "Replaces a message with its translation, and /translate translates your own text.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "Translate", by: ["Ty"] },
   settings: {
@@ -24,8 +24,10 @@ typeof fushicho === "object" && fushicho.plugins.register({
       label: (m) => (shown.has(m.id) ? "Show original" : "Translate message"), icon: "LanguageIcon", show: (m) => !!m.content,
       run(m) {
         if (shown.delete(m.id)) return d.redraw(m.channel_id, m.id);
-        return translate(m.content, api.settings.get("to")).then((t) => {
-          shown.set(m.id, t);
+        const content = m.content;
+        const to = api.settings.get("to");
+        return translate(content, to).then((t) => {
+          shown.set(m.id, { text: t.text, from: t.from, to: to, of: content });
           d.redraw(m.channel_id, m.id);
         });
       },
@@ -33,8 +35,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
     d.onRow((row, message) => {
       const t = shown.get(message.id);
       if (!t) return;
+      if (message.content !== t.of) return void shown.delete(message.id); // edited since
       row.content = [];
-      d.addText(row, t.text + " (translated: " + t.from + " → " + api.settings.get("to") + ")");
+      d.addText(row, t.text + " (translated: " + t.from + " → " + t.to + ")");
     });
     d.addCommand({
       name: "translate", description: "Translate a text",
