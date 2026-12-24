@@ -22,6 +22,7 @@ import android.widget.Toast
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.fushicho.loader.io.ConfigStore
+import dev.fushicho.loader.logic.ConfigModel
 import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.RecoveryLogic
 import dev.fushicho.loader.logic.RecoveryLogic.Choice
@@ -173,11 +174,16 @@ class Recovery(
     // ------------------------------------------------------------------ safe mode
 
     private fun requestSafeMode(activity: Activity, source: String) {
-        if (!saveConfig("safe mode") { RecoveryLogic.withSafeMode(it, true) }) {
+        var alreadyOn = false
+        val saved = saveConfig("safe mode") {
+            alreadyOn = ConfigModel.isSafeMode(it)
+            RecoveryLogic.withSafeMode(it, true)
+        }
+        if (!saved) {
             toast(activity, "Fushicho couldn't turn safe mode on: its settings file can't be written right now.")
             return
         }
-        if (requests.onRequest()) {
+        if (requests.onRequest(alreadyOn)) {
             Logger.i("Recovery: safe mode turned on from $source; reloading Discord into it")
             toast(activity, "Fushicho: reloading in safe mode")
             main.post { reloadOrRestart("safe mode from $source") }

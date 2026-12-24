@@ -140,20 +140,19 @@ object RecoveryLogic {
         private var lastInjectionUser = false
 
         /**
-         * A request was saved. Returns true when a reload is needed now: the running injection is
-         * not in safe mode, or is in safe mode for another reason (a crash loop). In the second
-         * case the running core holds a copy of the config without `safeMode` and writes that
-         * copy back on its next settings change, which would undo the request; after a reload
-         * it holds the saved one.
+         * A request was saved; [alreadyOn] when the setting was on before it. Returns true when a
+         * reload is needed now: the running injection is not in safe mode, or is in safe mode for
+         * another reason (a crash loop), or the user turned safe mode off in Discord since. In the
+         * last two cases the running core holds a copy of the config without `safeMode` and writes
+         * that copy back on its next settings change, which would undo the request; after a
+         * reload it holds the saved one.
          */
         @Synchronized
-        fun onRequest(): Boolean {
-            pending = true
-            if (lastInjectionSafe == false || (lastInjectionSafe == true && !lastInjectionUser)) {
-                pending = false
-                return true
-            }
-            return false
+        fun onRequest(alreadyOn: Boolean = true): Boolean {
+            // Only an injection still to come can miss the request. One made while Discord already
+            // runs in the user's safe mode is done: kept, it would undo leaving safe mode later.
+            pending = lastInjectionSafe == null
+            return lastInjectionSafe != null && !(lastInjectionUser && alreadyOn)
         }
 
         /** Whether Fushicho has injected in this process yet (a reload has something to redo). */

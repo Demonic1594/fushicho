@@ -136,4 +136,20 @@ class RecoveryLogicTest {
         // Still not safe (the config was overwritten meanwhile): no reload loop.
         assertFalse(r.onInjected(safeMode = false))
     }
+
+    @Test fun requestAlreadyInSafeModeIsNotRepeatedAfterLeavingIt() {
+        val r = RecoveryLogic.SafeModeRequests()
+        r.onInjected(safeMode = true) // in the user's safe mode
+        assertFalse(r.onRequest()) // the shortcut, tapped again
+        // "Leave safe mode" reloads into a normal start: it must stay one.
+        assertFalse("thrown back into safe mode", r.onInjected(safeMode = false))
+    }
+
+    @Test fun requestAfterTheUserLeftSafeModeInDiscordReloads() {
+        val r = RecoveryLogic.SafeModeRequests()
+        r.onInjected(safeMode = true)
+        // Turned off in Fushicho's settings (no reload): the running core is out of safe mode.
+        assertTrue(r.onRequest(alreadyOn = false))
+        assertFalse(r.onInjected(safeMode = true))
+    }
 }
