@@ -17,6 +17,11 @@ import type { FileIo } from "./storage";
  *    several were only "after", each gets a strike and two strikes in a row
  *    turn it off. A clean start clears the strikes.
  *
+ * Reload Discord, and leaving Discord (timers stop in the background, and it may
+ * be closed from there), take the "after" ones out: that is no crash. A plugin
+ * whose start is still running stays written down, so one that reloads Discord
+ * while it starts can't do so for ever.
+ *
  * Nothing here blocks Discord: when the bridge can't write, plugins start as
  * before (without this protection) and the log says so once.
  */
@@ -62,6 +67,8 @@ export interface StartGuard {
   started(id: string): void;
   /** It stopped or failed without Discord dying: taken out now. */
   end(id: string): void;
+  /** Discord is about to reload or was left: those whose start finished aren't blamed for how it ends. */
+  leaving(): void;
   /** The plugin was uninstalled. */
   forget(id: string): void;
 }
@@ -254,6 +261,15 @@ export function createStartGuard(deps: { io: FileIo; log: Logger; available(): b
       if (!data.pending[id]) return;
       delete data.pending[id];
       save();
+    },
+    leaving: function () {
+      const after = Object.keys(data.pending).filter(function (id) { return data.pending[id].phase === "after"; });
+      after.forEach(function (id) {
+        if (timers[id]) timers[id]();
+        delete timers[id];
+        delete data.pending[id];
+      });
+      if (after.length) save();
     },
     forget: function (id) {
       if (timers[id]) {

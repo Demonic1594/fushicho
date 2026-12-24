@@ -600,6 +600,30 @@ test("crash protection: with several plugins just started, each gets a strike; t
   assert.deepEqual(guardFile(w4).strikes, {});
 });
 
+test("crash protection: Reload Discord, or leaving Discord, just after a start is no crash", async () => {
+  const { file, text } = await install(PLAIN, "Innocent", "innocent");
+  for (const leave of [
+    async (w) => { w.fushicho.app.reload(); await pump(w); },
+    async (w) => { w.T.appStateHandlers.forEach(([, fn]) => fn("background")); await w.settle(); },
+  ]) {
+    const w1 = await startWith({ [file]: text });
+    assert.equal(guardFile(w1).pending[one(w1).id].phase, "after");
+    await leave(w1);
+    assert.deepEqual(guardFile(w1).pending, {});
+    const next = afterCrash(w1);
+    const w2 = await startWith({ [file]: text }, next.fs, { native: next.native });
+    assert.equal(one(w2).running, true, one(w2).error);
+  }
+  // A plugin that closes Discord with its own start is still caught.
+  const hangs = await install(`({ onLoad: function () { return new Promise(function () {}); } })`, "Loops", "loops");
+  const w = await startWith({ [hangs.file]: hangs.text });
+  w.fushicho.app.reload();
+  await pump(w);
+  const next = afterCrash(w);
+  const w3 = await startWith({ [hangs.file]: hangs.text }, next.fs, { native: next.native });
+  assert.equal(one(w3).enabled, false);
+});
+
 // ---------------------------------------------------------------- health
 
 test("health: a start line with its time and patches, and one line per plugin when boot.ok is sent", async () => {

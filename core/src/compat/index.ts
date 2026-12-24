@@ -759,7 +759,9 @@ export function createCompat(deps: CompatDeps) {
   // Listened for from the first Vendetta plugin start on, never at boot.
   let earlyLoadsGuarded = false;
   let appStateHooked = false;
+  /** Before Discord reloads and when it is left. */
   function flushAll(): void {
+    startGuard.leaving();
     // A copy: saving takes a storage out of the set (or puts it back when it fails).
     Array.from(unsavedStorages).forEach(function (s) { s.flush(); });
     try {
