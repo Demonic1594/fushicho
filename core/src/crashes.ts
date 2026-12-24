@@ -88,7 +88,7 @@ interface FsBridge {
 export function createCrashHistory(bridge: FsBridge, log: Logger): CrashHistory {
   let entries: CrashEntry[] = [];
   let cleared = false;
-  let timer: Cancel | null = null;
+  let timer: Cancel | null = null; // set while a save is due; it writes what the list holds then
   // The file is written only after it was read, so earlier crashes aren't overwritten.
   let state: "unread" | "reading" | "read" = "unread";
   let savePending = false;
@@ -108,7 +108,8 @@ export function createCrashHistory(bridge: FsBridge, log: Logger): CrashHistory 
       return;
     }
     savePending = false;
-    if (timer) timer();
+    // Not pushed back by the next crash: in a crash loop Discord may close before it's quiet.
+    if (timer) return;
     timer = later(function () {
       timer = null;
       if (!bridge.available || (!writable && !cleared)) return;
