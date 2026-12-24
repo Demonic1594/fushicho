@@ -77,8 +77,8 @@ class HelpActivity : ScreenActivity() {
                 "The manager doesn't turn Play Protect off.",
             "Patching stops or the manager closes" to
                 "Patching needs free storage: about three times the size of Discord, plus 200 MB, and more with an app name " +
-                "or as a separate app. Clear work files in Settings, free up space and try again. If it stops when you switch apps, allow notifications and turn off " +
-                "battery optimisation for the manager (Settings › Permissions).",
+                "or as a separate app. Clear work files in Settings, free up space and try again. If it stops when you switch " +
+                "apps, allow notifications and turn off battery optimisation for the manager (Settings › Permissions).",
             "The Play Store wants to update Discord" to
                 "It can't update the patched app. Turn off auto-update on Discord's Play Store page (⋮ › Enable auto " +
                 "update). For a new Discord version, patch its APK files with \"Use APK files\" on the home screen (you stay logged in), or " +
