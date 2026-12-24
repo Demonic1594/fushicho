@@ -41,6 +41,7 @@ import { createLibrary } from "./library";
 import { builtInPlugins } from "./library/builtins";
 import { createLibraryScreens, joinExtensions } from "./library/screens";
 import { buildDiagnostics } from "./diagnostics";
+import { checkParts } from "./parts";
 import { createToast } from "./ui/toast";
 import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
 
@@ -506,10 +507,16 @@ function main(): void {
         tweaks: tweaks.api.list(),
         tweakSummary: summary,
         plugins: inUse(plugins.api.list()),
+        parts: discordCheck(),
         coreLog: recentLog(),
         loaderLog: loaderLog,
       });
     });
+  }
+
+  /** Which Discord parts plugins can use on this phone (parts.ts). */
+  function discordCheck() {
+    return checkParts(metro, plugins.api.list().filter(function (p) { return p.running; }));
   }
 
   function shareDiagnostics(how: "share" | "copy"): void {
@@ -595,6 +602,7 @@ function main(): void {
     reload: reload,
     shareLog: shareLog,
     shareDiagnostics: shareDiagnostics,
+    discordCheck: discordCheck,
     pluginSettings: plugins.settingsOf,
     pluginStorage: function (id) { return createStorage(config, id); },
     restartPlugin: plugins.restart,
@@ -672,6 +680,7 @@ function main(): void {
       /** Runs Discord's JavaScript again with Fushicho; the app stays open. */
       reload: reload,
       info: appInfo,
+      discordCheck: discordCheck,
     }),
   };
   G.fushicho = Object.freeze(api);

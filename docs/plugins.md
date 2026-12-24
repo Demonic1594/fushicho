@@ -250,7 +250,7 @@ start: function (api) {
 | `api.plugins` | `register`, `start(id)`, `stop(id)`, `setEnabled(id, on)`, `list()`. |
 | `api.tweaks` | `list()`, `setEnabled(id, on)` for the built-in tweaks. |
 | `api.bridge.call(method, ...args)` | Low-level call into the loader: read, write and delete files under Fushicho's folder (including other plugins and `config.json`), change the config, reload or restart Discord. Returns a Promise. Plugins should rarely need it; prefer `storage`. |
-| `api.app` | `safeMode`, `safeModeReason`, `setSafeMode(on)`, `reload()` (runs Discord's JavaScript again with Fushicho; the app stays open), `restart()` (closes Discord and has Android open it again; only native tweaks need it), and `info()`, a function that returns the loader and Discord versions and Fushicho's paths. |
+| `api.app` | `safeMode`, `safeModeReason`, `setSafeMode(on)`, `reload()` (runs Discord's JavaScript again with Fushicho; the app stays open), `restart()` (closes Discord and has Android open it again; only native tweaks need it), and `info()`, a function that returns the loader and Discord versions and Fushicho's paths. `fushicho.app` also has `discordCheck()`: which Discord parts are there on this phone. |
 
 ## Finding Discord's modules
 

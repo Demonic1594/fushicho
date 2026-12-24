@@ -1,3 +1,4 @@
+import type { PartResult, PluginParts } from "./parts";
 import { redactText } from "./redact";
 
 /**
@@ -33,7 +34,9 @@ export interface DiagnosticsInput {
   pathCount?: number;
   tweaks: Array<{ id: string; enabled: boolean; state: string; stateText: string; status?: string }>;
   tweakSummary?: string;
-  plugins: Array<{ id: string; name: string; version: string; kind?: string; enabled: boolean; running: boolean; error: string | null; hookErrors?: number }>;
+  plugins: Array<{ id: string; name: string; version: string; kind?: string; enabled: boolean; running: boolean; error: string | null; hookErrors?: number; parts?: PluginParts }>;
+  /** The Discord check (parts.ts). */
+  parts?: PartResult[];
   coreLog: string[];
   /** The loader's log text; a string starting "(" is a note that it couldn't be read. */
   loaderLog: string | null;
@@ -52,7 +55,18 @@ function pluginLine(p: DiagnosticsInput["plugins"][number]): string {
   if (p.enabled) state.push(p.running ? "running" : "not running");
   if (p.error) state.push("error: " + oneLine(p.error).slice(0, 300));
   if (p.hookErrors) state.push(p.hookErrors + " hook errors");
+  if (p.parts && p.parts.waiting.length) state.push("waits for " + p.parts.waiting.join(" + "));
+  if (p.parts && p.parts.missing.length) state.push("missing " + p.parts.missing.join(" + "));
   return "- " + p.id + " \"" + oneLine(p.name) + "\" " + (p.version || "?") + (p.kind ? " (" + p.kind + ")" : "") + ": " + state.join(", ");
+}
+
+function partLines(parts: PartResult[]): string[] {
+  const of = function (state: string): PartResult[] { return parts.filter(function (p) { return p.state === state; }); };
+  const states = ["changed", "not seen", "found"];
+  return ["== Discord parts", ["found", "changed", "not seen"].map(function (s) { return s + " " + of(s).length; }).join(", ")].concat(
+    states.filter(function (s) { return of(s).length > 0; }).map(function (s) {
+      return s + ": " + of(s).map(function (p) { return p.key + (p.missing.length ? " (without " + p.missing.join(", ") + ")" : ""); }).join(" · ");
+    }), "");
 }
 
 function tail(lines: string[], n: number): string[] {
@@ -88,6 +102,7 @@ export function buildDiagnostics(input: DiagnosticsInput, max?: number): string 
   for (let i = 0; i < input.plugins.length; i++) head.push(pluginLine(input.plugins[i]));
   if (!input.plugins.length) head.push("none");
   head.push("");
+  if (input.parts) head.push.apply(head, partLines(input.parts));
 
   let core = tail(input.coreLog, CORE_LINES);
   let loader: string[] = [];

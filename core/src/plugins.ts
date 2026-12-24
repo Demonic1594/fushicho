@@ -1,5 +1,6 @@
 import type { ConfigStore } from "./config";
 import type { Logger } from "./logger";
+import type { PluginParts } from "./parts";
 import type { Scope } from "./scope";
 import { errorMessage } from "./util";
 
@@ -56,6 +57,8 @@ export interface PluginInfo {
   hasSettings: boolean;
   /** How many times its patch hooks threw this session (they were skipped; it keeps running). */
   hookErrors: number;
+  /** The Discord parts it waited for in this run (scope.ts); empty while it isn't running. */
+  parts: PluginParts;
 }
 
 interface Entry {
@@ -306,6 +309,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
         error: entry.error,
         hasSettings: settingsOf(id) != null,
         hookErrors: entry.hookErrors,
+        parts: entry.running && entry.scope ? entry.scope.parts() : { found: [], waiting: [], missing: [] },
       });
     });
     return out.filter(function (p) { return !p.builtIn; }).concat(out.filter(function (p) { return p.builtIn; }));

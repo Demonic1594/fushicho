@@ -1,6 +1,7 @@
 import type { Logger } from "./logger";
 import type { Filter, Metro } from "./metro";
 import type { Patcher, Unpatch } from "./patcher";
+import type { PluginParts } from "./parts";
 import type { Cancel } from "./util";
 import { G } from "./env";
 
@@ -22,6 +23,10 @@ export interface Scope {
   onEach(filter: Filter, callback: (value: any) => void): Cancel;
   waitForPath(path: string, callback: (exports: any) => void): Cancel;
   onDispose(fn: () => void): void;
+  /** A Discord part came, but without this function: shown on the plugin's page. */
+  noteMissing(name: string): void;
+  /** The Discord parts waited for in this run, by the filters' keys; filters without one aren't in it. */
+  parts(): PluginParts;
   dispose(): void;
   readonly size: number;
   readonly disposed: boolean;
@@ -44,6 +49,9 @@ interface Entry {
   target: { deref(): object | undefined } | null;
 }
 
+/** A plugin that waits for more parts than this only has the first ones listed. */
+const MAX_PARTS = 100;
+
 const WeakRefCtor: any = typeof (G as any).WeakRef === "function" ? (G as any).WeakRef : null;
 
 /**
@@ -57,6 +65,8 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
   // The undo of a weakly held patch, reachable only while its target lives.
   const weakUndos = new WeakMap<object, Map<Entry, Undo>>();
   let weakAdds = 0;
+  const waits = new Map<string, boolean>(); // part → whether it came
+  const missing: string[] = [];
   let disposed = false;
 
   function weakly(target: unknown): boolean {
@@ -127,6 +137,19 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
     return once;
   }
 
+  /** Remembers a wait by its key, and when it ends. */
+  function noted(key: string | undefined, callback: (value: any) => void): (value: any) => void {
+    if (!key || typeof callback !== "function" || (!waits.has(key) && waits.size >= MAX_PARTS)) return callback;
+    if (!waits.has(key)) waits.set(key, false);
+    return function (value) {
+      waits.set(key, true);
+      callback(value);
+    };
+  }
+  function keysOf(came: boolean): string[] {
+    return Array.from(waits.keys()).filter(function (k) { return waits.get(k) === came; });
+  }
+
   const patcher: Patcher = {
     before: function (o, n, f) { return track(basePatcher.before(o, n, f), "patch", o) as Unpatch; },
     after: function (o, n, f) { return track(basePatcher.after(o, n, f), "patch", o) as Unpatch; },
@@ -137,7 +160,7 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
     patcher: patcher,
     waitFor: function (filter, callback) {
       if (disposed) return track(noopLike, "module wait") as Cancel; // don't even call back
-      return track(metro.waitFor(filter, callback), "module wait") as Cancel;
+      return track(metro.waitFor(filter, noted(filter && filter.filterKey, callback)), "module wait") as Cancel;
     },
     onEach: function (filter, callback) {
       if (disposed) return track(noopLike, "module watch") as Cancel;
@@ -145,12 +168,16 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
     },
     waitForPath: function (path, callback) {
       if (disposed) return track(noopLike, "module wait") as Cancel;
-      return track(metro.waitForPath(path, callback), "module wait") as Cancel;
+      return track(metro.waitForPath(path, noted("path:" + path, callback)), "module wait") as Cancel;
     },
     onDispose: function (fn) {
       if (typeof fn !== "function") throw new TypeError("onStop/onDispose needs a function");
       track(fn, "stop callback");
     },
+    noteMissing: function (name) {
+      if (!disposed && missing.length < MAX_PARTS && missing.indexOf(name) === -1) missing.push(name);
+    },
+    parts: function () { return { found: keysOf(true), waiting: keysOf(false), missing: missing.slice() }; },
     dispose: function () {
       disposed = true;
       // Newest first. Nothing can be added now (track undoes at once), so one pass does it.

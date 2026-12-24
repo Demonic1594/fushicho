@@ -87,6 +87,11 @@ by reading other mods' source in December 2026, mainly Unbound's client, whose
 change log and code comments name Discord 349 to 354. When a part is missing,
 the plugin logs a warning and does nothing.
 
+**Settings › Fushicho › Logs › Discord check** shows on a phone which of these are
+there, and Share diagnostics includes the result. Its list is `PARTS` in
+`core/src/parts.ts`; a test fails when a library plugin or `api.discord` uses a part
+or a function that isn't in it.
+
 | Part | How it is found | Seen in |
 |---|---|---|
 | Messages: `sendMessage`, `editMessage`, `deleteMessage`, `sendBotMessage`, `jumpToMessage` | exports `sendMessage` + `receiveMessage` | Unbound, Vencord, nexpid's and aeongdesu's plugins |

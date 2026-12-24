@@ -19,6 +19,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
   says who made the original and what works differently here. Where two clients
   have a similar plugin, both are there. Tested against a stand-in for Discord
   and in its JavaScript engine, not on a phone yet.
+- **Discord check** (Settings > Fushicho > Logs): which of the 56 Discord parts
+  that plugins use are there in your Discord version, which changed, and what to
+  open for the ones Discord loads later. A plugin's page says what that plugin
+  needs and what is missing, and Share diagnostics includes all of it, so one
+  shared text shows why a plugin does nothing.
 - **Built-in plugins**: 12 essentials (such as Message logger, Silent typing,
   No reply mention and Split messages) come with Fushicho and are off until you
   turn them on.

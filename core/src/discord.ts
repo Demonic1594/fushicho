@@ -505,7 +505,10 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     function whenLoaded(target: string[] | string, method: string, fn: (m: any) => void): void {
       const ready = function (m: any): void {
         if (m && typeof m[method] === "function") fn(m);
-        else log.warn("Discord's " + method + " was not found; this part of the plugin does nothing");
+        else {
+          log.warn("Discord's " + method + " was not found; this part of the plugin does nothing");
+          scope.noteMissing(method);
+        }
       };
       if (Array.isArray(target)) scope.waitFor(f.byProps.apply(null, target), ready);
       else if (target.indexOf("store:") === 0) scope.waitFor(f.byStoreName(target.slice(6)), ready);
@@ -544,7 +547,10 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       scope.waitFor(f.byProps("CloudUpload"), function (m) {
         const proto = m.CloudUpload && m.CloudUpload.prototype;
         const method = proto && ["upload", "reactNativeCompressAndExtractData"].filter(function (n) { return typeof proto[n] === "function"; })[0];
-        if (!method) return log.warn("Discord's upload function was not found: uploads are not changed");
+        if (!method) {
+          scope.noteMissing("CloudUpload.upload");
+          return log.warn("Discord's upload function was not found: uploads are not changed");
+        }
         scope.patcher.before(proto, method, function (this: any) { fn(this); });
       });
     }
@@ -552,7 +558,10 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     // ---------------------------------------------------------------- rows
     function rowManager(fn: (proto: any) => void): void {
       scope.waitFor(f.byName("RowManager"), function (R) {
-        if (!R.prototype || typeof R.prototype.generate !== "function") return log.warn("Discord's chat rows changed: this plugin can't change them");
+        if (!R.prototype || typeof R.prototype.generate !== "function") {
+          scope.noteMissing("RowManager.generate");
+          return log.warn("Discord's chat rows changed: this plugin can't change them");
+        }
         fn(R.prototype);
       });
     }

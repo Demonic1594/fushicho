@@ -1,6 +1,7 @@
 import { reactErrorNote, type CrashEntry } from "../crashes";
 import type { Logger } from "../logger";
 import { originText } from "../library/builtins";
+import { partName, type PartResult } from "../parts";
 import type { PluginInfo } from "../plugins";
 import type { Storage } from "../storage";
 import type { TweakInfo } from "../tweaks/index";
@@ -49,6 +50,8 @@ export interface ScreenDeps {
   shareLog?(which: "loader" | "core"): void;
   /** Versions, tweak report, plugins and recent log lines, scrubbed (diagnostics.ts), to the share sheet or the clipboard. */
   shareDiagnostics?(how: "share" | "copy"): void;
+  /** Which Discord parts plugins can use on this phone (parts.ts). */
+  discordCheck?(): PartResult[];
   /** A plugin's settings page definition (unchecked), or undefined. */
   pluginSettings?(id: string): unknown;
   /** The storage a plugin's settings are saved in. */
@@ -81,7 +84,7 @@ export const TITLE = "Fushicho";
 const PLUGIN_PAGE_RE = /^plugin:([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?::(.+))?$/;
 const TWEAK_PAGE_RE = /^tweak:([A-Za-z][A-Za-z0-9_]{0,63})$/;
 const COMPAT_PAGE_RE = /^compat:([a-z][a-z0-9-]{0,40})$/;
-const FIXED_PAGES = ["main", "plugins", "tweaks", "logs", "crashes", "about"];
+const FIXED_PAGES = ["main", "plugins", "tweaks", "logs", "crashes", "about", "check"];
 const RECENT_LINES = 80;
 
 export interface PageRef {
@@ -204,6 +207,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       case "logs": return "Logs";
       case "crashes": return "Crashes";
       case "about": return "About";
+      case "check": return "Discord check";
       case "tweak": {
         const t = tweakInfo(ref.pluginId);
         return t ? t.name : "Tweak";
@@ -393,6 +397,18 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
           onPress: function () { deps.restartPlugin!(id); nav.rerender(); },
         }));
       }
+      const needs = [
+        info.parts.missing.length ? "Missing: " + info.parts.missing.join(", ") : "",
+        info.parts.waiting.length ? "Not seen yet: " + info.parts.waiting.map(partName).join(", ") : "",
+        info.parts.found.length ? "Found: " + info.parts.found.map(partName).join(", ") : "",
+      ].filter(Boolean);
+      if (needs.length && deps.discordCheck) {
+        status.push(k.row({
+          key: "discord-parts", label: "What it needs from Discord", subLabel: needs.join("\n"), arrow: true,
+          icon: k.icon(info.parts.missing.length ? "WarningIcon" : "CircleInformationIcon", info.parts.missing.length ? "danger" : undefined),
+          onPress: function () { nav.open("check"); },
+        }));
+      }
       parts.push(k.group("status", "Plugin", status));
       const ext = deps.extensions;
       parts.push.apply(parts, extra("This plugin's source", ext && ext.pluginPage ? function () { return ext.pluginPage!(id, k, nav); } : null));
@@ -527,6 +543,10 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
           key: "crashes", label: "Crashes", subLabel: crashCount(deps.crashes().length),
           icon: k.icon("CircleErrorIcon"), arrow: true, onPress: function () { nav.open("crashes"); },
         })]) : null,
+        deps.discordCheck ? k.group("check", undefined, [k.row({
+          key: "discord-check", label: "Discord check", subLabel: "Which parts of this Discord version plugins can use",
+          icon: k.icon("MagnifyingGlassIcon"), arrow: true, onPress: function () { nav.open("check"); },
+        })]) : null,
         diag ? k.group("diagnostics", "Diagnostics", [
           k.row({ key: "diag-share", label: "Share diagnostics", subLabel: "Versions, tweak report, plugins and recent log lines in one text", icon: k.icon("FileIcon"), onPress: function () { diag("share"); } }),
           k.row({ key: "diag-copy", label: "Copy diagnostics", subLabel: "The same text, to the clipboard", icon: k.icon("CopyIcon"), onPress: function () { diag("copy"); } }),
@@ -560,6 +580,33 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       return k.page(parts.filter(Boolean));
     }
 
+    function CheckPage(props: { nav: Nav }) {
+      const nav = props.nav;
+      const all = deps.discordCheck ? deps.discordCheck() : [];
+      const share = deps.shareDiagnostics;
+      const of = function (state: string): PartResult[] { return all.filter(function (p) { return p.state === state; }); };
+      const row = function (p: PartResult, note: string): any {
+        return k.row({
+          key: "part:" + p.key, label: p.does, danger: p.state === "changed", icon: k.icon(p.state === "changed" ? "WarningIcon" : "CircleInformationIcon", p.state === "changed" ? "danger" : undefined),
+          subLabel: [note, p.plugins.length ? "Used by " + p.plugins.join(", ") : "", p.key.slice(p.key.indexOf(":") + 1)].filter(Boolean).join("\n"),
+        });
+      };
+      const changed = of("changed");
+      const unseen = of("not seen");
+      const found = of("found");
+      return k.page([
+        backRow(nav),
+        k.block("intro", [k.text("Plugins hook into parts of Discord, and those change between Discord versions. This is what is there right now" + (deps.snapshot().discordVersion ? ", on Discord " + deps.snapshot().discordVersion : "") + ".", "muted", "t")]),
+        k.group("sum", undefined, [
+          k.row({ key: "check-again", label: found.length + " found, " + changed.length + " changed, " + unseen.length + " not seen yet", subLabel: "Tap to check again", icon: k.icon("RetryIcon"), onPress: nav.rerender }),
+          share ? k.row({ key: "check-share", label: "Share the result", subLabel: "Share diagnostics has it, with versions and logs", icon: k.icon("FileIcon"), onPress: function () { share("share"); } }) : null,
+        ].filter(Boolean)),
+        changed.length ? k.group("changed", "Changed in this Discord", changed.map(function (p) { return row(p, "Missing: " + p.missing.join(", ")); }), "Plugins that need these do nothing, or only part of their work.") : null,
+        unseen.length ? k.group("unseen", "Not seen yet", unseen.map(function (p) { return row(p, p.hint); }), "Discord loads many parts only when a screen first opens. If one stays here after that, this Discord version moved it.") : null,
+        found.length ? k.group("found", "Found", [k.row({ key: "found", label: plural(found.length, "part"), subLabel: found.map(function (p) { return p.does; }).join(", "), icon: k.icon("CheckmarkLargeIcon") })]) : null,
+      ].filter(Boolean));
+    }
+
     function AboutPage(props: { nav: Nav }) {
       const nav = props.nav;
       const s = deps.snapshot();
@@ -590,7 +637,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       return k.page([backRow(nav)].concat(parts).filter(Boolean));
     }
 
-    return { ExtensionPage: ExtensionPage, MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, TweakPage: TweakPage, LogsPage: LogsPage, CrashesPage: CrashesPage, AboutPage: AboutPage };
+    return { ExtensionPage: ExtensionPage, MainPage: MainPage, PluginsPage: PluginsPage, PluginPage: PluginPage, TweaksPage: TweaksPage, TweakPage: TweakPage, LogsPage: LogsPage, CrashesPage: CrashesPage, AboutPage: AboutPage, CheckPage: CheckPage };
   }
 
   // ------------------------------------------------------------ the screen
@@ -615,6 +662,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         case "logs": return { C: pages.LogsPage, props: {} };
         case "crashes": return { C: pages.CrashesPage, props: {} };
         case "about": return { C: pages.AboutPage, props: {} };
+        case "check": return { C: pages.CheckPage, props: {} };
         case "plugin": return { C: pages.PluginPage, props: { pluginId: ref.pluginId, path: ref.path } };
         case "compat": return { C: pages.ExtensionPage, props: { name: ref.pluginId } };
       }
