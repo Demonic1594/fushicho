@@ -34,7 +34,7 @@ const store = (name, body) => `${STATE}
   function Store() { this._dispatchToken = "ID_${name}"; }
   Store.prototype.getName = function () { return "${name}"; };
   Store.prototype.addChangeListener = function () {};
-  Store.prototype.emitChange = function () {};
+  Store.prototype.emitChange = function () { D.emitted = (D.emitted || []).concat("${name}"); if (D.view && "${name}" === "MessageStore") D.view.update(); };
   var P = Store.prototype;
   ${body}
   module.exports = new Store();`;
@@ -47,7 +47,8 @@ export const DISCORD_MODULES = [
   { id: 5000, code: SETUP },
   { id: 5001, code: `${STATE}
     module.exports = {
-      sendMessage: function (channelId, message, wait, options) { D.sent.push({ channelId: channelId, content: message.content, message: message, options: options }); return Promise.resolve({ body: { id: "9" } }); },
+      // Discord 357.17 reads options.nonce without looking whether there are options.
+      sendMessage: function (channelId, message, wait, options) { if (!options) return Promise.reject(new TypeError("Cannot read property 'nonce' of undefined")); D.sent.push({ channelId: channelId, content: message.content, message: message, options: options }); return Promise.resolve({ body: { id: "9" } }); },
       receiveMessage: record("receiveMessage"),
       editMessage: function (channelId, id, message) { D.edited.push({ channelId: channelId, id: id, content: message.content }); return Promise.resolve({}); },
       deleteMessage: function (channelId, id, local) { D.deleted.push([channelId, id, local]); return Promise.resolve({}); },
@@ -57,7 +58,7 @@ export const DISCORD_MODULES = [
     };` },
   { id: 5002, code: `${STATE}
     function Dispatcher() { this._interceptors = []; this._subs = {}; }
-    Dispatcher.prototype.dispatch = function (a) { D.dispatched.push(a); (this._subs[a.type] || []).slice().forEach(function (f) { f(a); }); return Promise.resolve(); };
+    Dispatcher.prototype.dispatch = function (a) { D.dispatched.push(a); (this._subs[a.type] || []).slice().forEach(function (f) { f(a); }); if (D.view) D.view.event(a); return Promise.resolve(); };
     Dispatcher.prototype.subscribe = function (t, f) { (this._subs[t] = this._subs[t] || []).push(f); };
     Dispatcher.prototype.unsubscribe = function (t, f) { this._subs[t] = (this._subs[t] || []).filter(function (x) { return x !== f; }); };
     module.exports = new Dispatcher();
@@ -89,12 +90,46 @@ export const DISCORD_MODULES = [
       var text = data.renderContentOnly ? "" : m.content;
       var ref = m.messageReference && D.messages[m.messageReference.message_id];
       return { rowType: 1, message: {
-        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: m.noTime ? undefined : "Today at 12:00", edited: m.editedTimestamp ? "(edited)" : undefined,
+        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: m.noTime ? undefined : "Today at 12:00", edited: m.editedTimestamp ? "edited" : "",
         content: m.nodes || (text ? [{ type: "text", content: text }] : []), embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; return o; }), reactions: (m.reactions || []).slice(), messageSnapshots: m.messageSnapshots && m.messageSnapshots.map(function (s) { return { message: { content: s.message.nodes || [{ type: "text", content: s.message.content }], attachments: (s.message.attachments || []).slice(), embeds: (s.message.embeds || []).slice() } }; }), avatarURL: "https://cdn.discordapp.com/avatars/1/a_b.webp?size=40", state: "SENT",
       } };
     };
     exports.default = RowManager;
     D.RowManager = RowManager;` },
+  // Discord's cache of a channel's messages: "update" makes a new list, "commit" puts it in place.
+  { id: 5039, code: `${STATE}
+    function ChannelMessages(channelId, list) { this.channelId = channelId; this._array = list; }
+    var P = ChannelMessages.prototype;
+    P.get = function (id) { return this._array.filter(function (m) { return m.id === id; })[0]; };
+    P.has = function (id) { return !!this.get(id); };
+    P.update = function (id, fn) { return new ChannelMessages(this.channelId, this._array.map(function (m) { return m.id === id ? fn(m) : m; })); };
+    ChannelMessages.get = function (c) { return new ChannelMessages(c, Object.keys(D.messages).map(function (k) { return D.messages[k]; }).filter(function (m) { return m.channel_id === c; })); };
+    ChannelMessages.getOrCreate = ChannelMessages.get;
+    ChannelMessages.commit = function (l) { D.commits = (D.commits || 0) + 1; l._array.forEach(function (m) { D.messages[m.id] = m; }); };
+    module.exports = ChannelMessages;` },
+  // What an open chat does on every change of its messages, as in Discord 357.17: each row is built, but
+  // only those whose message is new, gone or different from the one drawn before go to the phone's list.
+  { id: 5040, code: `${STATE}
+    Object.defineProperty(exports, "__esModule", { value: true });
+    var NOOP = 0, INSERT = 1, UPDATE = 2, REMOVE = 3;
+    function ChatManager() { this._messages = null; this._rows = []; }
+    var P = ChatManager.prototype;
+    P.setup = function (messages) { this.messages = messages; this.rows = []; };
+    P.determineChangeType = function (o) {
+      if (!this._messages) return NOOP;
+      var old = this._messages.filter(function (m) { return m.id === o.message.id; })[0];
+      if (!old) return INSERT;
+      return o.forceRender || JSON.stringify(old) !== JSON.stringify(o.message) ? UPDATE : NOOP;
+    };
+    P.createRow = function (row) { this.rows.push(row); };
+    P.createChangeset = function () {
+      var first = !this._messages, now = this.rows, out = first ? now : now.filter(function (r) { return r.changeType !== NOOP; });
+      if (!first) this._rows.forEach(function (r) { if (!now.some(function (n) { return n.message.id === r.message.id; })) out.push({ changeType: REMOVE, message: { id: r.message.id } }); });
+      this._messages = this.messages; this._rows = now;
+      return out;
+    };
+    exports.default = ChatManager;
+    D.ChatManager = ChatManager;` },
   { id: 5021, code: `${STATE}
     module.exports = { openLazy: function (p, key, props) { D.sheet = { promise: p, key: key, props: props }; }, hideActionSheet: function (key) { D.calls.push(["hideActionSheet", key]); } };` },
   { id: 5022, code: `
@@ -126,7 +161,33 @@ export const DISCORD_MODULES = [
   { id: 5037, code: `${STATE} module.exports = { toggleShowAllChannels: record("toggleShowAllChannels") };` },
   { id: 5038, code: store("UserGuildSettingsStore", `P.isOptInEnabled = function () { return true; };`) },
 ];
-const REQUIRES = [...DISCORD_MODULES.map((m) => m.id), IDS.lazy].filter((id) => id !== IDS.lazy).map((id) => `require(${id});`).join("");
+const requires = (without = []) => DISCORD_MODULES.map((m) => m.id).filter((id) => !without.includes(id)).map((id) => `require(${id});`).join("");
+
+const CHAT_VIEW = `
+  var list = new D.ChatManager(), builder = new D.RowManager();
+  function here() { return Object.keys(D.messages).map(function (k) { return D.messages[k]; }).filter(function (m) { return m.channel_id === channelId; }); }
+  D.view = {
+    update: function () {
+      list.setup(here());
+      here().forEach(function (m) {
+        var type = list.determineChangeType({ message: m, updateMessageIds: new Set(), forceRender: false });
+        list.createRow(Object.assign(builder.generate({ rowType: 1, message: m }), { changeType: type }));
+      });
+      var changed = list.createChangeset();
+      if (!changed.length) return;
+      chat.changes.push(changed.map(function (r) { return [r.changeType, r.message.id]; }));
+      changed.forEach(function (r) { if (r.changeType === 3) delete chat.rows[r.message.id]; else chat.rows[r.message.id] = r; });
+    },
+    event: function (a) {
+      var m = a.message;
+      if (a.type === "MESSAGE_CREATE" || a.type === "MESSAGE_UPDATE") D.messages[m.id] = Object.assign({}, D.messages[m.id] || { type: 0, flags: 0, embeds: [], attachments: [], reactions: [], mentions: [] }, m);
+      else if (a.type === "MESSAGE_DELETE") delete D.messages[a.id];
+      else if (a.type === "MESSAGE_DELETE_BULK") a.ids.forEach(function (id) { delete D.messages[id]; });
+      else return;
+      D.view.update();
+    },
+  };
+`;
 
 export const libraryFile = (id) => join(repoRoot, "plugins", "library", id.slice(0, id.indexOf("-")), id.slice(id.indexOf("-") + 1) + ".js");
 
@@ -134,7 +195,7 @@ export const libraryFile = (id) => join(repoRoot, "plugins", "library", id.slice
  * A booted world with Discord's chat parts. `plugin(api)` registers a plugin
  * with that start function as "probe"; `library` loads that library plugin
  * (with `settings` as its saved settings) and turns it on. `also` turns on more
- * library plugins next to it: { id: settings }.
+ * library plugins next to it: { id: settings }. `without`: modules left out, by number.
  */
 export async function discordWorld(o = {}) {
   const id = o.library || "probe";
@@ -148,13 +209,14 @@ export async function discordWorld(o = {}) {
   }
   for (const other of Object.keys(also)) if (!w.fushicho.plugins.list().some((p) => p.id === other)) w.loadPlugin(libraryFile(other));
   if (o.fetch) w.T.fetch = o.fetch;
-  w.boot({ extraModules: [...DISCORD_MODULES, ...(o.modules || [])], mainExtra: (o.fetch ? "globalThis.fetch = __test.fetch;" : "") + (o.late ? "" : REQUIRES) + (o.modules || []).map((m) => `require(${m.id});`).join("") + (o.setup || "") });
+  const REQUIRES = requires(o.without);
+  w.boot({ extraModules: [...DISCORD_MODULES.filter((m) => !(o.without || []).includes(m.id)), ...(o.modules || [])], mainExtra: (o.fetch ? "globalThis.fetch = __test.fetch;" : "") + (o.late ? "" : REQUIRES) + (o.modules || []).map((m) => `require(${m.id});`).join("") + (o.setup || "") });
   if (o.late) w.loadDiscord = () => w.run(REQUIRES.replace(/require/g, "__r"));
   await w.settle();
   const D = w.D = w.T.discord;
   w.find = (name) => D && w.run(`(function(){ return fushicho.metro.findByProps(${JSON.stringify(name)}); })()`);
   /** Sends a message as Discord's composer does. */
-  w.send = async (content, options, channelId = "10") => {
+  w.send = async (content, options = {}, channelId = "10") => {
     const before = D.sent.length;
     const result = await w.find("sendMessage").sendMessage(channelId, { content, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }, undefined, options);
     await w.settle();
@@ -174,6 +236,16 @@ export async function discordWorld(o = {}) {
     msg.author = typeof author === "object" ? author : D.users[author || "200"];
     D.messages[msg.id] = msg;
     return msg;
+  };
+  /**
+   * Opens the channel's chat on screen. Returns what the phone's list shows, by message id:
+   * `rows`, and `changes`, the updates it was sent. Events change the messages from then on.
+   */
+  w.openChat = (channelId = "10") => {
+    w.run("(function (D, channelId, chat) {" + CHAT_VIEW + "})")(D, channelId, (w.chat = { rows: {}, changes: [] }));
+    D.view.update();
+    w.chat.changes.length = 0;
+    return w.chat;
   };
   /** The chat row Discord would draw for a message. */
   w.row = (m, extra = {}) => new D.RowManager().generate({ rowType: 1, message: m.id ? m : w.message(m), ...extra });

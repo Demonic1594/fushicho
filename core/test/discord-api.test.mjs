@@ -228,14 +228,14 @@ test("parts Discord loads later are still found; nothing is patched for a plugin
   assert.equal(await w.api.discord.send("10", "x"), false, "nothing to send with yet");
   w.loadDiscord();
   w.D = w.T.discord;
-  await w.find("sendMessage").sendMessage("10", { content: "hi" });
+  await w.find("sendMessage").sendMessage("10", { content: "hi" }, undefined, {});
   assert.equal(w.D.sent[0].content, "hi?");
 
   const s = await discordWorld({ late: true, plugin(api) { api.discord.onSend((m) => { m.content += "?"; }); api.discord.addMessageAction({ label: "L", run() {} }); api.discord.addCommand({ name: "c", description: "d", run() {} }); } });
   s.stop();
   s.loadDiscord();
   s.D = s.T.discord;
-  await s.find("sendMessage").sendMessage("10", { content: "hi" });
+  await s.find("sendMessage").sendMessage("10", { content: "hi" }, undefined, {});
   assert.equal(s.D.sent[0].content, "hi");
   assert.equal(s.find("getBuiltInCommands").getBuiltInCommands(1).length, 1);
 });
@@ -295,22 +295,6 @@ test("row helpers: tags, highlight, added text", async () => {
   const bot = { tagText: "APP" };
   w.api.discord.addTag(bot, "Mod");
   assert.equal(bot.tagText, "APP · Mod");
-});
-
-test("redraw: the row is drawn again through an update of the message, which the plugins' own hooks don't see", async () => {
-  const seen = [];
-  const w = await discordWorld({ plugin(api) { api.discord.intercept(["MESSAGE_UPDATE"], (e) => { seen.push(e.message.id); return false; }); } });
-  w.message({ id: "500", content: "hi" });
-  await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "500", channel_id: "10", content: "x" } });
-  assert.deepEqual(seen, ["500"]);
-  w.api.discord.redraw("10", "500");
-  w.api.discord.redraw("10", "500", { content: "changed here" });
-  w.api.discord.redraw("10", "404");
-  w.tick(1);
-  await w.settle();
-  const sent = w.D.dispatched.filter((e) => e.type === "MESSAGE_UPDATE").map((e) => e.message);
-  assert.deepEqual(plain(sent.map((m) => [m.id, m.channel_id, m.content, m.author.id])), [["500", "10", "hi", "200"], ["500", "10", "changed here", "200"]]);
-  assert.deepEqual(seen, ["500"], "not asked about our own update");
 });
 
 test("send resolves once Discord took the message, so several can go out in order", async () => {

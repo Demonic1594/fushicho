@@ -41,11 +41,11 @@ test("anti-reaction-delete: reactions others take away stay, your own go", async
 
 test("show-edit-timestamp and exact-timestamps", async () => {
   const w = await world("show-edit-timestamp");
-  assert.equal(w.row(w.message({ editedTimestamp: new Date(2024, 2, 5, 15, 30) })).message.edited, "(edited 2024-03-05 15:30)");
-  assert.equal(w.row(w.message({})).message.edited, undefined);
+  assert.equal(w.row(w.message({ editedTimestamp: new Date(2024, 2, 5, 15, 30) })).message.edited, "edited 2024-03-05 15:30");
+  assert.equal(w.row(w.message({})).message.edited, "");
   const today = new Date();
   today.setHours(9, 5, 0, 0);
-  assert.equal(w.row(w.message({ editedTimestamp: today })).message.edited, "(edited 09:05)");
+  assert.equal(w.row(w.message({ editedTimestamp: today })).message.edited, "edited 09:05");
   const exact = await world("exact-timestamps");
   assert.equal(exact.row(exact.message({ timestamp: new Date(2024, 2, 5, 15, 30, 9) })).message.timestamp, "2024-03-05 15:30:09");
   const us = await world("exact-timestamps", { format: "MM/DD/YYYY hh:mm:ss A" });
@@ -197,9 +197,9 @@ test("exact-timestamps and show-edit-timestamp leave what other plugins add, whi
   e.fushicho.plugins.stop("bluecord-show-edit-timestamp");
   e.fushicho.plugins.start("bluecord-show-edit-timestamp");
   const m = e.message({ editedTimestamp: new Date(2024, 2, 5, 15, 30) });
-  assert.equal(e.row(m).message.edited, "(edited 2024-03-05 15:30)");
+  assert.equal(e.row(m).message.edited, "edited 2024-03-05 15:30");
   await e.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10" });
-  assert.equal(e.row(m).message.edited, "(deleted)");
+  assert.equal(e.row(m).message.edited, "edited 2024-03-05 15:30, deleted");
 });
 
 test("message-colors: a deleted message keeps the colour that says so", async () => {

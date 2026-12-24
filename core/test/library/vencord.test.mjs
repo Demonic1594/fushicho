@@ -449,9 +449,9 @@ test("message-logger: a message that is edited all the time doesn't fill the scr
     await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "500", channel_id: "10", content: "tick " + i, edited_timestamp: "2024-03-05T15:00:00Z" } });
     m.content = "tick " + i;
   }
-  const lines = w.rowText(m).split("\n");
+  const lines = w.row(m).message.content.map(textOf);
   assert.ok(lines.length <= 30, lines.length + " lines");
-  assert.match(lines.at(-2), /tick 199 /, "the latest ones stay");
+  assert.equal(lines.at(-2), "tick 199 (edited)", "the latest ones stay");
 });
 
 test("message-latency: bots are left out, and a row without a time gets no \"undefined\"", async () => {

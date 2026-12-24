@@ -5,7 +5,7 @@ import type { Logger } from "./logger";
 import type { Metro } from "./metro";
 import type { Scope } from "./scope";
 import type { Kit } from "./ui/kit";
-import { errorMessage, later } from "./util";
+import { type Cancel, errorMessage, later } from "./util";
 
 /**
  * `api.discord`: what most plugins need from Discord, in one place, so a
@@ -40,6 +40,11 @@ import { errorMessage, later } from "./util";
 
 export interface DiscordDeps {
   metro: Metro;
+  /** For patches all plugins share; never undone. */
+  scope: Scope;
+  log: Logger;
+  /** True until the plugins that are on were started: no chat is on screen before that. */
+  isStarting(): boolean;
   toast(text: string): void;
   getKit(): Kit | null;
 }
@@ -54,6 +59,11 @@ type Verdict = undefined | false | "taken" | string[];
 interface Outgoing { typed: string; part: boolean; back: { text: string; whole: boolean } | null }
 
 const MESSAGE_ROW = 1;
+// What Discord's chat does with a row it drew before (ChatManager.determineChangeType).
+const ROW_UNCHANGED = 0;
+const ROW_UPDATED = 2;
+const REDRAWS_REMEMBERED = 2000;
+const CHAT_REDRAW_DELAY_MS = 150;
 const SHEET_KEY = "MessageLongPressActionSheet";
 // Android opens the message menu itself, without openLazy (seen on Discord 350).
 const SHEET_PATH = "modules/messages/native/long_press/LongPressMessageActionSheet.tsx";
@@ -436,12 +446,123 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   }
   function addText(row: any, text: string, first?: boolean): void {
     const node = [{ type: "text", content: text }];
-    const content = Array.isArray(row.content) ? row.content : typeof row.content === "string" && row.content ? [{ type: "text", content: row.content }] : [];
-    row.content = first ? node.concat(content) : content.concat(node);
+    row.content = first ? node.concat(contentOf(row)) : contentOf(row).concat(node);
+  }
+  function contentOf(row: any): any[] {
+    return Array.isArray(row.content) ? row.content : typeof row.content === "string" && row.content ? [{ type: "text", content: row.content }] : [];
+  }
+  /** Small, muted lines above a row's text, like Discord's own "-# small text". */
+  function addSmallText(row: any, text: string): void {
+    const lines: any[] = text.split("\n").map(function (line) { return { type: "subtext", content: [{ type: "text", content: line }] }; });
+    row.content = lines.concat(contentOf(row));
+  }
+  /**
+   * A word after a row's text, small and muted in brackets like "(edited)",
+   * and next to that if it's there. The phone draws it at the end of the
+   * text, and nothing for a message without any: that one gets an empty line.
+   */
+  function addLabel(row: any, text: string): void {
+    row.edited = row.edited ? row.edited + ", " + text : text;
+    if (!contentOf(row).length) row.content = [{ type: "text", content: "\u200b" }];
   }
 
   /** The helper for one plugin run. */
-  return function forPlugin(id: string, scope: Scope, log: Logger): any {
+  // ------------------------------------------------- drawing rows again
+  // An open chat keeps the rows it drew, and only those whose message differs from the one drawn go to
+  // the phone's list. What a plugin does to a row is no part of the message, so Discord would only show
+  // it once the channel is opened again. Rows to draw again are therefore counted here: each chat on
+  // screen draws those asked for since it last drew.
+  let asked = 0;
+  let askedAll = 0; // the last time every row was asked for
+  const askedFor = new Map<string, number>(); // message id -> the last time its row was
+  const drawn = new WeakMap<object, number>(); // a chat -> how far it is
+  let chatWatched = false;
+  function watchChat(): void {
+    if (chatWatched) return;
+    chatWatched = true;
+    deps.scope.waitFor(f.byName("ChatManager"), function (C) {
+      const proto = C.prototype;
+      if (!proto || typeof proto.determineChangeType !== "function" || typeof proto.createChangeset !== "function") {
+        return deps.log.warn("Discord's chat list changed: what plugins change in a message shows once the channel is opened again");
+      }
+      deps.scope.patcher.after(proto, "determineChangeType", function (this: any, args, type) {
+        const m = args[0] && args[0].message;
+        if (type !== ROW_UNCHANGED || !m || !this._messages) return undefined; // without _messages: nothing is on screen yet
+        const since = drawn.get(this) || 0;
+        return askedAll > since || (askedFor.get(m.id) || 0) > since ? ROW_UPDATED : undefined;
+      });
+      deps.scope.patcher.after(proto, "createChangeset", function (this: any) { drawn.set(this, asked); });
+    });
+  }
+
+  let waiting: Map<string, Map<string, any>> | null = null; // channel -> message -> changes
+  /** Gives each message a new object, else Discord wouldn't look at the chat, and tells the chat once. */
+  function drawWaiting(): void {
+    const work = waiting!;
+    waiting = null;
+    const cache = props("getOrCreate", "commit");
+    const messageStore = store("MessageStore");
+    if (!cache || typeof cache.get !== "function" || !messageStore || typeof messageStore.emitChange !== "function") return drawByEvent(work);
+    let any = false;
+    work.forEach(function (ids, channelId) {
+      let list = cache.get(channelId);
+      if (!list) return;
+      const before = list;
+      ids.forEach(function (changes, id) {
+        if (list.has(id)) list = list.update(id, function (old: any) { return Object.assign(Object.create(Object.getPrototypeOf(old)), old, changes); });
+      });
+      if (list === before) return;
+      cache.commit(list);
+      any = true;
+    });
+    if (any) messageStore.emitChange();
+  }
+  /** The way without the cache: Discord takes it for a message the server changed, and saves it on the phone. */
+  function drawByEvent(work: Map<string, Map<string, any>>): void {
+    if (!known("said:cache", function () { return undefined; })) {
+      found["said:cache"] = true;
+      deps.log.warn("Discord's message cache was not found: rows are drawn again through MESSAGE_UPDATE");
+    }
+    const flux = known("flux", function () { return metro.find(fluxFilter); });
+    if (!flux) return;
+    work.forEach(function (ids, channelId) {
+      ids.forEach(function (changes, id) {
+        const m = lookups.message(channelId, id);
+        if (m) directly(function () { return flux.dispatch({ type: "MESSAGE_UPDATE", message: Object.assign({ id: id, channel_id: channelId, content: m.content, author: m.author }, changes) }); });
+      });
+    });
+  }
+  function drawAgain(channelId: string, messageId: string, changes?: any): void {
+    watchChat();
+    asked++;
+    askedFor.delete(messageId); // the newest go last
+    askedFor.set(messageId, asked);
+    if (askedFor.size > REDRAWS_REMEMBERED) askedFor.delete(askedFor.keys().next().value!);
+    if (!waiting) {
+      waiting = new Map();
+      later(drawWaiting, 0); // not while Discord handles an event; and many at once are one update
+    }
+    let ids = waiting.get(channelId);
+    if (!ids) waiting.set(channelId, (ids = new Map()));
+    ids.set(messageId, Object.assign({}, ids.get(messageId), changes));
+  }
+
+  // Plugins that change rows, by id. When one starts late, stops or gets another setting, every row may look different.
+  const rowPlugins = new Set<string>();
+  let chatTimer: Cancel | null = null;
+  function redrawChat(): void {
+    if (chatTimer) chatTimer(); // while someone types a setting: once, after the last letter
+    chatTimer = later(function () {
+      chatTimer = null;
+      const channelId = lookups.channelId();
+      const list = channelId ? lookups.loaded(channelId) : [];
+      if (!list.length) return;
+      drawAgain(channelId, list[list.length - 1].id);
+      askedAll = asked;
+    }, CHAT_REDRAW_DELAY_MS);
+  }
+
+  function forPlugin(id: string, scope: Scope, log: Logger): any {
     function fail(what: string, e: unknown): void {
       log.error(what + " failed:", e);
       deps.toast(what + " failed: " + errorMessage(e));
@@ -623,6 +744,14 @@ export function createDiscordHelpers(deps: DiscordDeps) {
 
     // ---------------------------------------------------------------- rows
     function rowManager(fn: (proto: any) => void): void {
+      if (!rowPlugins.has(id)) {
+        rowPlugins.add(id);
+        scope.onDispose(function () {
+          rowPlugins.delete(id);
+          redrawChat();
+        });
+        if (!deps.isStarting()) redrawChat(); // turned on while a chat may be open
+      }
       scope.waitFor(f.byName("RowManager"), function (R) {
         if (!R.prototype || typeof R.prototype.generate !== "function") return log.warn("Discord's chat rows changed: this plugin can't change them");
         fn(R.prototype);
@@ -841,12 +970,9 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       directly(function () { return flux.dispatch(event); });
       return true;
     }
-    /** Draws a message's row again, with `changes` to the message (this phone only) if given. */
+    /** Draws a message's row again, also when the chat is on screen; with `changes` to Discord's message (this phone only) if given. */
     function redraw(channelId: string, messageId: string, changes?: any): void {
-      later(function () { // not while Discord handles another event
-        const m = lookups.message(channelId, messageId);
-        if (m && !scope.disposed) dispatch({ type: "MESSAGE_UPDATE", message: Object.assign({ id: messageId, channel_id: channelId, content: m.content, author: m.author }, changes) });
-      }, 0);
+      if (!scope.disposed) drawAgain(channelId, messageId, changes);
     }
 
     // ------------------------------------------------------------- actions
@@ -883,7 +1009,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     return Object.freeze(Object.assign({}, lookups, {
       onSend: onSend, onEdit: onEdit, onReply: onReply, onUpload: onUpload,
       hold: hold, replace: replace,
-      onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText, colorName: colorName, spoilerMedia: spoilerMedia, revealSpoilers: revealSpoilers,
+      onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText, addSmallText: addSmallText, addLabel: addLabel, colorName: colorName, spoilerMedia: spoilerMedia, revealSpoilers: revealSpoilers,
       addMessageAction: addMessageAction, addCommand: addCommand,
       on: on, intercept: intercept, dropMessages: dropMessages, dispatch: dispatch, redraw: redraw,
       send: send, sayLocally: sayLocally,
@@ -898,5 +1024,11 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       /** Discord's own API: http().get({ url: "/users/@me" }), or undefined while it isn't loaded. */
       http: function () { return props("getAPIBaseURL", "get", "post"); },
     }));
+  }
+
+  return {
+    forPlugin: forPlugin,
+    /** A setting of a plugin changed (index.ts): what it does to rows may look different now. */
+    settingChanged: function (id: string): void { if (rowPlugins.has(id)) redrawChat(); },
   };
 }

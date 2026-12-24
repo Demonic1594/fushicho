@@ -195,9 +195,10 @@ start: function (api) {
 | `onRow(fn(rowMessage, message, row, data), first?)` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. Pass `true` as `first` if you replace a part that other plugins add to, such as the time: your function then runs before theirs. |
 | `beforeRow(fn(data))` | Before it does. |
 | `addTag(rowMessage, text, background?, color?)`, `addText(rowMessage, text, first?)`, `colorName(rowMessage, "#rrggbb")` | A label next to the name, text after (or before) the message, the name's colour. |
+| `addLabel(rowMessage, word)`, `addSmallText(rowMessage, text)` | A word at the end of the message, small and muted in brackets like Discord's "(edited)" (give it without the brackets: the phone draws them), and small muted lines above the message. |
 | `highlight(row, background, gutter)` | Colours the whole row; takes `row`, not `rowMessage`. |
 | `spoilerMedia(rowMessage)`, `revealSpoilers(rowMessage)` | Covers pictures and files; uncovers all spoilers. |
-| `redraw(channelId, messageId, changes?)` | Draws a message again, with changes only this phone sees. |
+| `redraw(channelId, messageId, changes?)` | Draws a message again, at once if it is on screen. Call it when what your `onRow` does to a message changes. `changes` are put into Discord's stored message, only on this phone, so they use the names of a stored message (`d.message(...)`: `content`, `editedTimestamp`). Rows are drawn again by themselves when a plugin that changes rows starts, stops or gets another setting. |
 | `dropMessages(test(message))` | Messages Discord shouldn't show: `true` drops one. |
 
 **Menu, commands, events**

@@ -64,26 +64,64 @@ test("vencord-clear-urls: tracking goes from links you send and edit, code and o
   }
 });
 
-test("vencord-message-logger: deleted messages stay and turn red, edits keep the old text", async () => {
-  const w = await discordWorld({ library: "vencord-message-logger" });
-  const m = w.message({ id: "500", content: "secret" });
-  await w.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10" });
+const RED = 0xfff23f42 | 0;
+async function openLogger(settings) {
+  const w = await discordWorld({ library: "vencord-message-logger", settings });
+  w.message({ id: "500", content: "secret" });
+  w.message({ id: "501", content: "first" });
+  w.openChat();
+  const wait = async () => { for (let i = 0; i < 4; i++) { w.tick(100); await w.settle(); } };
+  return Object.assign(w, {
+    onScreen: (id) => w.chat.rows[id].message,
+    remove: async (id) => { await w.dispatch({ type: "MESSAGE_DELETE", id, channelId: "10" }); await wait(); },
+    change: async (id, content) => { await w.dispatch({ type: "MESSAGE_UPDATE", message: { id, channel_id: "10", content, edited_timestamp: "2024-03-05T15:00:00Z", editedTimestamp: new Date(2024, 2, 5) } }); await wait(); },
+  });
+}
+
+test("vencord-message-logger: a deleted message turns red in the open chat, with (deleted) after it", async () => {
+  const w = await openLogger();
+  await w.remove("500");
   assert.equal(w.D.dispatched.some((e) => e.type === "MESSAGE_DELETE"), false, "Discord doesn't get to delete it");
-  w.tick(1);
-  assert.equal(w.D.dispatched.at(-1).type, "MESSAGE_UPDATE", "its row is drawn again");
-  const row = w.row(m);
-  assert.ok(row.backgroundHighlight && row.backgroundHighlight.gutterColor);
-  assert.match(textOf(row.message.content) + row.message.edited, /deleted/i);
+  const row = w.onScreen("500");
+  assert.equal(row.textColor, RED);
+  assert.equal(row.edited, "deleted", "the phone draws the brackets, small and muted, as for (edited)");
+  assert.equal(textOf(row.content), "secret");
+  assert.equal(w.chat.rows["500"].backgroundHighlight, undefined);
+  assert.equal(w.onScreen("501").textColor, undefined, "others stay as they are");
 
-  const e = w.message({ id: "501", content: "first" });
-  await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "501", channel_id: "10", content: "second", edited_timestamp: "2024-03-05T15:00:00Z" } });
-  e.content = "second";
-  assert.match(w.rowText(e), /first[\s\S]*second/);
-  await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "501", channel_id: "10", content: "second", embeds: [] } });
-  assert.equal(w.rowText(e).match(/first/g).length, 1, "an update without an edit logs nothing");
-
+  await w.change("501", "second");
+  await w.remove("501");
+  assert.equal(w.onScreen("501").edited, "edited, deleted");
   await w.dispatch({ type: "MESSAGE_DELETE_BULK", ids: ["501", "999"], channelId: "10" });
   assert.deepEqual(plain(w.D.dispatched.filter((x) => x.type === "MESSAGE_DELETE_BULK").at(-1).ids), ["999"]);
+});
+
+test("vencord-message-logger: a red background instead, as in Vencord's other style", async () => {
+  const w = await openLogger({ style: "background" });
+  await w.remove("500");
+  assert.ok(w.chat.rows["500"].backgroundHighlight.gutterColor);
+  assert.equal(w.onScreen("500").textColor, undefined);
+  assert.equal(w.onScreen("500").edited, "deleted");
+});
+
+test("vencord-message-logger: (deleted) also shows on a message that is only a picture", async () => {
+  const w = await openLogger();
+  w.message({ id: "502", content: "", attachments: [{ id: "1", url: "https://cdn.discordapp.com/a.png" }] });
+  w.D.view.update();
+  assert.equal(w.onScreen("502").content.length, 0);
+  await w.remove("502");
+  assert.equal(w.onScreen("502").edited, "deleted");
+  assert.equal(w.onScreen("502").content.length, 1, "Discord draws the label at the end of the text, so there has to be one");
+});
+
+test("vencord-message-logger: an edit shows what was there before, small and muted, in the open chat", async () => {
+  const w = await openLogger();
+  await w.change("501", "second\nline");
+  await w.change("501", "third");
+  const nodes = plain(w.onScreen("501").content);
+  assert.deepEqual(nodes.map((n) => [n.type, textOf(n.content)]), [["subtext", "first (edited)"], ["subtext", "second"], ["subtext", "line (edited)"], ["text", "third"]]);
+  await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "501", channel_id: "10", content: "third", embeds: [] } });
+  assert.equal(textOf(w.onScreen("501").content).match(/first/g).length, 1, "an update without an edit logs nothing");
 });
 
 test("vencord-message-logger: skips what it was told to, and one can be let go from the menu", async () => {
@@ -110,7 +148,7 @@ test("vencord-message-logger: skips what it was told to, and one can be let go f
   await w.menu(m);
   await w.press("Remove logged message");
   assert.equal(w.D.dispatched.at(-1).type, "MESSAGE_DELETE");
-  assert.equal(w.row(m).backgroundHighlight, undefined);
+  assert.equal(w.row(m).message.textColor, undefined);
 });
 
 test("vencord-view-raw: shows a message as it was typed, copies it or all of its data without private fields", async () => {

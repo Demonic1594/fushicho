@@ -180,6 +180,7 @@ function main(): void {
 
   // ---------------------------------------------------------------- state
   let ready = false;
+  let starting = true; // until the plugins that are on were started
   let readyAt: number | null = null;
   let readyScheduled = false;
   const readyCallbacks: Array<() => void> = [];
@@ -302,7 +303,7 @@ function main(): void {
   // Settings UI, created further down: the kit is only needed once a plugin draws something.
   let kitFrom: ReturnType<typeof createSettingsUi> | null = null;
   const getKit = function () { return kitFrom ? kitFrom.getKit() : null; };
-  const discordFor = createDiscordHelpers({ metro: metro, toast: function (t) { toast(t); }, getKit: getKit });
+  const discordHelpers = createDiscordHelpers({ metro: metro, scope: makeScope("api.discord"), log: createLogger("discord"), isStarting: function () { return starting; }, toast: function (t) { toast(t); }, getKit: getKit });
 
   const plugins = createPlugins({
     config: config,
@@ -323,7 +324,7 @@ function main(): void {
         onReady: function (fn: () => void) { onReady(function () { if (alive) fn(); }); },
         onStop: scope.onDispose,
         log: logger,
-        get discord() { return discord || (discord = discordFor(id, scope, logger)); },
+        get discord() { return discord || (discord = discordHelpers.forPlugin(id, scope, logger)); },
         metro: Object.freeze({
           filters: metro.filters,
           find: metro.find,
@@ -398,6 +399,7 @@ function main(): void {
         const problem = checkValue(currentPage(id), key, value);
         if (problem) throw new TypeError(problem);
         storage.set(key, value);
+        discordHelpers.settingChanged(id);
       },
       /** Opens this plugin's page in Settings > Fushicho, or one of its sub pages ("a/b"). */
       open: function (subPage?: string): boolean {
@@ -637,7 +639,7 @@ function main(): void {
     shareLog: shareLog,
     shareDiagnostics: shareDiagnostics,
     pluginSettings: plugins.settingsOf,
-    pluginStorage: function (id) { return createStorage(config, id); },
+    pluginStorage: function (id) { return createStorage(config, id, function () { discordHelpers.settingChanged(id); }); },
     restartPlugin: plugins.restart,
     recentLog: recentLog,
     crashes: crashHistory.list,
@@ -738,6 +740,7 @@ function main(): void {
     } else {
       plugins.startAll();
     }
+    starting = false;
     const callbacks = readyCallbacks.splice(0);
     for (let i = 0; i < callbacks.length; i++) {
       try {
