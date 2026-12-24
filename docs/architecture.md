@@ -243,7 +243,7 @@ Two levels, chosen by what changed:
   closes. Android only lets an app start an activity while it is in the foreground (background
   activity launch rules, stricter from Android 14), and a separate restart process can't be added
   to a patched Discord, so the loader relaunches only when Discord's importance is visible or
-  better. Otherwise `ifCannotReopen` decides: `"fail"` leaves Discord running (the core then
+  better (a call's foreground service alone doesn't count). Otherwise `ifCannotReopen` decides: `"fail"` leaves Discord running (the core then
   reloads, for JavaScript-only changes, with a toast saying so), `"close"` ends the process after
   1.5 s and the core's toast asks the user to open Discord again. Each step is logged with the
   prefix `Restart:`; the reload's with `Reload:` (loader) and `reload:` (core).
