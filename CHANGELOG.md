@@ -340,6 +340,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 **Plugins**
 
+- Plugins that hide messages could make an open channel jump to its newest message
+  after another setting changed, and one odd message could let all the others
+  through.
+- A Vendetta plugin that crashes Discord right after you come back to it, within
+  its first seconds, is noticed again.
 - **Slash commands and other plugins that send a message do so again on Discord
   357**, which no longer takes a message without its options.
 - Plugins that change the same part of a message (time, name, colours, spoilers)
@@ -443,6 +448,9 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 **Manager and scripts**
 
+- An install the manager didn't hear of (Android closed it meanwhile) is settled
+  like any other: "Installed" goes into the right log, and "The last run was cut
+  off" no longer shows for a run that is still writing its log.
 - On Android 9 and 10, updating the loader and **Use APK files** no longer stop
   with "Android couldn't read the signature".
 - Picked APK files with a split missing are refused before anything is patched or
