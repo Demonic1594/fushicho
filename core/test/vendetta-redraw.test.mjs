@@ -213,3 +213,53 @@ test("a plugin that patches rows anew for every row it draws doesn't keep the ch
   await draw(w, 100); // 10 s
   assert.ok(w.chat.changes.length <= 6, w.chat.changes.length + " redraws");
 });
+
+// ---------------------------------------------------------------- the message menu
+
+/** A plugin that adds its row to the message menu the way Vendetta plugins do; `find` is its filter. */
+const MENU = (find, push) => `({ onLoad: function () {
+  var sheets = vendetta.metro.findByProps("openLazy", "hideActionSheet"), Row = vendetta.metro.findByProps("ActionSheetRow").ActionSheetRow, React = vendetta.metro.common.React;
+  vendetta.patcher.before("openLazy", sheets, function (args) {
+    if (args[1] !== "MessageLongPressActionSheet") return;
+    args[0].then(function (sheet) {
+      var undo = vendetta.patcher.after("default", sheet, function (_p, tree) {
+        undo();
+        var groups = ${push ? `vendetta.utils.findInReactTree(tree, function (x) { return Array.isArray(x) && x[0] && x[0].type && x[0].type.name === "ActionSheetRowGroup"; })` : "null"};
+        var rows = vendetta.utils.findInReactTree(tree, ${find});
+        __test.menu = { rows: !!rows, groups: !!groups, isReal: !!rows && rows[0].type === Row };
+        if (rows) rows.push(React.createElement(Row, { label: "Mine", key: "mine", onPress: function () { __test.pressed = true; } }));
+      });
+    });
+  });
+} })`;
+
+test("a plugin that looks for the old ButtonRow list in the message menu gets a list of today's rows", async () => {
+  const w = await withVendetta(MENU(`function (x) { return x && x[0] && x[0].type && x[0].type.name === "ButtonRow"; }`));
+  const rows = await w.menu(w.D.messages["500"]);
+  assert.deepEqual(plain(w.T.menu), { rows: true, groups: false, isReal: true });
+  assert.equal(typeof rows.Mine.onPress, "function");
+  await w.press("Mine");
+  assert.equal(w.T.pressed, true);
+});
+
+test("one that knows today's menu and only tries the old list as well isn't sent there; other searches still miss", async () => {
+  const old = await withVendetta(MENU(`function (x) { return x && x[0] && x[0].type && x[0].type.name === "ButtonRow"; }`, true));
+  await old.menu(old.D.messages["500"]);
+  assert.deepEqual(plain(old.T.menu), { rows: false, groups: true, isReal: false });
+  const other = await withVendetta(MENU(`function (x) { return x && x[0] && x[0].type && x[0].type.name === "NoSuchRow"; }`));
+  await other.menu(other.D.messages["500"]);
+  assert.equal(other.T.menu.rows, false);
+});
+
+test("a storage change right after a start doesn't hold the start's redraw back", async () => {
+  const w = await withVendetta(ROWS);
+  w.run("globalThis.nativePerformanceNow = function () { return __test.now; };");
+  w.fushicho.plugins.setEnabled(w.vdId, false);
+  await draw(w, 3);
+  assert.deepEqual(texts(w.chat), all(""));
+  w.fushicho.plugins.setEnabled(w.vdId, true); // within 2 s of that redraw
+  await pump(w, 1, 0);
+  w.context.__vd.plugin.storage.mark = "1"; // an answer that came now
+  await draw(w, 3);
+  assert.deepEqual(texts(w.chat), all("1"));
+});

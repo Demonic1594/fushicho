@@ -70,9 +70,41 @@ export function findInTree(tree: any, filter: (node: any) => any, options?: Tree
   return visit(tree, 0);
 }
 
-/** findInTree over a React element tree: walks props, children, child and sibling only. */
+const REACT_KEYS = { walkable: ["props", "children", "child", "sibling"] };
+
+/** The component name of the first element of a list, or "". */
+function firstName(list: any): string {
+  const type = Array.isArray(list) && list[0] ? list[0].type : null;
+  const c = type && typeof type === "object" ? type.type || type.render : type;
+  return typeof c === "function" ? c.displayName || c.name || "" : "";
+}
+
+// Trees in which a plugin found today's groups of menu rows: it needs no help with the old list.
+const knowsGroups = new WeakSet<object>();
+function ButtonRow() { return null; }
+
+/**
+ * findInTree over a React element tree: walks props, children, child and sibling only.
+ *
+ * Older plugins add to Discord's message menu by looking for the list whose
+ * first element is a `ButtonRow`. Today's menu is made of `ActionSheetRowGroup`s
+ * with lists of `ActionSheetRow`s (Discord 357.17). When such a search finds
+ * nothing, it gets the first of those lists.
+ */
 export function findInReactTree(tree: any, filter: (node: any) => any): any {
-  return findInTree(tree, filter, { walkable: ["props", "children", "child", "sibling"] });
+  const found = findInTree(tree, filter, REACT_KEYS);
+  if (tree === null || typeof tree !== "object") return found;
+  if (found !== undefined) {
+    if (firstName(found) === "ActionSheetRowGroup") knowsGroups.add(tree);
+    return found;
+  }
+  if (knowsGroups.has(tree)) return undefined;
+  return findInTree(tree, function (node) {
+    if (firstName(node) !== "ActionSheetRow") return false;
+    const old = node.slice();
+    old[0] = Object.assign({}, node[0], { type: ButtonRow });
+    return filter(old);
+  }, REACT_KEYS);
 }
 
 /** fetch that rejects on a status outside 200-299 and after `timeout` ms (default 10 s). */

@@ -562,17 +562,19 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   const rowPlugins = new Set<string>();
   let chatTimer: Cancel | null = null;
   let chatTimerSince = 0;
+  let chatTimerRests = false;
   let chatRedrawnAt = -Infinity;
   /** `rest`: not soon after the last one, and also while the changes that ask for it go on. */
   function redrawChat(rest?: boolean): void {
     const now = clock();
     let wait = CHAT_REDRAW_DELAY_MS;
     if (rest) {
-      if (chatTimer && now - chatTimerSince > CHAT_REDRAW_REST_MS) return;
+      if (chatTimer && (!chatTimerRests || now - chatTimerSince > CHAT_REDRAW_REST_MS)) return;
       wait = Math.max(wait, chatRedrawnAt + CHAT_REDRAW_REST_MS - now);
     }
     if (chatTimer) chatTimer(); // while someone types a setting: once, after the last letter
     else chatTimerSince = now;
+    chatTimerRests = !!rest;
     chatTimer = later(function () {
       chatTimer = null;
       const channelId = lookups.channelId();
