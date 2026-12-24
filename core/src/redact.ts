@@ -9,7 +9,7 @@
  *     host and the rest of the path stay, so a link still says where it went.
  *     A webhook's token goes also without a scheme (`discord.com/api/webhooks/<id>/<token>`).
  *  2. Discord tokens (`<user id in base64>.<timestamp>.<hmac>` and the old
- *     `mfa.` form), with or without `Bearer` / `Bot` in front; any other
+ *     `mfa.` form), also when the log cut the line off in the last part, with or without `Bearer` / `Bot` in front; any other
  *     `Bearer <long value>` (an OAuth token).
  *  3. Values of keys that hold secrets (`token`, `password`, `authorization`,
  *     `secret`, `api_key`, ..., also with words in front: `authToken`,
@@ -35,7 +35,7 @@ const SECRET_SEGMENT_RE = /^([A-Za-z0-9_-]{30,})([.,;:!)\]}]*)$/;
 const WEBHOOK_RE = /\b(webhooks\/(?:\d{16,21}|<id>)\/)[A-Za-z0-9_-]{20,}/g;
 const BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+\/-]{16,}=*/g;
 const HEX_RE = /^[0-9a-fA-F]+$/;
-const TOKEN_RE = /\b(?:(?:Bearer|Bot)\s+)?(?:mfa\.[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{20,30}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{25,})/g;
+const TOKEN_RE = /\b(?:(?:Bearer|Bot)\s+)?(?:mfa\.[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{20,30}\.[A-Za-z0-9_-]{6,7}\.(?:[A-Za-z0-9_-]{25,}|[A-Za-z0-9_-]*(?=…| \[cut\])))/g;
 // Up to four words in front ("my_app_bot_token"), then the name; then `=` or `:`, after the key's own closing quote if it has one.
 const SECRET_KEY_RE = /\b((?:[A-Za-z0-9]{1,30}[_-]){0,4}[A-Za-z0-9]{0,30}(?:authorization|x-super-properties|token|password|passwd|passphrase|secret|api[_-]?key|private[_-]?key|captcha[_-]?key|session[_-]?id|ticket|cookies?))(\\*["']?\s*[:=]\s*)/gi;
 const SCHEME_RE = /^(?:Bearer|Bot|Basic)\s+/i;
@@ -47,7 +47,8 @@ const PARAMETER_SCHEME_RE = /(?:Digest|OAuth|Hawk|Signature|AWS4-HMAC-SHA256)\s/
 const CONTAINER_MAX = 4096;
 // Bounded parts (the limits of real addresses), so a long run of letters can't make it slow.
 const EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g;
-const LONG_ID_RE = /\b\d{16,21}\b/g;
+// Also next to an underscore ("guild_<id>"), which \b takes for a letter.
+const LONG_ID_RE = /(?<![A-Za-z0-9])\d{16,21}(?![A-Za-z0-9])/g;
 
 function scrubSegment(seg: string): string {
   // A long random-looking segment (upper and lower case letters and digits, as in a webhook

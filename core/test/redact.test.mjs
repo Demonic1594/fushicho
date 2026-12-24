@@ -258,3 +258,26 @@ test("text made to slow the scrubber down is still scrubbed quickly", async () =
     assert.ok(Date.now() - t0 < 1000, name + " took " + (Date.now() - t0) + " ms");
   }
 });
+
+test("an ID next to an underscore goes too; digits inside a hash or a longer word stay", async () => {
+  const redact = await R();
+  for (const [input, want] of [
+    ["saved guild_" + USER_ID, "saved guild_<id>"],
+    [USER_ID + "_large.png", "<id>_large.png"],
+    ["key a_" + USER_ID + "_98765432109876543", "key a_<id>_<id>"],
+    ["sha a" + USER_ID + "f", "sha a" + USER_ID + "f"],
+  ]) {
+    assert.equal(redact(input), want, input);
+    assert.equal(redact(want), want, "twice: " + want);
+  }
+});
+
+test("a token the log cut off in its last part goes; a file name of the same shape stays", async () => {
+  const redact = await R();
+  const start = TOKEN.slice(0, TOKEN.lastIndexOf(".") + 1);
+  for (const rest of ["", "abc", "abcDEFghiJKLmnoPQRstuVWX"]) {
+    assert.equal(redact("got " + start + rest + " [cut]"), "got <token> [cut]");
+    assert.equal(redact("got " + start + rest + "…"), "got <token>…");
+  }
+  assert.equal(redact("at SettingsOverviewScreen.native.tsx:12"), "at SettingsOverviewScreen.native.tsx:12");
+});
