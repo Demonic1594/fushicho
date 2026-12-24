@@ -279,7 +279,15 @@ export function createMetro(log: Logger): MetroInternals {
   // every module. Forgotten after MISS_MS, since an export can get its value after its module ran.
   const MISS_MS = 1000;
   const MAX_MISSES = 200;
-  const misses = new Map<string, { at: number; modules: number }>();
+  const misses = new Map<string, { at: number; modules: number; run: number }>();
+  // Counts runs of code that searched in vain (each ends with the promise jobs after it). A wait asks
+  // once, so it only trusts a miss of its own run: many plugins wait for the same module at start.
+  let run = 0;
+  let runEnds = false;
+  function endRun(): void {
+    run++;
+    runEnds = false;
+  }
   let globalRequireListener: (() => void) | null = null;
   // Source paths, from Discord's fileFinishedImporting(path) calls.
   let initialising: unknown[] = []; // ids of the module factories running now, innermost last
@@ -697,7 +705,7 @@ export function createMetro(log: Logger): MetroInternals {
   }
 
   // ---------------------------------------------------------------- finding
-  function findMatch(filter: Filter): Match | undefined {
+  function findMatch(filter: Filter, forWait?: boolean): Match | undefined {
     if (typeof filter !== "function") throw new TypeError("metro: filter must be a function");
     const key = filter.filterKey;
     if (key !== undefined && cache.has(key)) {
@@ -709,7 +717,7 @@ export function createMetro(log: Logger): MetroInternals {
     const now = key === undefined ? 0 : Date.now();
     if (key !== undefined) {
       const miss = misses.get(key);
-      if (miss && miss.modules === modules.size && now >= miss.at && now - miss.at < MISS_MS) return undefined;
+      if (miss && miss.modules === modules.size && now >= miss.at && now - miss.at < MISS_MS && (!forWait || miss.run === run)) return undefined;
     }
     let result: Match | undefined;
     modules.forEach(function (mod, id) {
@@ -724,7 +732,11 @@ export function createMetro(log: Logger): MetroInternals {
       if (result) misses.delete(key);
       else {
         if (misses.size >= MAX_MISSES) misses.clear();
-        misses.set(key, { at: now, modules: modules.size });
+        misses.set(key, { at: now, modules: modules.size, run: run });
+        if (!runEnds && typeof Promise === "function") {
+          runEnds = true;
+          Promise.resolve().then(endRun);
+        }
       }
     }
     return result;
@@ -754,7 +766,7 @@ export function createMetro(log: Logger): MetroInternals {
       waiters = waiters.filter(function (x) { return x !== w; });
     };
     if (once) {
-      const hit = findMatch(filter);
+      const hit = findMatch(filter, true);
       if (hit) {
         w.done = true;
         try {
