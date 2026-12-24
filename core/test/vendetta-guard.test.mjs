@@ -624,6 +624,39 @@ test("crash protection: Reload Discord, or leaving Discord, just after a start i
   assert.equal(one(w3).enabled, false);
 });
 
+test("crash protection: back in Discord within the first seconds, a crash there is still noticed", async () => {
+  const { file, text } = await install(PLAIN, "Late crasher", "late-crasher");
+  const id = (w) => one(w).id;
+  const state = async (w, s) => { w.T.appStateHandlers.forEach(([, fn]) => fn(s)); await w.settle(); };
+  const w1 = await startWith({ [file]: text });
+  // For example a question for a permission, which covers Discord for a moment.
+  await state(w1, "background");
+  assert.deepEqual(guardFile(w1).pending, {});
+  await state(w1, "active");
+  assert.equal(guardFile(w1).pending[id(w1)].phase, "after", "watched again");
+  const next = afterCrash(w1);
+  const w2 = await startWith({ [file]: text }, next.fs, { native: next.native });
+  assert.equal(one(w2).enabled, false);
+  // Without a crash it is taken out when its time is over, however often the user looks elsewhere.
+  const w3 = await startWith({ [file]: text });
+  await state(w3, "background");
+  await state(w3, "active");
+  await state(w3, "background");
+  await state(w3, "active");
+  w3.tick(8000);
+  await w3.settle();
+  assert.deepEqual(guardFile(w3).pending, {});
+  await state(w3, "background");
+  await state(w3, "active");
+  assert.deepEqual(guardFile(w3).pending, {}, "and stays out");
+  // One turned off while Discord was away isn't written down again.
+  const w4 = await startWith({ [file]: text });
+  await state(w4, "background");
+  w4.fushicho.plugins.setEnabled(id(w4), false);
+  await state(w4, "active");
+  assert.deepEqual(guardFile(w4).pending, {});
+});
+
 // ---------------------------------------------------------------- health
 
 test("health: a start line with its time and patches, and one line per plugin when boot.ok is sent", async () => {
