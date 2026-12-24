@@ -28,6 +28,28 @@ class ResultGuardTest {
         assertFalse(ResultGuard.nonceMatches("", ""))
     }
 
+    /** An activity opened again from the recent apps gets its first Intent again: that result must not count twice. */
+    @Test fun aFinalResultCountsOnce() {
+        val install = ResultGuard.newNonce()
+        val other = ResultGuard.newNonce()
+        var saved: String? = ResultGuard.withNonce(ResultGuard.withNonce(null, other), install)
+        // "Waiting for the user" and then the final result carry the same nonce.
+        assertTrue(ResultGuard.isWaitingFor(saved, install))
+        assertTrue(ResultGuard.isWaitingFor(saved, install))
+        saved = ResultGuard.withoutNonce(saved, install)
+        assertFalse(ResultGuard.isWaitingFor(saved, install))
+        assertTrue(ResultGuard.isWaitingFor(saved, other))
+        assertEquals("", ResultGuard.withoutNonce(saved, other))
+        assertFalse(ResultGuard.isWaitingFor("", ""))
+        assertFalse(ResultGuard.isWaitingFor(null, null))
+    }
+
+    @Test fun onlyTheNewestRequestsAreWaitedFor() {
+        val nonces = List(6) { ResultGuard.newNonce() }
+        val saved = nonces.fold(null as String?) { s, n -> ResultGuard.withNonce(s, n) }
+        assertEquals(nonces.takeLast(4), nonces.filter { ResultGuard.isWaitingFor(saved, it) })
+    }
+
     @Test fun onlyTheSystemInstallerMayConfirm() {
         val installers = setOf("com.google.android.packageinstaller")
         assertTrue(ResultGuard.isTrustedConfirmation("com.google.android.packageinstaller", true, installers))

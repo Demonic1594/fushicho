@@ -131,7 +131,13 @@ class FushichoDocs(private val resolver: ContentResolver, val tree: Uri) {
                 runCatching { DocumentsContract.deleteDocument(resolver, doc) }
                 throw IOException("The folder renamed the new file; nothing was saved")
             }
-            write(doc, bytes)
+            try {
+                write(doc, bytes)
+            } catch (e: Exception) {
+                // Half a plugin would be run at Discord's next start.
+                runCatching { DocumentsContract.deleteDocument(resolver, doc) }
+                throw e
+            }
             return
         }
         val tmpName = ".$name.manager-${System.currentTimeMillis()}.tmp"

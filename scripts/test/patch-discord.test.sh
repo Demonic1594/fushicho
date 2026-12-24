@@ -126,7 +126,36 @@ if command -v unzip >/dev/null 2>&1; then
     mkzip "$tmp/p/base-487-lspatched.apk" AndroidManifest.xml=p classes.dex=x "assets/lspatch/origin.apk=@$tmp/base.apk"
     mapfile -t staged < <(stage_inputs "$tmp/st3" "$tmp/p/base-487-lspatched.apk")
     check "patched input unwrapped" cmp -s "${staged[0]}" "$tmp/base.apk"
+    # A file list longer than a pipe holds, as in the real Discord: the entry is still found.
+    python3 -I - "$tmp/big.apk" "$tmp/base.apk" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("AndroidManifest.xml", "m")
+    z.writestr("classes.dex", "d")
+    z.write(sys.argv[2], "assets/lspatch/origin.apk")
+    for i in range(12000):
+        z.writestr("res/drawable-xxhdpi-v4/some_long_resource_name_%05d.png" % i, "")
+PY
+    check "entry found in a long list" zip_has "$tmp/big.apk" classes.dex
+    check_not "entry not in a long list" zip_has "$tmp/big.apk" classes2.dex
+    eq "base by dex among big files" "$(pick_base "$tmp/config.xxhdpi.apk" "$tmp/big.apk" 2>/dev/null)" "$tmp/big.apk"
+    mapfile -t staged < <(stage_inputs "$tmp/st4" "$tmp/big.apk")
+    check "big patched input unwrapped" cmp -s "${staged[0]}" "$tmp/base.apk"
+
+    # An original that can't be read back whole must stop the script, not be patched as it is.
+    python3 -I - "$tmp/p/base-487-lspatched.apk" "$tmp/broken.apk" <<'PY'
+import sys, zipfile
+data = bytearray(open(sys.argv[1], "rb").read())
+info = zipfile.ZipFile(sys.argv[1]).getinfo("assets/lspatch/origin.apk")
+data[info.header_offset + 30 + len(info.filename) + 40] ^= 0xFF
+open(sys.argv[2], "wb").write(data)
+PY
+    # Called like the main script does: "||" turns "set -e" off inside the function.
+    stage_inputs "$tmp/st5" "$tmp/broken.apk" >/dev/null 2>&1 || staged_status=$?
+    check "damaged original refused" test "${staged_status:-0}" -ne 0
 fi
+mkdir -p "$tmp/st6/base.apk/base.apk"
+stage_inputs "$tmp/st6" "$tmp/base.apk" >/dev/null 2>&1; check "failed copy is an error" test $? -ne 0
 
 # ---- LSPatch options
 eq "options default" "$(lspatch_options 2 0 | tr '\n' ' ')" "-l 2 "
@@ -157,6 +186,13 @@ if command -v keytool >/dev/null 2>&1; then
     (ensure_keystore "$ks") >/dev/null 2>&1; check "keystore without password refused" test $? -ne 0
     eq "refused key untouched" "$(sha256_of "$ks")" "$before"
     check_not "no new password written" test -e "$ks.password"
+    # The keystore is missing but its password is there: a new key must not overwrite the password.
+    lost="$tmp/keys/other/patch.keystore"
+    mv -- "$lost" "$lost.elsewhere"
+    lost_pw="$(cat -- "$lost.password")"
+    (ensure_keystore "$lost") >/dev/null 2>&1; check "password without keystore refused" test $? -ne 0
+    eq "password of the missing keystore kept" "$(cat -- "$lost.password")" "$lost_pw"
+    check_not "no new keystore in its place" test -e "$lost"
 else
     echo "skip: keytool not installed, signing key tests skipped" >&2
 fi
@@ -172,6 +208,33 @@ bash "$root/scripts/patch-discord.sh" -l "$tmp/notzip.apk" "$tmp/base.apk" >/dev
 bash "$root/scripts/patch-discord.sh" -l "$tmp/base.apk" >/dev/null 2>&1; check "no input -> error" test $? -ne 0
 bash "$root/scripts/patch-discord.sh" -l "$tmp/base.apk" --bogus >/dev/null 2>&1; check "unknown option -> error" test $? -ne 0
 bash "$root/scripts/patch-discord.sh" -l "$tmp/base.apk" -d "$tmp/base.apk" >/dev/null 2>&1; check "device + files -> error" test $? -ne 0
+
+out="$(bash "$root/scripts/patch-discord.sh" "$tmp/base.apk" -l 2>&1)"; check "option without value -> error" test $? -ne 0
+check "option without value says which" grep -q -- 'error: -l needs a value' <<<"$out"
+
+# ---- the phone (a stand-in for adb and java, no phone needed)
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/java" <<'SH'
+#!/bin/sh
+echo 'openjdk version "21.0.13" 2026-11-17' >&2
+SH
+cat > "$tmp/bin/adb" <<'SH'
+#!/bin/sh
+echo "error: device unauthorized." >&2
+exit 1
+SH
+chmod +x "$tmp/bin/java" "$tmp/bin/adb"
+out="$(PATH="$tmp/bin:$PATH" bash "$root/scripts/patch-discord.sh" -l "$tmp/base.apk" -d 2>&1)"
+check "unreachable phone -> error" test $? -ne 0
+check "adb's reason is shown" grep -q 'device unauthorized' <<<"$out"
+check_not "not reported as Discord missing" grep -q 'Discord is not installed' <<<"$out"
+cat > "$tmp/bin/adb" <<'SH'
+#!/bin/sh
+[ "$1" = get-state ] && echo device
+exit 0
+SH
+out="$(PATH="$tmp/bin:$PATH" bash "$root/scripts/patch-discord.sh" -l "$tmp/base.apk" -d 2>&1)"
+check "phone without Discord is reported as that" grep -q 'Discord is not installed' <<<"$out"
 
 # ---- optional real LSPatch smoke test (CI)
 if [[ -n "${FUSHICHO_SMOKE_LOADER:-}" && -n "${FUSHICHO_SMOKE_TARGET:-}" ]]; then

@@ -143,6 +143,15 @@ object SignerChecks {
  */
 object ApkSignatures {
     /**
+     * The signers of the base APK [apk]: what Android reported ([fromAndroid]), or, when it reported
+     * none, what apksig verifies. Android 9 and 10 never report any for an APK file: their
+     * `getPackageArchiveInfo` reads the signature only for the old GET_SIGNATURES flag, so every
+     * file looked unsigned there.
+     */
+    fun baseSigners(fromAndroid: Set<String>, apk: File, platformSdk: Int): Set<String> =
+        fromAndroid.ifEmpty { verifiedSigners(apk, platformSdk) }
+
+    /**
      * Lower-case SHA-256 of the certificates that validly sign [apk] on Android [platformSdk] and
      * later (v1/v2/v3/v3.1; source stamps don't count), plus the earlier certificates of its key
      * rotation lineage, like Android's signing certificate history. Empty when the APK is unsigned,

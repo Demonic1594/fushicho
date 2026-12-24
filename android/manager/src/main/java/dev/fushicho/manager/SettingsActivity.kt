@@ -22,6 +22,7 @@ import dev.fushicho.manager.core.InstallerChoice
 import dev.fushicho.manager.core.KeyBackup
 import dev.fushicho.manager.core.ManagerKeys
 import dev.fushicho.manager.core.PatchChoiceKeys
+import dev.fushicho.manager.core.SaveTarget
 import dev.fushicho.manager.core.SettingsBackup
 import dev.fushicho.manager.core.SigningKey
 import dev.fushicho.manager.core.ThemeChoice
@@ -111,6 +112,14 @@ class SettingsActivity : ScreenActivity() {
         ui.row(about, Icon.INFO, "About and license", "Fushicho Manager ${ManagerDialogs.appVersion(this)} · GPL-3.0-or-later") {
             ManagerDialogs.about(this, ui)
         }
+        // The password question was open when the screen was recreated (rotation): ask again, or the
+        // empty file the picker made would stay behind and look like a backup.
+        savedInstanceState?.getString(KEY_BACKUP_TARGET)?.let { askBackupPassword(Uri.parse(it)) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        backupTarget?.let { outState.putString(KEY_BACKUP_TARGET, it.toString()) }
     }
 
     override fun onResume() {
@@ -335,7 +344,11 @@ class SettingsActivity : ScreenActivity() {
         }
     }
 
+    /** The file the backup password is being asked for (see [onSaveInstanceState]). */
+    private var backupTarget: Uri? = null
+
     private fun askBackupPassword(target: Uri) {
+        backupTarget = target
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val first = passwordField(box, "Password", "At least ${KeyBackup.MIN_PASSWORD_LENGTH} characters. Without it the " +
             "file can't be opened, and nobody can recover it.")
@@ -359,6 +372,7 @@ class SettingsActivity : ScreenActivity() {
                 true
             }
             .onDismiss {
+                backupTarget = null
                 first.edit.text.clear()
                 second.edit.text.clear()
             }
@@ -372,14 +386,10 @@ class SettingsActivity : ScreenActivity() {
         Io.executor.execute {
             val result = runCatching {
                 val key = SigningKey.loadExisting(Workspace(app).signingKeystore) ?: throw IOException("There is no signing key yet.")
-                val bytes = KeyBackup.encrypt(key.apkSigner(), password)
-                val out = runCatching { app.contentResolver.openOutputStream(target, "wt") }.getOrNull()
-                    ?: app.contentResolver.openOutputStream(target, "w") ?: throw IOException("Couldn't write the file")
-                out.use { it.write(bytes) }
+                SaveTarget.save(Document(app, target)) { KeyBackup.encrypt(key.apkSigner(), password) }
                 key.certificateSha256()
             }
             KeyBackup.wipe(password)
-            if (result.isFailure) deleteDocument(app, target)
             onUi {
                 result.fold({ fingerprint ->
                     dialog().icon(Icon.KEY, CardTone.SUCCESS).title("Signing key saved")
@@ -502,6 +512,8 @@ class SettingsActivity : ScreenActivity() {
                         "install either way.\n\n")
                 }
             }
+            if (Pending.load(this@SettingsActivity) != null) append("The patched Discord that is waiting to be installed is " +
+                "signed with the current key, so it is deleted. Patch again after restoring.\n\n")
             append("A patched Discord can only be updated with the key it was signed with. Restoring deletes the current " +
                 "key from the manager; if you might need it again, cancel and back it up first.")
         }
@@ -513,7 +525,11 @@ class SettingsActivity : ScreenActivity() {
         Io.executor.execute {
             val result = runCatching {
                 if (State.busy) throw IOException("The manager is working. Try again when it has finished.")
-                SigningKey.replace(Workspace(app).signingKeystore, key).certificateSha256()
+                val work = Workspace(app)
+                SigningKey.replace(work.signingKeystore, key)
+                // Patched with the old key and not installed yet: no longer fits (see ReadyApks.sameKey).
+                Pending.clear(app)
+                work.out.deleteRecursively()
             }
             onUi {
                 result.fold({ toast("Signing key restored") }, { toast("Restoring the key failed: ${it.message ?: it.javaClass.simpleName}") })
@@ -533,12 +549,7 @@ class SettingsActivity : ScreenActivity() {
         val app = applicationContext
         val text = SettingsBackup.export(settings.all)
         Io.executor.execute {
-            val result = runCatching {
-                val out = runCatching { app.contentResolver.openOutputStream(target, "wt") }.getOrNull()
-                    ?: app.contentResolver.openOutputStream(target, "w") ?: throw IOException("Couldn't write the file")
-                out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-            }
-            if (result.isFailure) deleteDocument(app, target)
+            val result = runCatching { SaveTarget.save(Document(app, target)) { text.toByteArray(Charsets.UTF_8) } }
             onUi {
                 result.fold({ toast("Manager settings saved") }, { toast("Export failed: ${it.message ?: it.javaClass.simpleName}") })
             }
@@ -622,10 +633,30 @@ class SettingsActivity : ScreenActivity() {
         }
     }
 
-    /** Deletes the empty file the picker created when the backup is cancelled. */
+    /** Deletes the empty file the picker created when the backup is cancelled (see [SaveTarget.discard]). */
     private fun discardDocument(uri: Uri) {
         val app = applicationContext
-        Io.executor.execute { deleteDocument(app, uri) }
+        Io.executor.execute { SaveTarget.discard(Document(app, uri)) }
+    }
+
+    /** A file from the system picker. */
+    private class Document(private val context: Context, private val uri: Uri) : SaveTarget {
+        override fun isEmpty(): Boolean =
+            runCatching { context.contentResolver.openInputStream(uri)?.use { it.read() == -1 } }.getOrNull() == true
+
+        override fun write(bytes: ByteArray) {
+            val resolver = context.contentResolver
+            // Some providers only know "w", which may leave the end of an older, longer file in place:
+            // a key backup with that behind it can't be opened.
+            val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
+                ?: (if (isEmpty()) resolver.openOutputStream(uri, "w") else null)
+                ?: throw IOException("Couldn't write the file. Try again with a new file name.")
+            out.use { it.write(bytes) }
+        }
+
+        override fun delete() {
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+        }
     }
 
     private fun passwordField(parent: LinearLayout, label: String, helper: String?): Design.Field {
@@ -697,6 +728,7 @@ class SettingsActivity : ScreenActivity() {
     }
 
     companion object {
+        private const val KEY_BACKUP_TARGET = "backupTarget"
         private const val REQUEST_LOG = 1
         private const val REQUEST_EXPORT = 2
         private const val REQUEST_KEY_BACKUP = 3
@@ -721,10 +753,6 @@ class SettingsActivity : ScreenActivity() {
                 }
                 out.toByteArray()
             }
-        }
-
-        private fun deleteDocument(context: Context, uri: Uri) {
-            runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
         }
     }
 }

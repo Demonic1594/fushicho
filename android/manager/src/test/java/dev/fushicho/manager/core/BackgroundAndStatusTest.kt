@@ -38,6 +38,12 @@ class BackgroundAndStatusTest {
         assertFalse(BackgroundRules.shouldPostResult(appVisible = true, notificationsAllowed = true))
     }
 
+    @Test fun swipingTheManagerAwayOnlyEndsAnInstallThatWaitsForTheUser() {
+        assertTrue(BackgroundRules.swipingAwayEndsRun(busy = true, installDialogOpen = true))
+        assertFalse(BackgroundRules.swipingAwayEndsRun(busy = true, installDialogOpen = false))
+        assertFalse(BackgroundRules.swipingAwayEndsRun(busy = false, installDialogOpen = true))
+    }
+
     @Test fun throttle() {
         var now = 0L
         val t = ProgressThrottle(1000) { now }

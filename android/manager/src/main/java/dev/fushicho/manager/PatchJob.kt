@@ -22,12 +22,14 @@ import dev.fushicho.manager.core.PatchChoices
 import dev.fushicho.manager.core.PlannedApk
 import dev.fushicho.manager.core.Planned
 import dev.fushicho.manager.core.PostPatch
+import dev.fushicho.manager.core.RequiredSplits
 import dev.fushicho.manager.core.RunSteps
 import dev.fushicho.manager.core.SignerChecks
 import dev.fushicho.manager.core.SignerVerdict
 import dev.fushicho.manager.core.SigningKey
 import dev.fushicho.manager.core.StepId
 import dev.fushicho.manager.core.Storage
+import dev.fushicho.manager.core.WorkFiles
 import dev.fushicho.manager.core.ZipKind
 import org.lsposed.patch.util.Logger
 import java.io.File
@@ -46,6 +48,8 @@ data class PatchResult(
     val outputs: List<File>,
     val needsUninstall: Boolean,
     val signerConfirmed: Boolean,
+    /** SHA-256 of the certificate the outputs are signed with ([SigningKey.certificateSha256]). */
+    val keySha256: String,
     /** Keep the outputs after a successful install ([PatchJob.keepInstalledApks]). */
     val keepApks: Boolean = false,
 )
@@ -120,10 +124,7 @@ class PatchJob(
             steps.succeed(StepId.COLLECT_FILES, "${set.apks.size} APK file(s), ${Storage.mb(set.totalBytes())}")
             set
         }
-        val inputBytes = set.totalBytes()
-        val rewriteBytes = rewriteSpace(options, set.apks.map { it.source })
-        // Re-patching unpacks the originals stored inside the patched APKs (about half their size).
-        step(StepId.CHECK_SPACE) { checkStorage(inputBytes, (if (plan.repatchFromInstalled) inputBytes / 2 else 0) + rewriteBytes) }
+        step(StepId.CHECK_SPACE) { checkStorage(set, plan.repatchFromInstalled, options) }
         if (plan.repatchFromInstalled) {
             val recovered = step(StepId.RECOVER_ORIGINALS) {
                 log("${found.summary.packageName} is already patched: recovering the original APKs stored inside it")
@@ -193,10 +194,6 @@ class PatchJob(
         return copy
     }
 
-    /** Extra space for writing the largest output again when its manifest changes. */
-    private fun rewriteSpace(options: PatchOptions, inputs: List<File>): Long =
-        if (PostPatch.needed(options.separatePackage, options.appName)) 2 * (inputs.maxOfOrNull { it.length() } ?: 0) else 0
-
     /** "Use APK files": the user picked APKs or one .apks/.xapk/.apkm bundle. */
     fun fromUris(uris: List<Uri>, options: PatchOptions): PatchResult {
         if (uris.isEmpty()) throw UserFacingException("No files were selected.")
@@ -226,8 +223,7 @@ class PatchJob(
             set
         }
         val alreadyPatched = ApkZip.isLSPatched(set.base.source)
-        val rewriteBytes = rewriteSpace(options, set.apks.map { it.source })
-        step(StepId.CHECK_SPACE) { checkStorage(set.totalBytes(), (if (alreadyPatched) set.totalBytes() / 2 else 0) + rewriteBytes) }
+        step(StepId.CHECK_SPACE) { checkStorage(set, alreadyPatched, options) }
         val inputs = if (alreadyPatched) {
             step(StepId.RECOVER_ORIGINALS) {
                 log("The selected files are already patched: recovering the original APKs inside them")
@@ -241,6 +237,7 @@ class PatchJob(
             val (pkg, versionCode) = DiscordInfo.archivePackage(pm, inputs.first())
                 ?: throw UserFacingException("Android can't read the base APK. Is it a complete, unmodified Discord APK?")
             if (pkg !in Fushicho.DISCORD_PACKAGES) throw UserFacingException("These files are not Discord (package $pkg).")
+            RequiredSplits.problem(inputs.first(), inputs.drop(1), Build.VERSION.SDK_INT)?.let { throw UserFacingException(it) }
             Triple(pkg, versionCode, checkSigner(pkg, inputs, learn = false, pickedFiles = true))
         }
         val target = separate ?: pkg
@@ -268,7 +265,7 @@ class PatchJob(
      * base is refused. Returns whether it is confirmed.
      */
     private fun checkSigner(pkg: String, apks: List<File>, learn: Boolean, pickedFiles: Boolean): Boolean {
-        val actual = DiscordInfo.archiveSigners(pm, apks.first())
+        val actual = ApkSignatures.baseSigners(DiscordInfo.archiveSigners(pm, apks.first()), apks.first(), Build.VERSION.SDK_INT)
         // PackageManager can't parse split APKs, so their signatures are read with apksig.
         val splits = apks.drop(1).associate { it.name to ApkSignatures.verifiedSigners(it, Build.VERSION.SDK_INT) }
         SignerChecks.splitProblem(actual, splits)?.let { throw UserFacingException(it) }
@@ -351,7 +348,7 @@ class PatchJob(
         work.reset(work.input)
         work.reset(work.picked)
         log("Patched: " + outputs.joinToString { it.name })
-        return PatchResult(pkg, outputs, plan.needsUninstall, confirmed, options.keepApks)
+        return PatchResult(pkg, outputs, plan.needsUninstall, confirmed, key.certificateSha256(), options.keepApks)
     }
 
     /** The loader APK bundled in this manager, copied out of the assets. */
@@ -420,11 +417,32 @@ class PatchJob(
             if (c.moveToFirst()) c.getString(0) else null
         }
 
-    private fun checkStorage(inputBytes: Long, stagedBytes: Long) {
+    /** [recover]: [set] is patched already, and the originals inside it are unpacked first. */
+    private fun checkStorage(set: ApkSet, recover: Boolean, options: PatchOptions) {
+        val inputBytes = set.totalBytes(ApkZip::originalSize)
+        val stagedBytes = if (recover) inputBytes else 0
+        val rewritten = PostPatch.rewrittenBytes(options.separatePackage, options.appName, ApkZip.originalSize(set.base.source), inputBytes)
         val free = freeBytes(context, work.root)
+        val leftovers = WorkFiles.size(listOf(work.input, work.out))
         log("Storage: APKs ${Storage.mb(inputBytes)}, free ${Storage.mb(free)}")
-        Storage.check(inputBytes, stagedBytes, free)?.let { throw UserFacingException(it) }
-        steps.succeed(StepId.CHECK_SPACE, "${Storage.mb(Storage.requiredBytes(inputBytes, stagedBytes))} needed, ${Storage.mb(free)} free")
+        Storage.check(inputBytes, stagedBytes, free, leftovers, rewritten)?.let { throw UserFacingException(it) }
+        val needed = Storage.requiredBytes(inputBytes, stagedBytes, rewritten)
+        claimSpace((needed - leftovers).coerceAtLeast(0))
+        steps.succeed(StepId.CHECK_SPACE, "${Storage.mb(needed)} needed, ${Storage.mb(free + leftovers)} free")
+    }
+
+    /**
+     * The free space from [freeBytes] includes other apps' cache, which Android only clears when an
+     * app asks for the space (StorageManager.getAllocatableBytes); without asking, writing ends in
+     * "No space left on device". A refusal is only logged: the space may still be enough.
+     */
+    private fun claimSpace(bytes: Long) {
+        try {
+            val sm = context.getSystemService(StorageManager::class.java) ?: return
+            sm.allocateBytes(sm.getUuidForPath(work.root), bytes)
+        } catch (e: Exception) {
+            log("Note: Android didn't make room by clearing cache: ${e.message ?: e.javaClass.simpleName}")
+        }
     }
 
     companion object {

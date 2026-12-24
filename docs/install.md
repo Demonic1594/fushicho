@@ -87,7 +87,8 @@ it was re-signed or patched. The root method does not change the APK.
    [Files access](#files-access-optional)). Tap **Continue** and confirm.
 5. On Android 13 and newer the manager asks whether it may show notifications (it works without
    them; after two refusals it offers Android's settings instead). Patching takes a minute or two and needs free
-   storage: about five times the size of Discord, plus 200 MB. The manager checks this first and
+   storage: about three times the size of Discord, plus 200 MB (up to six times to update a Discord
+   that is already patched and has its own app name or is a separate app). The manager checks this first and
    tells you how much to free up. Home lists the steps as they run, grouped as **Prepare**,
    **Patch** and **Install**, each with its time; a step that fails shows why in red. **Live log**
    shows the full log as it's written.
@@ -369,8 +370,7 @@ every split):
   (APK Signature Scheme v2 and v3), keeping the alignment Android needs (uncompressed files on
   4 bytes, native libraries on 16 KiB pages, LSPatch's embedded original APK on 4 KiB).
 
-This needs extra free storage on top of a normal patch (about twice the size of the largest
-Discord APK). The loader starts in the copy because LSPatch embedded it there; it also fixes two
+This needs extra free storage on top of a normal patch (about twice the size of Discord). The loader starts in the copy because LSPatch embedded it there; it also fixes two
 things at run time (see below).
 
 ### Installing, updating and removing the copy

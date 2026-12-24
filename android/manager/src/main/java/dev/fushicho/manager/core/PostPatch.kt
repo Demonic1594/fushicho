@@ -16,6 +16,13 @@ object PostPatch {
     /** Whether [apply] has anything to do for these choices. */
     fun needed(newPackage: String?, label: String?) = newPackage != null || label != null
 
+    /** How many bytes of the unpatched APKs ([base], and [all] with the base) are in APKs that [apply] writes again. */
+    fun rewrittenBytes(newPackage: String?, label: String?, base: Long, all: Long): Long = when {
+        newPackage != null -> all
+        label != null -> base
+        else -> 0
+    }
+
     /**
      * Rewrites [apks] in place. [key] is only read when an APK changes. Returns how many APKs were
      * rewritten.
