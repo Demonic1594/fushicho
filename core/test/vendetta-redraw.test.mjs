@@ -279,3 +279,44 @@ test("a plugin that counts rows in its settings from its own patch doesn't make 
   await draw(w);
   assert.equal(built, after);
 });
+
+/** The core's clock follows the test's. */
+const clocked = (w) => { w.run("globalThis.nativePerformanceNow = function () { return __test.now; };"); return w; };
+
+test("patches that come and go while a row is built never redraw the chat", async () => {
+  const w = clocked(await open({ plugin(api) {
+    const list = api.metro.findByProps("updateRows", "getConstants");
+    api.patcher.after(api.metro.findByName("RowManager").prototype, "generate", () => { api.patcher.before(list, "updateRows", () => {})(); });
+  } }));
+  w.D.view.update();
+  await draw(w, 100); // 10 s
+  assert.equal(w.D.commits || 0, 0);
+});
+
+test("a change the user makes shows at once, also when the plugin changes something by itself right after a redraw", async () => {
+  let api;
+  const w = clocked(await open({ plugin(a) { api = a; a.patcher.after(a.metro.findByName("RowManager").prototype, "generate", () => {}); } }));
+  const byItself = () => api.patcher.after(api.metro.findByName("RowManager").prototype, "generate", () => {})();
+  byItself();
+  await draw(w, 50);
+  byItself();
+  await draw(w, 3); // drawn: its next own changes rest for 2 s
+  const before = w.D.commits;
+  api.settings.set("mark", "x");
+  byItself();
+  await draw(w, 3);
+  assert.equal(w.D.commits, before + 1);
+});
+
+test("updates of two channels within a moment: the one that is open now is drawn too", async () => {
+  const w = clocked(await withVendetta(LOGGER));
+  w.message({ id: "700", channel_id: "11", content: "other" });
+  w.D.view.event = () => {}; // Discord sees no change by itself
+  const old = w.D.messages["700"];
+  const update = (id, channelId) => w.D.flux.dispatch({ type: "MESSAGE_UPDATE", message: { id, channel_id: channelId } });
+  update("501", "10");
+  w.D.channelId = "11"; // the user goes to another channel
+  update("700", "11");
+  await draw(w);
+  assert.notEqual(w.D.messages["700"], old);
+});

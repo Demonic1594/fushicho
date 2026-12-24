@@ -608,6 +608,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     const now = clock();
     let wait = CHAT_REDRAW_DELAY_MS;
     if (rest) {
+      // One the user is waiting for isn't put off either.
       if (chatTimer && (!chatTimerRests || now - chatTimerSince > CHAT_REDRAW_REST_MS)) return;
       wait = Math.max(wait, chatRedrawnAt + CHAT_REDRAW_REST_MS - now);
     }
@@ -654,7 +655,8 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         if (!mine || scope.disposed) return undo;
         rowPatches.set(id, (rowPatches.get(id) || 0) + 1);
         // The first one is the plugin starting. Later ones may come and go with every row it draws.
-        if (!deps.isStarting()) redrawChat(watched);
+        // Those of a row being built are for that row: a redraw would only make them come and go again.
+        if (!deps.isStarting() && !(watched && buildingRow)) redrawChat(watched);
         if (!watched) {
           watched = true;
           watchUpdates();
@@ -668,7 +670,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
           const left = rowPatches.get(id);
           if (undone && left) {
             rowPatches.set(id, left - 1);
-            redrawChat(true);
+            if (!buildingRow) redrawChat(true);
           }
           return undone;
         };
@@ -714,7 +716,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     rowPatches.forEach(function (n) { if (n) any = true; });
     return any;
   }
-  let updates: Map<string, number> | null = null; // messages of the open channel -> when their row was asked for
+  let updates: Map<string, { channelId: string; at: number }> | null = null; // messages of the open channel, and when their row was asked for
   function updated(channelId: string, messageId: string): void {
     ask(messageId);
     if (channelId !== lookups.channelId()) return;
@@ -724,10 +726,10 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       later(function () {
         const list = updates!;
         updates = null;
-        list.forEach(function (at, id) { if (drawnTo < at) drawAgain(channelId, id); });
+        list.forEach(function (u, id) { if (drawnTo < u.at) drawAgain(u.channelId, id); });
       }, CHAT_REDRAW_DELAY_MS);
     }
-    updates.set(messageId, asked);
+    updates.set(messageId, { channelId: channelId, at: asked });
   }
 
   // What plugins want to know of changed settings, by plugin id.
