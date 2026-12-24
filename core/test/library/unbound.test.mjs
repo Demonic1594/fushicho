@@ -561,3 +561,11 @@ test("aussie-speech: in the middle of a sentence, with a curly apostrophe, and n
   const long = "hi ".repeat(660).trim();
   assert.equal(await w.send(long), long);
 });
+
+test("link-unshortener: the full stop after a link isn't part of it", async () => {
+  const asked = [];
+  const w = await world("link-unshortener", {}, { fetch: (url) => { asked.push(String(url)); return Promise.resolve({ status: 200, url: "https://long.example/" }); } });
+  await w.menu(w.message({ content: "see https://bit.ly/abc. or **https://bit.ly/def**, or \"https://bit.ly/ghi_\"" }));
+  await w.press("Unshorten link");
+  assert.deepEqual(asked, ["https://bit.ly/abc", "https://bit.ly/def", "https://bit.ly/ghi_"]);
+});
