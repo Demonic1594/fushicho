@@ -95,4 +95,23 @@ class InstallLogsTest {
         val before = capped.substringBefore("\n[…")
         assertTrue(before.lines().last().matches(Regex("line \\d+ of the log")))
     }
+
+    /**
+     * Run 1 was installed without the manager hearing of it, and run 2 ended before it wrote any
+     * files. What Android installed belongs into run 1's log, not into the newest one.
+     */
+    @Test fun aResultGoesToTheLogOfTheRunThatStartedTheInstall() {
+        val saved = HashMap<String, Long>()
+        val ids = RunLogIds({ saved[it] ?: 0 }, { key, id -> saved[key] = id })
+        assertEquals(0, ids.ofLastInstall())
+        ids.started(100)
+        ids.installing(100)
+        assertEquals(100, ids.ofLastInstall())
+        ids.started(200)
+        assertEquals(100, ids.ofLastInstall())
+        ids.installing(200)
+        assertEquals(200, ids.ofLastInstall())
+        // Saved by a manager that only remembered the newest run.
+        assertEquals(300, RunLogIds({ if (it == "id") 300 else 0 }, { _, _ -> }).ofLastInstall())
+    }
 }

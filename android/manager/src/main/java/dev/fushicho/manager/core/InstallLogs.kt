@@ -198,6 +198,27 @@ class InstallLogStore(val dir: File, private val keep: Int = KEEP) {
     }
 }
 
+/**
+ * Which log belongs to which half of a run, kept across processes ([read] gives 0 for an unknown
+ * key). The result of an install belongs to the run that started that install; another run may
+ * have begun since.
+ */
+class RunLogIds(private val read: (String) -> Long, private val write: (String, Long) -> Unit) {
+    /** A run with the log [id] began. */
+    fun started(id: Long) = write(NEWEST, id)
+
+    /** The run with the log [id] starts installing. */
+    fun installing(id: Long) = write(INSTALL, id)
+
+    /** The log an install or uninstall result goes to, or 0. */
+    fun ofLastInstall(): Long = read(INSTALL).takeIf { it > 0 } ?: read(NEWEST)
+
+    private companion object {
+        const val NEWEST = "id"
+        const val INSTALL = "installId"
+    }
+}
+
 object ShareText {
     /**
      * Intent extras travel through a binder transaction (about 1 MB for the whole process, and a

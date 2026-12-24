@@ -25,11 +25,12 @@ object LogList {
     }
 
     /**
-     * Whether the newest run was cut off: its log still says "running", but nothing runs and no
-     * patched Discord waits. Android closed the manager, or the phone was turned off. Said for a day.
+     * Whether the newest run was cut off: its log still says "running", but no patched Discord waits
+     * and this process ran nothing ([ranHere]; a run that ends here writes its log a moment later).
+     * Android closed the manager, or the phone was turned off. Said for a day.
      */
-    fun wasCutOff(newest: LogEntry?, busy: Boolean, hasPending: Boolean, now: Long): Boolean =
-        newest != null && newest.outcome == RunOutcome.RUNNING && !busy && !hasPending && now - newest.id in 0..24L * 60 * 60 * 1000
+    fun wasCutOff(newest: LogEntry?, ranHere: Boolean, hasPending: Boolean, now: Long): Boolean =
+        newest != null && newest.outcome == RunOutcome.RUNNING && !ranHere && !hasPending && now - newest.id in 0..24L * 60 * 60 * 1000
 
     fun tone(outcome: RunOutcome?): Tone = when (outcome) {
         RunOutcome.INSTALLED -> Tone.SUCCESS
