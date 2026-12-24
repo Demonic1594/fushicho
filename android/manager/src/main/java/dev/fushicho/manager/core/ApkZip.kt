@@ -82,6 +82,16 @@ object ApkZip {
     }
 
     /**
+     * Size in bytes of the APK that patching [file] starts from: the original LSPatch stored inside
+     * it, or [file] itself when it isn't patched (or can't be read).
+     */
+    fun originalSize(file: File): Long = try {
+        ZipFile(file).use { zip -> originalEntryName(zip)?.let { zip.getEntry(it).size }?.takeIf { it >= 0 } }
+    } catch (e: IOException) {
+        null
+    } ?: file.length()
+
+    /**
      * Copies the original APK that LSPatch stored inside [patched] to [dest].
      * @throws IOException if [patched] is not an LSPatch output.
      */

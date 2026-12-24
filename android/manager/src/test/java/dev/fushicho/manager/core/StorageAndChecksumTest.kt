@@ -30,6 +30,25 @@ class StorageAndChecksumTest {
         assertTrue(Storage.check(1, 0, -5)!!.contains("only 0 MB"))
     }
 
+    /** Updating the loader starts from the originals inside the patched APKs, not from the patched files. */
+    @Test fun sizeOfAPatchedApkIsThatOfItsOriginal() {
+        val original = TestZips.apk(File(tmp.root, "original.apk"), extra = mapOf("lib/x.so" to ByteArray(50_000) { (it * 31).toByte() }))
+        val patched = TestZips.patched(File(tmp.root, "base.apk"), original, mapOf(Fushicho.LOADER_PACKAGE to ByteArray(9000)))
+        val legacy = TestZips.patched(File(tmp.root, "old.apk"), original, legacy = true)
+        assertEquals(original.length(), ApkZip.originalSize(patched))
+        assertEquals(original.length(), ApkZip.originalSize(legacy))
+        assertEquals(original.length(), ApkZip.originalSize(original))
+        val noZip = tmp.newFile("no.zip").apply { writeText("abc") }
+        assertEquals(3L, ApkZip.originalSize(noZip))
+    }
+
+    /** "Patch again" while an earlier patched Discord waits: its files are deleted, so they count as free. */
+    @Test fun filesOfAnEarlierRunCountAsFree() {
+        val need = Storage.requiredBytes(150 * mib, 0)
+        assertTrue(Storage.check(150 * mib, 0, need - 300 * mib) != null)
+        assertNull(Storage.check(150 * mib, 0, need - 300 * mib, reclaimedBytes = 300 * mib))
+    }
+
     @Test fun sha256KnownVectors() {
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", Checksums.sha256(ByteArray(0)))
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Checksums.sha256("abc".toByteArray()))
