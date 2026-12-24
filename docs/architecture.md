@@ -454,7 +454,8 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
 - **Install-time conversion.** `install.ts` normalises the URL (https only, named host, no user,
   query or fragment, no `.`/`..` segments; `manifest.json` or `index.js` at the end is dropped),
   fetches `manifest.json` (64 KiB cap), checks it (`name`, `description`, `authors[{name,id}]`,
-  relative `main`, optional 64-hex `hash`, `version`, `vendetta.icon`), fetches the code (2 MiB cap),
+  relative `main`, optional 64-hex `hash`, `version`, `vendetta.icon`; up to 20 other text, number and
+  yes/no fields are kept for the plugin to read), fetches the code (2 MiB cap),
   checks the hash against its UTF-8 bytes (own SHA-256, `sha256.ts`) and compiles, without running,
   `return <code>` as a function body. The result is written through the bridge as
   `plugins/vd-<slug>.js`: the `// @name/@version/@description/@id` header the manager reads, the
@@ -482,7 +483,7 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   closes the storage of the one before, so code left over from that one can't write old settings.
 - **Containment** (`guard.ts`, `startGuard.ts`, `patcher.ts`). Each start gets a `PluginRun`.
   While the plugin's own code runs (top level, `onLoad`, `onUnload`, its patch callbacks, timers,
-  Flux handlers, command `execute`) it is the module-level "current" run; inside an `instead`
+  Flux handlers, command `execute`, a confirmation alert's buttons) it is the module-level "current" run; inside an `instead`
   callback the call to Discord's function suspends it. The patcher adapter catches a callback's
   throw: `before` returns a copy of the arguments taken before it ran, `after` returns undefined,
   `instead` returns the original's result if it was called, else calls it; an error that came out of

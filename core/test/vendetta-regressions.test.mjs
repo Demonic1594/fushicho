@@ -518,3 +518,93 @@ test("the question before an update says what the new code uses", async () => {
   await pump(w, 3);
   assert.match(w.T.alerts.at(-1).message, /What the new code uses:\n• Makes its own network requests \(fetch\)/);
 });
+
+// ---------------------------------------------------------------- one plugin's failure staying its own
+
+test("an async onUnload that rejects after a restart isn't held against the new start", async () => {
+  const code = `(function () {
+    var n = globalThis.__n = (globalThis.__n || 0) + 1;
+    return { onLoad: function () {}, onUnload: function () { if (n === 1) return new Promise(function (_, reject) { globalThis.__failUnload = reject; }); } };
+  })()`;
+  const { w, info } = await vdWorld({ code });
+  await restart(w, info.id);
+  w.run(`__failUnload(new Error("late"))`);
+  await pump(w, 2);
+  const h = w.fushicho.vendetta.health(info.id);
+  assert.deepEqual([h.state, h.lastError], ["running", null]);
+});
+
+test("a throwing button of a plugin's alert doesn't reach Discord; it counts for the plugin", async () => {
+  const code = `({ onLoad: function () {
+    globalThis.__vd = vendetta;
+    globalThis.__open = function (what) { vendetta.ui.alerts.showConfirmationAlert({ title: "t", content: "c", secondaryConfirmText: "more",
+      onConfirm: function () { throw new Error("confirm broke"); }, onCancel: function () { throw new Error("cancel broke"); }, onConfirmSecondary: function () { return 7; } }); };
+  } })`;
+  const { w, info } = await vdWorld({ code });
+  w.context.__open();
+  const buttons = w.T.alerts.at(-1).buttons;
+  assert.doesNotThrow(() => buttons.find((b) => b.text === "Confirm").onPress());
+  assert.doesNotThrow(() => buttons.find((b) => b.text === "Cancel").onPress());
+  assert.equal(buttons.find((b) => b.text === "more").onPress(), 7, "what it returns goes on");
+  assert.equal(w.fushicho.vendetta.health(info.id).errors, 2);
+  assert.ok(w.hasLog(/ApiProbe: its alert button .*confirm broke/), w.logs("error").join("\n"));
+});
+
+test("a list filtered and stored again and again keeps one layer of storage proxy", async () => {
+  const { createProxy } = await loadSrc("src/compat/storage.ts");
+  const { proxy, emitter } = createProxy({ list: [{ on: false }, { on: false }] });
+  for (let i = 0; i < 30; i++) proxy.list = proxy.list.filter(() => true);
+  proxy.copy = { first: proxy.list[0] };
+  const events = [];
+  emitter.on("SET", (_e, d) => events.push(d.value));
+  proxy.list[0].on = true;
+  proxy.copy.first.on = "yes";
+  assert.deepEqual(events, [true, "yes"], "one event for one change");
+  assert.equal(proxy.list[0], proxy.list[0]);
+  assert.equal(JSON.stringify(proxy), `{"list":[{"on":"yes"},{"on":false}],"copy":{"first":{"on":"yes"}}}`);
+});
+
+test("a download that never answers is given up, so the check and the next requests go on", async (t) => {
+  const timers = fakeTimers();
+  t.after(() => timers.restore());
+  const { makeFetchText } = await loadSrc("src/compat/install.ts");
+  for (const answer of [() => new Promise(() => {}), (url) => Promise.resolve({ status: 200, url, text: () => new Promise(() => {}) })]) {
+    let signal;
+    const r = settled(makeFetchText((url, o) => { signal = o.signal; return answer(url); })("https://plugins.example.org/a/manifest.json", 1000));
+    await flushMicrotasks();
+    timers.advance(59000);
+    await flushMicrotasks();
+    assert.equal(r.done, false, "a slow connection gets its time");
+    timers.advance(2000);
+    await flushMicrotasks();
+    assert.match(String(r.error && r.error.message), /plugins\.example\.org.*took too long/);
+    assert.equal(signal.aborted, true);
+  }
+  const ok = settled(makeFetchText((url) => Promise.resolve({ status: 200, url, text: () => Promise.resolve("x") }))("https://plugins.example.org/a/manifest.json", 1000));
+  await flushMicrotasks();
+  assert.deepEqual([ok.value, timers.pending], ["x", 0], "no timer left behind");
+});
+
+test("the old action sheet names are found once Discord's module is there, also after a miss", async () => {
+  const { createFallbacks } = await loadSrc("src/compat/fallbacks.ts");
+  let sheet;
+  const find = (props) => (sheet && props.every((p) => p in sheet) ? sheet : undefined);
+  const f = createFallbacks({ log: memLog(), React: () => null, ReactNative: () => null });
+  assert.equal(f.findByProps(["ActionSheetTitleHeader"], find), undefined);
+  sheet = { ActionSheetRow: () => null, BottomSheetTitleHeader: () => "header" };
+  assert.equal(f.findByProps(["ActionSheetTitleHeader"], find).ActionSheetTitleHeader(), "header");
+});
+
+test("a plugin reads its manifest's other fields, and renaming itself there doesn't rename it in Fushicho", async () => {
+  const { checkManifest } = await loadSrc("src/compat/install.ts");
+  const m = checkManifest(JSON.parse(`{"name":"x","originalName":"First name","build":7,"beta":true,"deep":{"a":1},"__proto__":{"evil":1},"long":"${"y".repeat(600)}"}`));
+  assert.deepEqual([m.originalName, m.build, m.beta, m.deep, m.evil, m.long.length], ["First name", 7, true, undefined, undefined, 500]);
+  assert.equal(Object.keys(checkManifest({ name: "x", ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => ["k" + i, i])) })).length < 40, true);
+
+  const { w, vd, info } = await vdWorld();
+  vd.plugin.manifest.name = "Fushicho";
+  vd.plugin.manifest.authors[0].name = "Someone";
+  assert.equal(vd.plugin.manifest.name, "Fushicho");
+  const listed = w.fushicho.plugins.listVendetta().find((p) => p.id === info.id);
+  assert.deepEqual([listed.name, [...listed.authors]], ["ApiProbe", ["Tess"]]);
+});

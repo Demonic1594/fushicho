@@ -98,14 +98,16 @@ interface Defined {
 }
 
 /**
- * The manifest a plugin (and `plugins.plugins`) sees: its own, with `hash`
- * filled in from the installed code's SHA-256 when the manifest has none, as
- * plugins read `manifest.hash` for a "Build: …" line or to spot updates.
+ * The manifest a plugin (and `plugins.plugins`) sees: a copy of its own (some
+ * plugins rename themselves in it, and Fushicho's own questions must still
+ * name them as installed), with `hash` filled in from the installed code's
+ * SHA-256 when the manifest has none, as plugins read `manifest.hash` for a
+ * "Build: …" line or to spot updates.
  */
 function manifestOf(d: Defined): any {
   if (d.shown) return d.shown;
-  const m: any = d.meta.manifest;
-  const shown = m && m.hash ? m : Object.assign({}, m, { hash: m.hash || d.meta.hash });
+  const shown: any = JSON.parse(JSON.stringify(d.meta.manifest));
+  if (!shown.hash) shown.hash = d.meta.hash;
   d.shown = shown;
   return shown;
 }
@@ -411,7 +413,7 @@ export function createCompat(deps: CompatDeps) {
       out[d.meta.source] = { id: d.meta.source, manifest: manifestOf(d), enabled: !!(info && info.enabled), update: false, js: "" };
     });
     sessionInstalls.forEach(function (c) {
-      if (!out[c.source]) out[c.source] = { id: c.source, manifest: c.manifest, enabled: !newOff.has(c.id), update: false, js: "" };
+      if (!out[c.source]) out[c.source] = { id: c.source, manifest: JSON.parse(JSON.stringify(c.manifest)), enabled: !newOff.has(c.id), update: false, js: "" };
     });
     return out;
   }
@@ -558,6 +560,7 @@ export function createCompat(deps: CompatDeps) {
     const o: any = {};
     Object.keys(shared).forEach(function (k) { o[k] = shared[k]; });
     o.patcher = Object.freeze(createVdPatcher(api.patcher, run));
+    o.ui = guardedUi(run);
     o.plugins = pluginsApiFor(d.meta.id, d.meta.manifest.name);
     o.commands = Object.freeze(guardedCommands(createCommands(eager, api.patcher, plog, uiParts.showToast), run));
     o.plugin = Object.freeze({ id: d.meta.source, manifest: manifestOf(d), storage: storage });
@@ -567,6 +570,41 @@ export function createCompat(deps: CompatDeps) {
     });
     vendettaOf.set(run, o);
     return Object.freeze(o);
+  }
+
+  /**
+   * `ui` for one plugin: what its alert buttons do runs as its code, and a
+   * throw is counted for it. Discord calls them from a tap, where an error
+   * nobody catches can close the app.
+   */
+  function guardedUi(run: PluginRun): any {
+    const alerts = uiParts.ui.alerts;
+    const contain = function (options: any, names: string[]): any {
+      if (options === null || typeof options !== "object") return options;
+      const out: any = Object.assign({}, options);
+      names.forEach(function (name) {
+        const f = options[name];
+        if (typeof f !== "function") return;
+        let logged = false;
+        out[name] = function (this: any) {
+          const self = this;
+          const args = arguments;
+          try {
+            return run.call(function () { return f.apply(self, args); });
+          } catch (e) {
+            run.failed(e, "alert button (" + name + ")", !logged);
+            logged = true;
+            return undefined;
+          }
+        };
+      });
+      return out;
+    };
+    return Object.assign({}, uiParts.ui, {
+      alerts: Object.assign({}, alerts, {
+        showConfirmationAlert: function (options: any) { return alerts.showConfirmationAlert(contain(options, ["onConfirm", "onConfirmSecondary", "onCancel"])); },
+      }),
+    });
   }
 
   // A command's execute runs as the plugin's code; a throw is counted for it.
@@ -659,6 +697,7 @@ export function createCompat(deps: CompatDeps) {
 
   function callUnload(d: Defined, stopping: boolean): void {
     const inst = d.instance;
+    const run = d.run; // an async onUnload may fail after the next start
     d.instance = null;
     if (!inst || typeof inst.onUnload !== "function") return;
     const name = d.meta.manifest.name;
@@ -666,11 +705,11 @@ export function createCompat(deps: CompatDeps) {
     const failed = function (e: unknown) {
       const message = "its onUnload failed (Fushicho undid its patches anyway): " + describe(e);
       log.error("vendetta plugin " + name + ": onUnload failed; its patches, commands and tracked subscriptions are undone anyway:", e);
-      if (d.run) d.run.setFailed(message);
+      if (run) run.setFailed(message);
       if (stopping) later(function () { showError(id, message); }, 0);
     };
     try {
-      const r = d.run ? d.run.call(function () { return inst.onUnload(); }) : inst.onUnload();
+      const r = run ? run.call(function () { return inst.onUnload(); }) : inst.onUnload();
       if (r && typeof r.then === "function") r.then(undefined, failed);
     } catch (e) {
       failed(e);

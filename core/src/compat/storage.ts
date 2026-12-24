@@ -108,6 +108,9 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
   const root = target != null && typeof target === "object" ? target : {};
   const emitter = createEmitter(log);
   const proxies = new WeakMap<object, any>();
+  // Our own proxies: a list a plugin made from them (list.filter(...)) and
+  // stored holds them as they are, and they are not wrapped once more.
+  const ours = new WeakSet<object>();
 
   function report(event: EmitterEvent, path: string[], value: any, same: boolean): void {
     const before = unchanged;
@@ -120,6 +123,7 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
   }
 
   function wrap(obj: any, path: string[]): any {
+    if (ours.has(obj)) return obj;
     const known = proxies.get(obj);
     if (known) return known;
     const p = new Proxy(obj, {
@@ -154,6 +158,7 @@ export function createProxy(target?: any, log?: Logger): { proxy: any; emitter: 
       },
     });
     proxies.set(obj, p);
+    ours.add(p);
     return p;
   }
 

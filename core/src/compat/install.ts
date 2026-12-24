@@ -1,5 +1,5 @@
 import { G } from "../env";
-import { errorMessage } from "../util";
+import { errorMessage, later, setOwn } from "../util";
 import { sha256Hex, utf8Length } from "./sha256";
 import { scanUses } from "./uses";
 
@@ -36,7 +36,11 @@ export interface VdManifest {
   hash?: string;
   version?: string;
   vendetta?: { icon?: string; original?: string };
+  /** Other fields its author put there (text, numbers and yes/no), which only the plugin itself reads. */
+  [other: string]: unknown;
 }
+
+const MAX_OTHER_FIELDS = 20;
 
 export interface VdMeta {
   id: string;
@@ -110,7 +114,9 @@ export function str(v: unknown, max: number): string {
   return s.length > max ? s.slice(0, max) : s;
 }
 
-/** Checks a parsed manifest.json; returns a clean copy with only the known fields. Throws a readable Error. */
+const KNOWN_FIELDS = ["name", "description", "authors", "main", "hash", "version", "vendetta"];
+
+/** Checks a parsed manifest.json; returns a clean copy: the known fields, checked, and a few simple other ones. Throws a readable Error. */
 export function checkManifest(raw: unknown): VdManifest {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) fail("manifest.json is not a JSON object.");
   const m = raw as Record<string, any>;
@@ -149,18 +155,54 @@ export function checkManifest(raw: unknown): VdManifest {
     if (str(m.vendetta.original, 300)) v.original = str(m.vendetta.original, 300);
     out.vendetta = v;
   }
+  let others = 0;
+  Object.keys(m).forEach(function (k) {
+    // "authors" and the like that were left out above for being malformed stay out.
+    if (KNOWN_FIELDS.indexOf(k) !== -1 || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(k) || others >= MAX_OTHER_FIELDS) return;
+    const v = m[k];
+    if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") return;
+    others++;
+    setOwn(out, k, typeof v === "string" ? str(v, 500) : v);
+  });
   return out;
 }
 
 export type FetchText = (url: string, limit: number) => Promise<string>;
 
-/** GET a URL as text with React Native's fetch: https only (also after redirects), status 2xx, at most `limit` bytes. */
+/** How long one download may take: React Native's own requests on Android wait for ever. */
+export const DOWNLOAD_LIMIT_MS = 60000;
+
+/**
+ * GET a URL as text with React Native's fetch: https only (also after
+ * redirects), status 2xx, at most `limit` bytes, given up after DOWNLOAD_LIMIT_MS.
+ */
 export function makeFetchText(fetchFn?: any): FetchText {
   return function (url, limit) {
     const doFetch = fetchFn || G.fetch;
     if (typeof doFetch !== "function") return Promise.reject(new Error("This Discord has no fetch."));
-    return Promise.resolve().then(function () {
-      return doFetch(url, { method: "GET", headers: { "Cache-Control": "no-cache" } });
+    const init: any = { method: "GET", headers: { "Cache-Control": "no-cache" } };
+    let controller: any = null;
+    try {
+      if (typeof G.AbortController === "function") {
+        controller = new G.AbortController();
+        init.signal = controller.signal;
+      }
+    } catch (_) {
+      controller = null;
+    }
+    let cancel = function () {};
+    const tooLong = new Promise<string>(function (_resolve, reject) {
+      cancel = later(function () {
+        reject(new Error(url + " took too long to answer."));
+        try {
+          if (controller) controller.abort();
+        } catch (_) {
+          /* it is ignored from now on anyway */
+        }
+      }, DOWNLOAD_LIMIT_MS);
+    });
+    const download = Promise.resolve().then(function () {
+      return doFetch(url, init);
     }).then(function (res: any) {
       if (!res) fail("No answer from " + url);
       const status = res.status;
@@ -182,6 +224,13 @@ export function makeFetchText(fetchFn?: any): FetchText {
       if (typeof text !== "string") fail(url + " didn't return text.");
       if (utf8Length(text as string) > limit) fail(url + " is larger than " + Math.round(limit / 1024) + " KiB.");
       return text as string;
+    });
+    return Promise.race([download, tooLong]).then(function (text) {
+      cancel();
+      return text;
+    }, function (e: unknown) {
+      cancel();
+      throw e;
     });
   };
 }
