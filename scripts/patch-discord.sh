@@ -162,6 +162,10 @@ stage_inputs() {
         fi
         used[$name]=1
         is_zip "$f" || { say "$(basename -- "$f") is not an APK file"; return 1; }
+        if command -v unzip >/dev/null 2>&1 && ! unzip -Z1 -- "$f" >/dev/null 2>&1; then
+            say "$(basename -- "$f") is damaged or its download was cut off; download it again"
+            return 1
+        fi
         if command -v unzip >/dev/null 2>&1 && zip_has "$f" assets/lspatch/origin.apk; then
             unzip -p -- "$f" assets/lspatch/origin.apk > "$dest/$name" \
                 || { say "could not unpack the original APK inside $(basename -- "$f") (damaged file or full disk)"; return 1; }
@@ -296,6 +300,7 @@ main() {
     elif (( ${#inputs[@]} == 1 )) && [[ "${inputs[0],,}" =~ \.(apks|xapk|apkm|zip)$ ]]; then
         command -v unzip >/dev/null 2>&1 || die "unzip is needed to open ${inputs[0]}"
         mkdir -p -- "$work/bundle"
+        unzip -Z1 -- "${inputs[0]}" >/dev/null 2>&1 || die "${inputs[0]} is damaged or its download was cut off; download it again"
         unzip -q -j -o -- "${inputs[0]}" '*.apk' -d "$work/bundle" || die "${inputs[0]} has no APK files inside"
         inputs=("$work/bundle"/*.apk)
     fi

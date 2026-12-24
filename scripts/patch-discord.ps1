@@ -81,8 +81,15 @@ function Test-Zip([string]$Path) {
 
 function Get-ZipEntryNames([string]$Path) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).ProviderPath)
+    $zip = Open-Zip $Path
     try { return @($zip.Entries | ForEach-Object { $_.FullName }) } finally { $zip.Dispose() }
+}
+
+# A download that was cut off has no file list at its end, which .NET reports in words that don't help.
+function Open-Zip([string]$Path) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    try { return [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).ProviderPath) }
+    catch { throw "$([System.IO.Path]::GetFileName($Path)) is damaged or its download was cut off; download it again." }
 }
 
 function Get-SplitName([string]$Name) {
@@ -250,6 +257,9 @@ function Invoke-SelfTest {
         $base = Join-Path $tmp "code.apk"; New-TestZip $base @("AndroidManifest.xml", "classes.dex")
         $split = Join-Path $tmp "config.en.apk"; New-TestZip $split @("AndroidManifest.xml")
         Check "zip yes" (Test-Zip $base)
+        $cut = Join-Path $tmp "cut.apk"; [System.IO.File]::WriteAllBytes($cut, [System.IO.File]::ReadAllBytes($base)[0..60])
+        $reason = ""; try { Get-ZipEntryNames $cut | Out-Null } catch { $reason = "$_" }
+        Check "cut-off download named as that" ((Test-Zip $cut) -and $reason -match "download was cut off")
         Check "zip no" (-not (Test-Zip $abc))
         Check "base by dex" ((Select-BaseApk @($split, $base)) -eq $base)
         $staged = Copy-StagedInputs (Join-Path $tmp "st") @($split, $base)
@@ -342,7 +352,7 @@ try {
     } elseif ($inputs.Count -eq 1 -and $inputs[0] -match '\.(apks|xapk|apkm|zip)$') {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $bundleDir = Join-Path $work "bundle"; New-Item -ItemType Directory -Path $bundleDir | Out-Null
-        $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $inputs[0]).ProviderPath)
+        $zip = Open-Zip $inputs[0]
         try {
             $inputs = @()
             foreach ($e in $zip.Entries) {
