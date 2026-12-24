@@ -304,7 +304,9 @@ uses the safe mode above; every step logs one `Recovery:` line in `loader.log`.
   `ShortcutManager.addDynamicShortcuts`, so it never replaces Discord's own shortcuts. Its
   intent targets Discord's launcher activity with the action `dev.fushicho.action.SAFE_MODE`.
   The launcher activity's `onCreate` (hooked on `Activity`) and `onNewIntent` see that action,
-  replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. If this
+  replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. A screen
+  that Android creates again (from saved state, or from the recent apps) gets its old intent once
+  more; that is not a new request. If this
   process already injected Fushicho without safe mode, or in crash-loop safe mode (whose core
   holds a copy of the config without the flag and would write it back), Discord reloads (React
   Native's reload, or a restart when that isn't found); otherwise the start that is loading

@@ -2,6 +2,7 @@ package dev.fushicho.loader
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Instrumentation
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -68,6 +69,10 @@ class Recovery(
     @Volatile
     private var firstScreenSeen = false
 
+    /** The screen Android is creating again from its saved state, or null. */
+    @Volatile
+    private var restored: WeakReference<Activity>? = null
+
     /** The safe-mode notice to show on Discord's screen (the reason), or null. */
     @Volatile
     private var pendingNotice: RecoveryLogic.Notice? = null
@@ -77,10 +82,18 @@ class Recovery(
 
     /** Hooks Activity.onCreate; everything else starts from Discord's first screen. */
     fun install() {
+        // Android's own call, for the saved state: apps with React Native screens often pass null on
+        // to Activity.onCreate instead. Runs before onCreate.
+        val callOnCreate = Hooks.findMethod(Instrumentation::class.java, "callActivityOnCreate", Activity::class.java, Bundle::class.java)
+        if (callOnCreate != null) {
+            Hooks.before(callOnCreate, "Instrumentation.callActivityOnCreate (recovery)") { param ->
+                restored = if (param.args[1] == null) null else WeakReference(param.args[0] as? Activity ?: return@before)
+            }
+        }
         val onCreate = Activity::class.java.getDeclaredMethod("onCreate", Bundle::class.java)
         Hooks.after(onCreate, "Activity.onCreate (recovery)") { param ->
             val activity = param.thisObject as? Activity ?: return@after
-            if (isLauncher(activity)) onLauncherCreated(activity)
+            if (isLauncher(activity)) onLauncherCreated(activity, param.args[0] != null || restored?.get() === activity)
         }
     }
 
@@ -135,7 +148,7 @@ class Recovery(
         return name
     }
 
-    private fun onLauncherCreated(activity: Activity) {
+    private fun onLauncherCreated(activity: Activity, restored: Boolean) {
         current = WeakReference(activity)
         val first = !firstScreenSeen
         firstScreenSeen = true
@@ -148,7 +161,11 @@ class Recovery(
         if (RecoveryLogic.isSafeModeIntent(intent?.action)) {
             // Discord sees an ordinary launch.
             activity.intent = Intent(intent).setAction(Intent.ACTION_MAIN)
-            requestSafeMode(activity, "the launcher shortcut")
+            if (RecoveryLogic.isNewSafeModeRequest(intent?.action, restored, intent?.flags ?: 0)) {
+                requestSafeMode(activity, "the launcher shortcut")
+            } else {
+                Logger.i("Recovery: Android recreated a screen once opened by the launcher shortcut; not a new request")
+            }
         }
         if (pendingNotice != null) main.post { showPendingNotice() }
     }

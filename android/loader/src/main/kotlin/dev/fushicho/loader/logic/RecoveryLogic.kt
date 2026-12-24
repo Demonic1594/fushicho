@@ -41,6 +41,20 @@ object RecoveryLogic {
     /** Whether [action] is the launcher shortcut's. */
     fun isSafeModeIntent(action: String?): Boolean = action == ACTION_SAFE_MODE
 
+    /** `Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`: Android starts the screen again from the recent apps. */
+    const val FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = 0x00100000
+
+    /**
+     * Whether a screen created with this intent means a tap on the shortcut just now. Android keeps
+     * the intent that first started a screen and hands it over again when it recreates the screen:
+     * after a rotation, or when the user returns after Android stopped Discord. That is no new
+     * request: the user may have left safe mode since.
+     *
+     * @param restored the screen is created with saved state, so it existed before.
+     */
+    fun isNewSafeModeRequest(action: String?, restored: Boolean, flags: Int): Boolean =
+        isSafeModeIntent(action) && !restored && (flags and FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+
     /** A copy of [config] with `safeMode` set to [on]. */
     fun withSafeMode(config: Map<String, Any?>, on: Boolean): MutableMap<String, Any?> {
         val copy = ConfigModel.normalize(config).config

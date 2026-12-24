@@ -152,4 +152,14 @@ class RecoveryLogicTest {
         assertTrue(r.onRequest(alreadyOn = false))
         assertFalse(r.onInjected(safeMode = true))
     }
+
+    @Test fun aShortcutTapCountsOnceNotAgainWhenAndroidRecreatesTheScreen() {
+        val action = RecoveryLogic.ACTION_SAFE_MODE
+        assertTrue("the tap", RecoveryLogic.isNewSafeModeRequest(action, restored = false, flags = 0x10000000))
+        assertEquals(android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY, RecoveryLogic.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        // Android keeps the intent that started the screen, and hands it over again.
+        assertFalse("rotated, or back after Android stopped Discord", RecoveryLogic.isNewSafeModeRequest(action, restored = true, flags = 0x10000000))
+        assertFalse("opened from the recent apps", RecoveryLogic.isNewSafeModeRequest(action, restored = false, flags = 0x10000000 or RecoveryLogic.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+        assertFalse(RecoveryLogic.isNewSafeModeRequest("android.intent.action.MAIN", restored = false, flags = 0))
+    }
 }
