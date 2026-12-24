@@ -13,7 +13,8 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 **Built in** means it is part of the app already and only needs turning on.
 
 > [!WARNING]
-> They are tested against a stand-in for Discord, not on a phone yet. When a
+> Each was run inside the real code of Discord 357.17 on a PC, without a server
+> or a screen; not all of them were tried on a phone yet. When a
 > Discord version moved something a plugin needs, that plugin logs a warning
 > and does nothing.
 
@@ -94,7 +95,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Quoter](aliucord/quoter.js) | Puts a message into your message box as a quote.<br>*Different here:* The quote goes in where the cursor is. | Quoter | Nyako |
 | [Reaction notifier](aliucord/reaction-notifier.js) | Tells you when someone reacts to a message of yours.<br>*Different here:* For messages Discord has loaded, and as a short note you can't tap. | ReactionNotifier | Nyako |
 | [Role members](aliucord/role-members.js) | /rolemembers lists who has a role.<br>*Different here:* Lists the members this phone has loaded; it doesn't ask Discord for the others. | RoleMembers | Nyako |
-| [Slash nick](aliucord/slash-nick.js) | /nick changes your nickname in this server. | SlashNick | rushii |
+| [Slash nick](aliucord/slash-nick.js) | /nick changes your nickname in this server.<br>*Different here:* Only where Discord has no /nick of its own; Discord 357 has one. | SlashNick | rushii |
 | [Snowflake utilities](aliucord/snowflake-utilities.js) | /snowflake tells when the message, user or server with an ID was made. | SnowflakeUtilities | catsoft |
 | [Split messages](aliucord/split-messages.js) **Built in** | Sends a text that is too long for one message as several.<br>*Different here:* Cuts at the end of a line or word instead of in the middle. A text that needs more messages than you allow isn't sent at all instead of being cut off. | SplitMessages | rushii |
 | [Startup channel](aliucord/startup-channel.js) | /startupchannel makes Discord open in a channel you pick.<br>*Different here:* A slash command instead of a row in the channel's menu. | StartupChannel | Nyako |
@@ -132,7 +133,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Call join confirmation](unbound/call-join-confirmation.js) | Asks before you join a voice channel or call someone. | Call Join Confirmation | adrian |
 | [Channel stats](unbound/channel-stats.js) | /channelstats tells who writes most here and when, from the messages you have loaded. | Channel Stats | adrian |
 | [Clean channel names](unbound/clean-channel-names.js) | Shows channel names as plain words, without emoji, lines and fancy letters.<br>*Different here:* One set of settings for all channels and servers. | Clean Channel Names | sapphire, AutumnVN, adrian, Mara-Li |
-| [Client side block](unbound/client-side-block.js) | Hides the messages of people you pick, without blocking them on Discord.<br>*Different here:* Messages that are loaded already go when you hide somebody or open the channel again. | Client Side Block | adrian |
+| [Client side block](unbound/client-side-block.js) | Hides the messages of people you pick, without blocking them on Discord.<br>*Different here:* Somebody you no longer hide shows once the channel is opened again. | Client Side Block | adrian |
 | [Cron explainer](unbound/cron-explainer.js) | /cron 30 9 * * MON-FRI says when that runs, and its next five runs.<br>*Different here:* Reads schedules in your phone's time zone only. | Cron Explainer | adrian |
 | [Dice roller](unbound/dice-roller.js) | /roll 2d20kh1+5 rolls dice and shows every die and the total. | Dice Roller | adrian |
 | [Discord status](unbound/discord-status.js) | Tells you when Discord itself has an outage. | Discord Status | adrian |

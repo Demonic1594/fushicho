@@ -2,7 +2,8 @@ import { createCommands } from "./compat/commands";
 import { utf8Length } from "./compat/sha256";
 import { G } from "./env";
 import type { Logger } from "./logger";
-import type { Metro } from "./metro";
+import { clock, type Metro } from "./metro";
+import type { Patcher, Unpatch } from "./patcher";
 import type { Scope } from "./scope";
 import type { Kit } from "./ui/kit";
 import { type Cancel, errorMessage, later } from "./util";
@@ -64,6 +65,8 @@ const ROW_UNCHANGED = 0;
 const ROW_UPDATED = 2;
 const REDRAWS_REMEMBERED = 2000;
 const CHAT_REDRAW_DELAY_MS = 150;
+/** The least time between two redraws of the whole chat for changes a plugin may be making by itself. */
+const CHAT_REDRAW_REST_MS = 2000;
 const SHEET_KEY = "MessageLongPressActionSheet";
 // Android opens the message menu itself, without openLazy (seen on Discord 350).
 const SHEET_PATH = "modules/messages/native/long_press/LongPressMessageActionSheet.tsx";
@@ -476,6 +479,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   let askedAll = 0; // the last time every row was asked for
   const askedFor = new Map<string, number>(); // message id -> the last time its row was
   const drawn = new WeakMap<object, number>(); // a chat -> how far it is
+  let drawnTo = 0; // how far the chat drawn last is
   let chatWatched = false;
   function watchChat(): void {
     if (chatWatched) return;
@@ -491,7 +495,10 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         const since = drawn.get(this) || 0;
         return askedAll > since || (askedFor.get(m.id) || 0) > since ? ROW_UPDATED : undefined;
       });
-      deps.scope.patcher.after(proto, "createChangeset", function (this: any) { drawn.set(this, asked); });
+      deps.scope.patcher.after(proto, "createChangeset", function (this: any) {
+        drawn.set(this, asked);
+        drawnTo = asked;
+      });
     });
   }
 
@@ -536,16 +543,20 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     work.forEach(function (ids, channelId) {
       ids.forEach(function (changes, id) {
         const m = lookups.message(channelId, id);
-        if (m) directly(function () { return flux.dispatch({ type: "MESSAGE_UPDATE", message: Object.assign({ id: id, channel_id: channelId, content: m.content, author: m.author }, changes) }); });
+        if (m) byEvent(function () { return flux.dispatch({ type: "MESSAGE_UPDATE", message: Object.assign({ id: id, channel_id: channelId, content: m.content, author: m.author }, changes) }); });
       });
     });
   }
-  function drawAgain(channelId: string, messageId: string, changes?: any): void {
+  /** The next time a chat looks at its rows, it draws this one. */
+  function ask(messageId: string): void {
     watchChat();
     asked++;
     askedFor.delete(messageId); // the newest go last
     askedFor.set(messageId, asked);
     if (askedFor.size > REDRAWS_REMEMBERED) askedFor.delete(askedFor.keys().next().value!);
+  }
+  function drawAgain(channelId: string, messageId: string, changes?: any): void {
+    ask(messageId);
     if (!waiting) {
       waiting = new Map();
       later(drawWaiting, 0); // not while Discord handles an event; and many at once are one update
@@ -558,29 +569,141 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   // Plugins that change rows, by id. When one starts late, stops or gets another setting, every row may look different.
   const rowPlugins = new Set<string>();
   let buildingRow = 0; // > 0 while a plugin's row function runs
-  function buildRow(fn: () => void): void {
+  function buildRow<T>(fn: () => T): T {
     buildingRow++;
     try {
-      fn();
+      return fn();
     } finally {
       buildingRow--;
     }
   }
   let chatTimer: Cancel | null = null;
-  function redrawChat(): void {
+  let chatTimerSince = 0;
+  let chatRedrawnAt = -Infinity;
+  /** `rest`: not soon after the last one, and also while the changes that ask for it go on. */
+  function redrawChat(rest?: boolean): void {
+    const now = clock();
+    let wait = CHAT_REDRAW_DELAY_MS;
+    if (rest) {
+      if (chatTimer && now - chatTimerSince > CHAT_REDRAW_REST_MS) return;
+      wait = Math.max(wait, chatRedrawnAt + CHAT_REDRAW_REST_MS - now);
+    }
     if (chatTimer) chatTimer(); // while someone types a setting: once, after the last letter
+    else chatTimerSince = now;
     chatTimer = later(function () {
       chatTimer = null;
       try {
         const channelId = lookups.channelId();
         const list = channelId ? lookups.loaded(channelId) : [];
         if (!list.length) return;
+        chatRedrawnAt = clock();
         drawAgain(channelId, list[list.length - 1].id);
         askedAll = asked;
       } catch (e) {
         deps.log.warn("drawing the chat again failed:", e);
       }
-    }, CHAT_REDRAW_DELAY_MS);
+    }, wait);
+  }
+
+  // Plugins that patch what draws rows themselves, Vendetta's among them: how many such patches are in place.
+  const rowPatches = new Map<string, number>();
+  function drawsRows(object: any, name: PropertyKey): boolean {
+    try {
+      if (name === "updateRows") return true; // the phone's list, given the rows as JSON
+      if (name === "generate") return !!object.constructor && object.constructor.name === "RowManager";
+      return !!object[name] && object[name].name === "createMessageContent";
+    } catch (_) {
+      return false;
+    }
+  }
+  /** A plugin's patcher that has the open chat drawn again when a patch on its rows comes or goes. */
+  function watchPatches(id: string, base: Patcher, scope: Scope): Patcher {
+    let watched = false;
+    const watching = function (kind: "before" | "after" | "instead") {
+      return function (object: any, name: PropertyKey, fn: any): Unpatch {
+        const mine = drawsRows(object, name); // before the patch, which takes the place of what is looked at
+        const undo = base[kind](object, name, !mine || typeof fn !== "function" ? fn : function (this: any) {
+          const self = this;
+          const args = arguments;
+          return buildRow(function () { return fn.apply(self, args); });
+        });
+        if (!mine || scope.disposed) return undo;
+        rowPatches.set(id, (rowPatches.get(id) || 0) + 1);
+        // The first one is the plugin starting. Later ones may come and go with every row it draws.
+        if (!deps.isStarting()) redrawChat(watched);
+        if (!watched) {
+          watched = true;
+          watchUpdates();
+          scope.onDispose(function () {
+            rowPatches.delete(id);
+            redrawChat();
+          });
+        }
+        return function () {
+          const undone = undo();
+          const left = rowPatches.get(id);
+          if (undone && left) {
+            rowPatches.set(id, left - 1);
+            redrawChat(true);
+          }
+          return undone;
+        };
+      };
+    };
+    return { before: watching("before"), after: watching("after"), instead: watching("instead") };
+  }
+
+  // Message loggers turn a delete into an update of the same message, and show it on the row. The message
+  // stays equal, so Discord would leave the row as it is: while a plugin patches rows, a message that gets
+  // an update is drawn again.
+  let updatesWatched = false;
+  let sending = 0; // > 0 while drawByEvent sends its own
+  function byEvent(fn: () => void): void {
+    sending++;
+    try {
+      directly(fn);
+    } finally {
+      sending--;
+    }
+  }
+  function watchUpdates(): void {
+    if (updatesWatched) return;
+    updatesWatched = true;
+    // "instead": it gets what the plugins' own hooks made of the event.
+    deps.scope.waitFor(fluxFilter, function (flux) {
+      deps.scope.patcher.instead(flux, "dispatch", function (args, original) {
+        const seen = isUpdate(args[0]);
+        const out = original(args);
+        if (!seen) isUpdate(args[0]); // a hook that runs after this one made it an update
+        return out;
+      });
+    });
+  }
+  function isUpdate(e: any): boolean {
+    if (!e || e.type !== "MESSAGE_UPDATE" || sending) return false;
+    const m = e.message;
+    if (m && m.id && rowsPatched()) updated(m.channel_id || e.channelId, m.id);
+    return true;
+  }
+  function rowsPatched(): boolean {
+    let any = rowPlugins.size > 0;
+    rowPatches.forEach(function (n) { if (n) any = true; });
+    return any;
+  }
+  let updates: Map<string, number> | null = null; // messages of the open channel -> when their row was asked for
+  function updated(channelId: string, messageId: string): void {
+    ask(messageId);
+    if (channelId !== lookups.channelId()) return;
+    if (!updates) {
+      updates = new Map();
+      // Discord mostly looks at the chat by itself now; when it saw no reason to, it is told.
+      later(function () {
+        const list = updates!;
+        updates = null;
+        list.forEach(function (at, id) { if (drawnTo < at) drawAgain(channelId, id); });
+      }, CHAT_REDRAW_DELAY_MS);
+    }
+    updates.set(messageId, asked);
   }
 
   function forPlugin(id: string, scope: Scope, log: Logger): any {
@@ -773,6 +896,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     function rowManager(fn: (proto: any) => void): void {
       if (!rowPlugins.has(id)) {
         rowPlugins.add(id);
+        watchUpdates();
         scope.onDispose(function () {
           rowPlugins.delete(id);
           redrawChat();
@@ -1058,10 +1182,12 @@ export function createDiscordHelpers(deps: DiscordDeps) {
 
   return {
     forPlugin: forPlugin,
+    watchPatches: watchPatches,
     /**
      * A setting of a plugin changed (index.ts): what it does to rows may look different now. Not when
      * its row function changed it (a counter): drawing all rows for that would change it again, for ever.
+     * `rest`: it may be something the plugin wrote down by itself (a Vendetta plugin's storage).
      */
-    settingChanged: function (id: string): void { if (rowPlugins.has(id) && !buildingRow) redrawChat(); },
+    settingChanged: function (id: string, rest?: boolean): void { if ((rowPlugins.has(id) || rowPatches.get(id)) && !buildingRow) redrawChat(rest); },
   };
 }

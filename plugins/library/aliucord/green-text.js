@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-green-text",
   name: "Green text",
   description: "Messages of >lines like this one turn green.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "GreenText", by: ["Link"], differs: "A message has one text colour here, so only messages in which every line starts with > turn green." },
   settings: {
@@ -16,6 +16,6 @@ typeof fushicho === "object" && fushicho.plugins.register({
     d.onRow((row, message) => {
       const color = String(api.settings.get("color")).trim();
       if (message.content && isGreen(message.content)) row.textColor = d.color(/^#[0-9a-f]{6}$/i.test(color) ? color : "#789922");
-    });
+    }, true);
   },
 });

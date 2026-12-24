@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-message-timestamps",
   name: "Message timestamps",
   description: "Writes the time of messages the way you want.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "MessageTimestamps", by: ["LampDelivery"] },
   settings: {
@@ -13,9 +13,10 @@ typeof fushicho === "object" && fushicho.plugins.register({
   },
   start(api) {
     const d = api.discord;
-    d.onRow((row, message) => {
+    d.onRow((row, message) => { // first: other plugins add to the time
+      if (!row.timestamp) return; // grouped and system messages show none
       const text = d.formatDate(message.timestamp, api.settings.get("format"));
       if (text) row.timestamp = text;
-    });
+    }, true);
   },
 });
