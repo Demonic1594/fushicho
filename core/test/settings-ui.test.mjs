@@ -639,4 +639,8 @@ test("after a start in safe mode the pages say plugins aren't loaded, not that t
   w.fushicho.app.setSafeMode(false);
   row = byKey(openPage(w, "plugins").tree, "skipped", "TableRow");
   assert.match(row.props.subLabel, /Reload Discord to load them/);
+  // With an unreadable config file safe mode can't be turned off: only a restart helps.
+  const unreadable = createWorld({ native: { ...DEFAULT_NATIVE, safeModeReason: "config-unreadable" } }).loadCore().boot();
+  row = byKey(openPage(unreadable, "plugins").tree, "skipped", "TableRow");
+  assert.match(row.props.subLabel, /Restart Discord to try again/);
 });

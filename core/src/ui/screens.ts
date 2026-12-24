@@ -343,7 +343,8 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       } else {
         parts.push(k.group("list", "Installed", [s.pluginFilesSkipped ? k.row({
           key: "skipped", label: "Your plugins aren't loaded",
-          subLabel: SKIPPED_WHY + ", so installed plugins aren't listed. " + (s.safeMode ? "Turn safe mode off, then reload Discord." : "Reload Discord to load them."),
+          subLabel: SKIPPED_WHY + ", so installed plugins aren't listed. " + (!s.safeMode ? "Reload Discord to load them."
+            : s.safeModeReason === "config-unreadable" ? "Restart Discord to try again." : "Turn safe mode off, then reload Discord."),
         }) : k.row({
           key: "none", label: "No plugins yet",
           subLabel: "Put .js files in " + (s.pluginsPath || "Discord's files/fushicho/plugins folder") + " and reload Discord.",
