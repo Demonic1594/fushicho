@@ -284,7 +284,7 @@ test("highlight-replies: answers to you stand out, with or without a ping", asyn
   const w = await world("highlight-replies");
   w.message({ id: "600", author: "100" });
   w.message({ id: "601", author: "200" });
-  const lit = (m) => !!w.row(w.message({ id: "602", ...m })).backgroundHighlight;
+  const lit = (m) => !!w.row(w.message({ id: "602", type: m.messageReference ? 19 : 0, ...m })).backgroundHighlight;
   assert.equal(lit({ messageReference: { message_id: "600" } }), true);
   assert.equal(lit({ messageReference: { message_id: "601" } }), false);
   assert.equal(lit({}), false);
@@ -355,8 +355,8 @@ test("find-reply: jumps to the first answer to a message", async () => {
   const w = await world("find-reply");
   const m = w.message({ id: "500" });
   assert.deepEqual(Object.keys(await w.menu(m)), []);
-  w.message({ id: "1000", messageReference: { message_id: "500" } });
-  w.message({ id: "501", messageReference: { message_id: "500" } });
+  w.message({ id: "1000", type: 19, messageReference: { message_id: "500" } });
+  w.message({ id: "501", type: 19, messageReference: { message_id: "500" } });
   await w.menu(m);
   await w.press("Jump to reply");
   assert.equal(w.D.calls.find((c) => c[0] === "jumpToMessage")[1].messageId, "501");
@@ -509,4 +509,16 @@ test("spell-with-reactions: not on an old message by accident, and it ends with 
   w.stop();
   for (let i = 0; i < 6; i++) { w.tick(1000); await w.settle(); }
   assert.equal(w.D.reacted.length, 1);
+});
+
+test("find-reply and highlight-replies: forwards and notes about pins aren't answers", async () => {
+  const others = [{ type: 0, messageReference: { type: 1, message_id: "500" } }, { type: 6, messageReference: { type: 0, message_id: "500" } }];
+  const find = await world("find-reply");
+  const m = find.message({ id: "500", author: "100" });
+  others.forEach((o, i) => find.message({ id: "60" + i, ...o }));
+  assert.deepEqual(Object.keys(await find.menu(m)), []);
+  const lit = await world("highlight-replies");
+  lit.message({ id: "500", author: "100" });
+  for (const o of others) assert.equal(lit.row(lit.message({ id: "600", ...o })).backgroundHighlight, undefined);
+  assert.ok(lit.row(lit.message({ id: "600", type: 19, messageReference: { type: 0, message_id: "500" } })).backgroundHighlight);
 });
