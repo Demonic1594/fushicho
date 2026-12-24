@@ -247,3 +247,35 @@ test("the hook that runs after all others is Fushicho's own: plugins aren't offe
   const { w } = setup();
   assert.deepEqual(Object.keys(w.fushicho.patcher).sort(), ["after", "before", "instead"]);
 });
+
+test("a patched function keeps its parameter count, which some code tells functions apart by", () => {
+  const { p } = setup();
+  const obj = { open(options) { return options; }, two(a, b) { return a + b; } };
+  p.after(obj, "open", () => {});
+  p.instead(obj, "two", (args, original) => original(args));
+  assert.equal(obj.open.length, 1);
+  assert.equal(obj.two.length, 2);
+  assert.equal(obj.two.name, "two");
+  assert.equal(obj.two(1, 2), 3);
+});
+
+test("a hook that keeps failing the same way doesn't fill the log; every failure is still counted", () => {
+  const w = createWorld().loadCore();
+  let message = "same";
+  const fail = w.run("(function (m) { throw new Error(m); })");
+  const target = { f: () => 1 };
+  w.fushicho.plugins.register({ id: "p", start(api) { api.patcher.after(target, "f", () => fail(message)); } });
+  w.boot();
+  const failures = () => w.logs().filter((t) => /after-hook from plugin p failed on f/.test(t));
+  for (let i = 0; i < 1000; i++) assert.equal(target.f(), 1);
+  assert.equal(failures().length, 4, "in full once, then at 10, 100 and 1000");
+  assert.match(failures()[3], /again \(1000 times so far\): same/);
+  assert.equal(w.fushicho.plugins.list()[0].hookErrors, 1000);
+  message = "another";
+  target.f();
+  target.f();
+  assert.equal(failures().length, 5, "another failure is logged in full, once");
+  assert.match(failures()[4], /failed on f: .*another/);
+  for (let i = 0; i < 50; i++) { message = "id " + i; target.f(); }
+  assert.ok(failures().length <= 8, "also when every message is different: " + failures().length);
+});

@@ -389,3 +389,18 @@ for (const nativeModuleLocation of ["proxy", "legacy", "turbo", "rn"]) {
     assert.ok(!methods.includes("boot.ok"));
   });
 }
+
+test("loader.log: more lines than the loader takes at once go in several calls, in order", async () => {
+  const w = createWorld().loadCore().boot();
+  w.tick(1000);
+  await w.settle();
+  w.T.bridgeCalls.length = 0;
+  for (let i = 0; i < 100; i++) w.fushicho.log.warn("line " + i + ": " + "x".repeat(1500));
+  w.tick(1000);
+  await w.settle();
+  const calls = w.T.bridgeCalls.filter((c) => c.method === "log.write").map((c) => c.args[0]);
+  assert.equal(calls.length, 3);
+  for (const text of calls) assert.ok(text.length <= 64000, "the loader drops what is over 64 000 characters: " + text.length);
+  const seen = [...calls.join("\n").matchAll(/line (\d+):/g)].map((m) => Number(m[1]));
+  assert.deepEqual(seen, Array.from({ length: 100 }, (_, i) => i), "every line once");
+});

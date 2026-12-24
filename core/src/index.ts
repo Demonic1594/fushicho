@@ -95,6 +95,8 @@ function startLogFile(bridge: { call(method: string, ...args: unknown[]): Promis
 }
 
 const LOADER_LOG_DELAY_MS = 300;
+/** The loader takes 64 000 characters per log.write and drops the rest. */
+const LOADER_LOG_MAX = 60000;
 
 /**
  * Copies the core's log lines (not debug) into the loader's log, logs/loader.log,
@@ -120,9 +122,19 @@ function startLoaderLog(bridge: { call(method: string, ...args: unknown[]): Prom
       scheduled = true;
       return;
     }
-    const lines = logLinesAfter(sent);
+    let lines = logLinesAfter(sent);
     if (!lines.length) return;
     sent = logLineCount();
+    let size = 0;
+    for (let i = 0; i < lines.length; i++) {
+      size += lines[i].length + 1;
+      if (size <= LOADER_LOG_MAX || !i) continue;
+      // The rest goes in the next call.
+      sent -= lines.length - i;
+      lines = lines.slice(0, i);
+      scheduled = true;
+      later(flush, 0);
+    }
     bridge.call("log.write", lines.join("\n")).then(undefined, function (e: unknown) {
       if (stopped) return;
       stopped = true;
