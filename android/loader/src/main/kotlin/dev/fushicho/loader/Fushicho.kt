@@ -60,7 +60,7 @@ class Fushicho(
     private val startedAt = System.currentTimeMillis()
 
     /** Starts that applied native tweaks and then died before Discord's bundle loaded (see [NativeTweakGuard]). */
-    private val nativeGuard = NativeStartGuard(CounterFile(File(home, "native-pending")))
+    private val nativeGuard = NativeStartGuard(CounterFile(File(home, "native-pending")), ExitReasons)
 
     /** What the native tweaks did at start; refreshed (not replaced) each time native.js is built. */
     @Volatile

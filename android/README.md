@@ -66,6 +66,7 @@ Everything lives in Discord's data folder, `files/fushicho/` (`home`):
 | `boot-count` | loader, bridge | Crash-loop counter (contract §5). |
 | `boot-start` | loader | The process that made the last count (`<pid> <ms>`, plus ` x<n>` for n counts), so the next start can ask Android whether it crashed (Android 11+, contract §5). |
 | `native-pending` | loader | Native tweaks' start guard: starts that died before Discord's bundle loaded (contract §7). |
+| `native-start` | loader | The process that made that count (`<pid> <ms>`), so the next start can ask Android whether it crashed (Android 11+, contract §7). |
 
 Order of work in Discord's main process (other processes are ignored):
 

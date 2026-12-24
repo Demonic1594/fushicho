@@ -787,7 +787,10 @@ The core shows each native tweak as a row in Settings with no JS effect, reading
 Start guard: `home/native-pending` counts starts that applied native tweaks and then stopped
 before Discord's bundle loaded. A start clears it when `native.js` is written, or once its process
 has kept running for 20 s (Discord's process also starts in the background, for a push
-notification or a sync job, without loading its bundle; those starts don't count). After 2 counted
+notification or a sync job, without loading its bundle; those starts don't count). Android freezes
+such a process after about 10 s and may stop it frozen, so `home/native-start` (`<pid> <ms>`) names
+the process that counted, and on Android 11+ the next one takes that count off again when Android says
+it didn't crash (the rule of section 5). After 2 counted
 starts in a row, or when this start will be a crash-loop safe-mode start (section 5), native
 tweaks are skipped for that start and each enabled one reports `error` ("skipped for this start:
 ..."), so a tweak that breaks Discord's start can still be switched off from Discord.

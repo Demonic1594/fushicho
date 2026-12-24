@@ -1,6 +1,8 @@
 package dev.fushicho.loader
 
 import dev.fushicho.loader.io.BootGuard
+import dev.fushicho.loader.io.CounterFile
+import dev.fushicho.loader.io.NativeStartGuard
 import dev.fushicho.loader.logic.LogSink
 import dev.fushicho.loader.logic.Logger
 import dev.fushicho.loader.logic.SafeModePolicy
@@ -247,5 +249,39 @@ class ExitReasonsTest {
         assertEquals("4321 1765000000123 x2", SafeModePolicy.formatStartRecord(r))
         assertEquals(r, SafeModePolicy.parseStartRecord("4321 1765000000123 x2"))
         for (bad in listOf("1 2 x", "1 2 x0", "1 2 x-1", "1 2 x2 3")) assertNull(bad, SafeModePolicy.parseStartRecord(bad))
+    }
+
+    // --- The native tweaks' start guard with a fake Android ---
+
+    private fun nativeGuard(android: FakeAndroid) = NativeStartGuard(CounterFile(File(tmp.root, "home/native-pending")), android)
+
+    @Test fun backgroundStartsStoppedByAndroidDoNotSkipTheNativeTweaks() {
+        val android = FakeAndroid()
+        repeat(5) {
+            // Started for a push notification, then frozen and stopped by Android before the 20 s are over.
+            assertNull("start $it", nativeGuard(android).begin(0))
+            android.end(3) // low memory
+        }
+    }
+
+    @Test fun startsThatCrashStillSkipTheNativeTweaks() {
+        val android = FakeAndroid()
+        assertNull(nativeGuard(android).begin(0))
+        android.end(SafeModePolicy.EXIT_CRASH)
+        assertNull(nativeGuard(android).begin(0))
+        android.end(SafeModePolicy.EXIT_CRASH_NATIVE)
+        assertTrue(nativeGuard(android).begin(0)!!.contains("stopped 2 times in a row"))
+        // The start that skipped them wasn't counted, so how it ends takes nothing off.
+        android.end(10)
+        assertTrue(nativeGuard(android).begin(0) != null)
+    }
+
+    @Test fun withoutAnAnswerTheNativeGuardKeepsCounting() {
+        val android = FakeAndroid().apply { answer = { ExitAnswer.NotYet } }
+        repeat(2) {
+            assertNull(nativeGuard(android).begin(0))
+            android.end(3)
+        }
+        assertTrue(nativeGuard(android).begin(0) != null)
     }
 }
