@@ -3,6 +3,7 @@ package dev.fushicho.manager.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -104,5 +105,26 @@ class ApkSetTest {
         assertEquals("file", FileNames.sanitize(""))
         assertEquals("a_b.apk", FileNames.sanitize("a b.apk"))
         assertEquals(120, FileNames.sanitize("x".repeat(500)).length)
+    }
+
+    /** What Play's Discord base says about its splits, as Android reads it at install time. */
+    @Test fun missingSplitsAreFoundBeforePatching() {
+        fun apk(name: String, vararg attrs: Pair<String, Any>) = TestZips.write(File(tmp.root, name),
+            mapOf("AndroidManifest.xml" to TestManifests.build(TestManifests.el("manifest", "package" to "com.discord", *attrs))))
+        val base = apk("base.apk", "isSplitRequired" to true, "requiredSplitTypes" to "base__abi,base__density")
+        val abi = apk("split_config.arm64_v8a.apk", "split" to "config.arm64_v8a", "splitTypes" to "base__abi")
+        val density = apk("split_config.xxhdpi.apk", "split" to "config.xxhdpi", "splitTypes" to "base__density")
+        val language = apk("split_config.en.apk", "split" to "config.en")
+
+        assertTrue("split APKs are missing" in RequiredSplits.problem(base, emptyList(), 28)!!)
+        assertNull(RequiredSplits.problem(base, listOf(abi, density, language), 36))
+        val noDensity = RequiredSplits.problem(base, listOf(abi, language), 33)!!
+        assertTrue(noDensity, "base__density" in noDensity && "base__abi" !in noDensity)
+        // Android 12 and older only want at least one split.
+        assertNull(RequiredSplits.problem(base, listOf(language), 32))
+        // A single APK that needs no splits, and files whose manifest can't be read here: left to Android.
+        assertNull(RequiredSplits.problem(apk("universal.apk"), emptyList(), 36))
+        assertNull(RequiredSplits.problem(TestZips.apk(File(tmp.root, "odd.apk")), emptyList(), 36))
+        assertNull(RequiredSplits.problem(base, listOf(abi, TestZips.apk(File(tmp.root, "odd_split.apk"))), 36))
     }
 }

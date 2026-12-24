@@ -22,6 +22,7 @@ import dev.fushicho.manager.core.PatchChoices
 import dev.fushicho.manager.core.PlannedApk
 import dev.fushicho.manager.core.Planned
 import dev.fushicho.manager.core.PostPatch
+import dev.fushicho.manager.core.RequiredSplits
 import dev.fushicho.manager.core.RunSteps
 import dev.fushicho.manager.core.SignerChecks
 import dev.fushicho.manager.core.SignerVerdict
@@ -241,6 +242,7 @@ class PatchJob(
             val (pkg, versionCode) = DiscordInfo.archivePackage(pm, inputs.first())
                 ?: throw UserFacingException("Android can't read the base APK. Is it a complete, unmodified Discord APK?")
             if (pkg !in Fushicho.DISCORD_PACKAGES) throw UserFacingException("These files are not Discord (package $pkg).")
+            RequiredSplits.problem(inputs.first(), inputs.drop(1), Build.VERSION.SDK_INT)?.let { throw UserFacingException(it) }
             Triple(pkg, versionCode, checkSigner(pkg, inputs, learn = false, pickedFiles = true))
         }
         val target = separate ?: pkg
