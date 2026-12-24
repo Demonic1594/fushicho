@@ -385,3 +385,87 @@ test("user-messages-pronouns: pronouns Discord has loaded, next to the time", as
   w.D.memberProfiles["1:200"] = { pronouns: "ey/em" };
   assert.equal(w.row(w.message({ author: "200" })).message.timestamp, "Today at 12:00 · ey/em");
 });
+
+test("relationship-notifier: every account has its own friends and servers", async () => {
+  const w = await world("relationship-notifier");
+  const { friends, guilds } = w.D;
+  const use = async (me) => {
+    w.D.me = me;
+    w.D.friends = me === "100" ? friends : {};
+    w.D.guilds = me === "100" ? guilds : {};
+    await w.dispatch({ type: "LOGOUT", isSwitchingAccount: true });
+    await w.dispatch({ type: "CONNECTION_OPEN" });
+    await w.pass(6000);
+  };
+  await use("100");
+  await use("300");
+  await use("100");
+  assert.deepEqual(plain(w.alerts()).map((a) => a.message), []);
+  await use("300");
+  delete friends["200"];
+  await use("100");
+  assert.equal(w.alerts().length, 1);
+  assert.match(w.alerts()[0].message, /Ada/);
+});
+
+test("relationship-notifier: groups that went while Discord was closed", async () => {
+  const seen = { friends: {}, guilds: {}, groups: { 30: "Friends", 31: "Old group" } };
+  const w = await world("relationship-notifier", { seen });
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  assert.equal(w.alerts().length, 1);
+  assert.match(w.alerts()[0].message, /Old group/);
+  assert.doesNotMatch(w.alerts()[0].message, /Friends/);
+  const off = await world("relationship-notifier", { seen, groups: false });
+  await off.dispatch({ type: "CONNECTION_OPEN" });
+  await off.pass(6000);
+  assert.equal(off.alerts().length, 0);
+});
+
+test("relationship-notifier: a server you only looked at isn't one you are removed from", async () => {
+  const w = await world("relationship-notifier");
+  w.D.guilds["5"] = { id: "5", name: "Only looked" };
+  await w.dispatch({ type: "GUILD_CREATE", guild: { id: "5" } });
+  await w.pass(6000);
+  await w.dispatch({ type: "GUILD_DELETE", guild: { id: "5" } });
+  delete w.D.guilds["5"];
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  assert.deepEqual(plain(w.alerts()).map((a) => a.title), []);
+});
+
+test("relationship-notifier: a removal is remembered at once, so closing Discord right after it changes nothing", async () => {
+  const w = await world("relationship-notifier");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  await w.find("getAPIBaseURL").del({ url: "/users/@me/relationships/200" });
+  await w.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
+  w.D.friends = {};
+  await w.pass(2000);
+  const next = await world("relationship-notifier", w.savedConfig().plugins.settings["vencord-relationship-notifier"], { setup: "__test.discord.friends = {};" });
+  await next.dispatch({ type: "CONNECTION_OPEN" });
+  await next.pass(6000);
+  assert.deepEqual(plain(next.alerts()), []);
+});
+
+test("relationship-notifier: a server that is down for a while isn't forgotten", async () => {
+  const w = await world("relationship-notifier");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  w.D.unavailable = { 1: true };
+  await w.dispatch({ type: "GUILD_DELETE", guild: { id: "1", unavailable: true } });
+  w.D.guilds = {};
+  await w.pass(6000);
+  assert.deepEqual(plain(w.savedConfig().plugins.settings["vencord-relationship-notifier"]["seen:100"].guilds), { 1: "Home" });
+});
+
+test("relationship-notifier: what version 1.0.0 remembered is taken over once", async () => {
+  const seen = { friends: { 200: "Ada", 999: "Old friend" }, guilds: { 1: "Home" } };
+  const w = await world("relationship-notifier", { seen });
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  assert.match(w.alerts()[0].message, /Old friend/);
+  const kept = w.savedConfig().plugins.settings["vencord-relationship-notifier"];
+  assert.equal(kept.seen, undefined);
+  assert.deepEqual(Object.keys(kept["seen:100"].friends), ["200"]);
+});
