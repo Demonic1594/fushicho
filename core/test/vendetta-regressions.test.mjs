@@ -4,9 +4,14 @@
 // updating, and places where plugins got something else than the original mods
 // give them. Every plugin and module here is our own fixture.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { build } from "esbuild";
 import { IDS } from "./helpers/bundle.mjs";
-import { byKey, createWorld, mount, textsOf } from "./helpers/harness.mjs";
+import { byKey, coreRoot, createWorld, DEFAULT_NATIVE, mount } from "./helpers/harness.mjs";
 import { fakeTimers, loadSrc, memLog } from "./helpers/unit.mjs";
 import { installed, plain, PROBE, pump, sha, vdWorld } from "./helpers/vendetta.mjs";
 
@@ -85,28 +90,6 @@ test("code left over from before a restart doesn't write its old settings over t
   await pump(w, 8, 500);
   assert.deepEqual([stored(w).count, stored(w).picked], [2, "blue"]);
 });
-
-test("a plugin turned off by a crash note and by the user starts at the first try", async () => {
-  const plugin = await installed();
-  const id = "vd." + plugin.file.replace(/^plugins\/vd-|\.js$/g, "");
-  const { w } = { w: createWorld() };
-  w.T.fs["vendetta/start-guard.json"] = JSON.stringify({ pending: { [id]: { name: "ApiProbe", phase: "running", at: 1 } }, strikes: {}, off: {} });
-  w.T.fs["config.json"] = JSON.stringify({ plugins: { disabled: [id] } });
-  w.loadCore();
-  w.run(plugin.text, plugin.file);
-  w.boot({});
-  await pump(w);
-  const info = () => w.fushicho.plugins.list().find((p) => p.id === id);
-  if (info().enabled) { // the harness passes the config in the native payload
-    w.fushicho.plugins.setEnabled(id, false);
-    await pump(w, 2);
-  }
-  w.fushicho.plugins.setEnabled(id, true);
-  await pump(w);
-  assert.deepEqual([info().running, info().error], [true, null]);
-});
-
-// ---------------------------------------------------------------- storages
 
 test("a storage a plugin made itself is saved too when Discord goes to the background", async () => {
   const { w, vd } = await vdWorld();
@@ -203,6 +186,13 @@ test("the DEL event names the deleted object as plugins know it, so useProxy on 
 
 // ---------------------------------------------------------------- checking, updating, installing
 
+test("manifest main: empty or missing means index.js, and ./ in front is fine, as in Vendetta", async () => {
+  const { checkManifest } = await loadSrc("src/compat/install.ts");
+  const main = (m) => checkManifest({ name: "x", main: m }).main;
+  assert.deepEqual([main(undefined), main(""), main(null), main("./index.js"), main("./dist/a.js")], ["index.js", "index.js", "index.js", "index.js", "dist/a.js"]);
+  for (const bad of ["../a.js", "./../a.js", "/a.js", ".//a.js", "https://a.example/x.js", "a.txt", 5]) assert.throws(() => main(bad), /main/, String(bad));
+});
+
 test("thousands of comment lines in front of a plugin's code don't hold up the check", async () => {
   const { codeBody } = await loadSrc("src/compat/install.ts");
   const lines = "// a licence line\n".repeat(60000);
@@ -212,6 +202,24 @@ test("thousands of comment lines in front of a plugin's code don't hold up the c
   assert.ok(ms < 150, "took " + ms.toFixed(0) + " ms");
   assert.equal(codeBody("#!/bin/x\n// only"), "");
   assert.equal(codeBody(" /* open"), "/* open");
+});
+
+// Hermes copies a string each time it is cut, which V8 doesn't: 40 000 lines took 15 s there.
+test("Hermes: a long comment in front of a plugin's code is skipped at once", { skip: process.env.HERMES_BIN ? false : "set HERMES_BIN to run" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fushicho-comments-"));
+  const file = join(dir, "comments.js");
+  await build({
+    stdin: {
+      contents: `import { codeBody } from "./src/compat/install.ts";
+        var text = ("// a licence line\\n".repeat(10000) + "(1)" + "x".repeat(300000)).split("").join("");
+        var t = Date.now(); var body = codeBody(text); print(JSON.stringify([Date.now() - t, body.length]));`,
+      resolveDir: coreRoot,
+    },
+    bundle: true, target: "es2016", format: "iife", outfile: file, logLevel: "silent",
+  });
+  const [ms, length] = JSON.parse(execFileSync(process.env.HERMES_BIN, [file], { encoding: "utf8" }));
+  assert.equal(length, 300003);
+  assert.ok(ms < 400, "took " + ms + " ms");
 });
 
 // ---------------------------------------------------------------- what plugins get

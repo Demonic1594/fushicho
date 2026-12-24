@@ -130,11 +130,13 @@ export function checkManifest(raw: unknown): VdManifest {
       }
     }
   }
-  if (m.main !== undefined) {
-    if (typeof m.main !== "string" || !/^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\.js$/.test(m.main) || m.main.length > 200) {
+  // Empty means index.js, as in Vendetta.
+  if (m.main !== undefined && m.main !== null && m.main !== "") {
+    const main = typeof m.main === "string" ? m.main.replace(/^\.\//, "") : "";
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\.js$/.test(main) || main.length > 200) {
       fail("manifest.json: main must be a .js file inside the plugin's folder.");
     }
-    out.main = m.main;
+    out.main = main;
   }
   if (m.hash !== undefined && m.hash !== null && m.hash !== "") {
     if (typeof m.hash !== "string" || !/^[0-9a-fA-F]{64}$/.test(m.hash)) fail("manifest.json: hash must be a SHA-256 in hex.");
@@ -186,21 +188,35 @@ export function makeFetchText(fetchFn?: any): FetchText {
 
 /** The bundle as it goes into the wrapper: a BOM, a #! line, leading whitespace and comments removed (it follows `return `). */
 export function codeBody(code: string): string {
-  let s = code.replace(/^\uFEFF/, "").replace(/^#![^\n]*/, "");
+  const n = code.length;
+  let i = code.charCodeAt(0) === 0xfeff ? 1 : 0;
+  if (code.charAt(i) === "#" && code.charAt(i + 1) === "!") {
+    i = code.indexOf("\n", i);
+    if (i === -1) return "";
+  }
   // Leading comments go too: after `return `, a line comment would end the statement.
+  // By position: cutting the string at each comment copies all of it every time in Hermes.
   for (;;) {
-    const t = s.replace(/^\s+/, "");
-    if (t.indexOf("//") === 0) {
-      const nl = t.search(/[\n\r\u2028\u2029]/);
-      s = nl === -1 ? "" : t.slice(nl);
-    } else if (t.indexOf("/*") === 0) {
-      const end = t.indexOf("*/", 2);
-      if (end === -1) return t; // unterminated: the compile check reports it
-      s = t.slice(end + 2);
+    while (i < n && isSpace(code.charCodeAt(i))) i++;
+    const next = code.charAt(i) === "/" ? code.charAt(i + 1) : "";
+    if (next === "/") {
+      while (i < n && !isLineEnd(code.charCodeAt(i))) i++;
+    } else if (next === "*") {
+      const end = code.indexOf("*/", i + 2);
+      if (end === -1) return code.slice(i); // unterminated: the compile check reports it
+      i = end + 2;
     } else {
-      return t;
+      return code.slice(i);
     }
   }
+}
+
+function isSpace(c: number): boolean {
+  return c === 32 || (c >= 9 && c <= 13) || (c >= 160 && /\s/.test(String.fromCharCode(c)));
+}
+
+function isLineEnd(c: number): boolean {
+  return c === 10 || c === 13 || c === 0x2028 || c === 0x2029;
 }
 
 /** True when this engine's Function() parses a body on its own, as the language requires (V8 does; Discord's Hermes is unverified). */
