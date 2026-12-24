@@ -11,7 +11,7 @@ import { createCommon } from "./common";
 import { createBunny } from "./bunny";
 import { createEager, vdFilters } from "./eager";
 import {
-  checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, PLUGIN_ID_PREFIX, STORAGE_DIR, versionOf,
+  checkMeta, FILE_PREFIX, fetchCandidate, makeFetchText, normalizeSource, PLUGIN_ID_PREFIX, slugFor, STORAGE_DIR, versionOf,
   type Candidate, type FetchText, type VdMeta,
 } from "./install";
 import { createGuard, currentRun, sharedGuard, type PluginRun, type RunHealth } from "./guard";
@@ -20,7 +20,7 @@ import { createPluginRequests } from "./requests";
 import { createVdScreens } from "./screens";
 import { createStartGuard } from "./startGuard";
 import {
-  awaitSyncWrapper, createProxy, fileBackend, loadStorage, makeUseProxy, safeName, wrapSync,
+  awaitSyncWrapper, createProxy, fileBackend, loadStorage, makeUseProxy, noteDeleted, safeName, wrapSync,
   type Backend, type FileIo, type StoredProxy,
 } from "./storage";
 import { getDebugInfo, installLoaderGlobals, makeIdentity, makeLoaderConfig, makeReadOnlyMap, makeSettings, readSysColors } from "./shared";
@@ -159,6 +159,11 @@ export function createCompat(deps: CompatDeps) {
     },
   };
 
+  function deleteFile(path: string): Promise<unknown> {
+    noteDeleted(io, path);
+    return bridge.call("fs.delete", path);
+  }
+
   // Forced module loading (eager.ts) happens only while a Vendetta plugin is
   // starting or running and the user's switch is on: never at boot, never for
   // Fushicho's own plugins and tweaks.
@@ -286,20 +291,50 @@ export function createCompat(deps: CompatDeps) {
     common: commonParts.common,
   });
 
+  // Every storage of a plugin's with a change not saved yet (flushAll).
+  const unsavedStorages = new Set<StoredProxy>();
+
+  /**
+   * The file of the MMKV store `name`. In Vendetta a plugin's storage is the
+   * store named after its id (its URL), and plugins that copy settings between
+   * phones read and write it that way: here that is the plugin's storage file.
+   */
+  function storeFile(name: unknown): string {
+    if (typeof name === "string" && name.charAt(name.length - 1) === "/") {
+      try {
+        if (normalizeSource(name) === name) return STORAGE_DIR + slugFor(name) + ".json";
+      } catch (_) {
+        /* not a plugin's URL */
+      }
+    }
+    return "vendetta/mmkv/" + safeName(name) + ".json";
+  }
+  function mmkvBackend(name: string): Backend {
+    const backend = fileBackend(io, storeFile(name), log);
+    return {
+      get: function () {
+        // A running plugin's changes may still wait to be saved.
+        const d = bySource(name);
+        return d && d.storage && !d.removed ? d.storage.flush().then(backend.get) : backend.get();
+      },
+      set: backend.set,
+    };
+  }
+
   const useProxy = makeUseProxy(commonParts.React);
   const storageApi = Object.freeze({
     createProxy: function (target?: any) { return createProxy(target, log); },
     useProxy: useProxy,
     createStorage: function (backend: Backend) {
       if (!backend || typeof backend.get !== "function" || typeof backend.set !== "function") return Promise.reject(new TypeError("createStorage needs a backend with get() and set()"));
-      return loadStorage(backend, log).then(function (s) { return s.proxy; });
+      return loadStorage(backend, log, unsavedStorages).then(function (s) { return s.proxy; });
     },
     wrapSync: wrapSync,
     awaitSyncWrapper: awaitSyncWrapper,
-    createMMKVBackend: function (name: string) { return fileBackend(io, "vendetta/mmkv/" + safeName(name) + ".json", log); },
+    createMMKVBackend: mmkvBackend,
     purgeStorage: function (name: string) {
       if (!bridge.available) return Promise.resolve();
-      return bridge.call("fs.delete", "vendetta/mmkv/" + safeName(name) + ".json").then(function () {});
+      return deleteFile(storeFile(name)).then(function () {});
     },
     createFileBackend: function (path: string) { return fileBackend(io, "vendetta/files/" + safeName(path), log); },
   });
@@ -666,20 +701,13 @@ export function createCompat(deps: CompatDeps) {
 
   // Saves wait for a quiet moment (storage.ts), up to seconds for a big
   // storage; when Discord goes to the background (it may be closed from
-  // there) every pending save and the module cache are written at once.
+  // there) or is about to reload, every pending save (also of storages plugins
+  // made themselves) and the module cache are written at once.
   // Listened for from the first Vendetta plugin start on, never at boot.
   let appStateHooked = false;
   function flushAll(): void {
-    defs.forEach(function (d) {
-      const s = d.storage;
-      if (s && !d.removed) {
-        try {
-          s.flush();
-        } catch (e) {
-          log.warn("vendetta: saving " + d.meta.manifest.name + "'s storage failed:", e);
-        }
-      }
-    });
+    // A copy: saving takes a storage out of the set (or puts it back when it fails).
+    Array.from(unsavedStorages).forEach(function (s) { s.flush(); });
     try {
       eager.flushCache();
     } catch (_) {
@@ -721,7 +749,7 @@ export function createCompat(deps: CompatDeps) {
       pluginChanged(d);
     });
     const p = runPlugin(d, api, run, function () { return stopped; }).then(undefined, function (e: unknown) {
-      active.delete(id);
+      if (d.run === run) active.delete(id);
       throw e;
     });
     starting.add(p);
@@ -733,13 +761,18 @@ export function createCompat(deps: CompatDeps) {
   function runPlugin(d: Defined, api: any, run: PluginRun, isStopped: () => boolean): Promise<void> {
     const id = d.meta.id;
     const name = d.meta.manifest.name;
+    // Its storage from an earlier start: saved, then closed, so code left over
+    // from that start can't write what it still holds over the new start's.
+    const old = d.storage;
+    d.storage = null;
+    const oldSaved = old ? old.flush().then(function () { old.close(); }) : Promise.resolve();
     return Promise.all([
       eager.ready(),
-      loadStorage(fileBackend(io, STORAGE_DIR + d.meta.slug + ".json", log), log),
+      oldSaved.then(function () { return loadStorage(fileBackend(io, STORAGE_DIR + d.meta.slug + ".json", log), log, unsavedStorages); }),
       startGuard.load(),
     ]).then(function (results) {
-      d.storage = results[1];
       if (isStopped()) return undefined;
+      d.storage = results[1];
       const blamed = startGuard.blamed(id);
       if (blamed) {
         later(function () { turnOff(id, blamed); }, 0);
@@ -759,9 +792,12 @@ export function createCompat(deps: CompatDeps) {
       turn = mine.then(undefined, function () {});
       return mine.then(function (box) { return box ? box.loaded : undefined; });
     }).then(undefined, function (e: unknown) {
-      startGuard.end(id);
       run.setFailed(describe(e));
-      callUnload(d, false);
+      // Not when it was turned off and on meanwhile: the plugin is the new start's now.
+      if (d.run === run) {
+        startGuard.end(id);
+        callUnload(d, false);
+      }
       throw e;
     });
   }
