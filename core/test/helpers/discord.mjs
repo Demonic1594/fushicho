@@ -17,7 +17,7 @@ const SETUP = `
   __test.discord = {
     calls: [], sent: [], edited: [], local: [], deleted: [], dispatched: [], uploads: [], inserted: [], copied: null, typing: [],
     me: "100",
-    users: { "100": { id: "100", username: "me", globalName: "Me" }, "200": { id: "200", username: "ada", globalName: "Ada" }, "300": { id: "300", username: "bob", globalName: null, bot: true } },
+    users: { "100": { id: "100", username: "me", globalName: "Me" }, "200": { id: "200", username: "ada", globalName: "Ada" }, "300": { id: "300", username: "bob", globalName: null, bot: true, discriminator: "1234" } },
     channels: {
       "10": { id: "10", type: 0, guild_id: "1", name: "general", topic: "Talk" },
       "11": { id: "11", type: 0, guild_id: "1", name: "off-topic", nsfw_: true },
@@ -54,6 +54,8 @@ export const DISCORD_MODULES = [
       deleteMessage: function (channelId, id, local) { D.deleted.push([channelId, id, local]); return Promise.resolve({}); },
       sendBotMessage: function (channelId, content) { D.local.push({ channelId: channelId, content: content }); },
       startEditMessage: record("startEditMessage"),
+      fetchMessages: record("fetchMessages"),
+      getSendMessageOptionsForReply: function (reply) { return reply ? { messageReference: { channel_id: reply.channel.id, message_id: reply.message.id } } : {}; },
       jumpToMessage: record("jumpToMessage"),
     };` },
   { id: 5002, code: `${STATE}
@@ -88,10 +90,12 @@ export const DISCORD_MODULES = [
       if (data.rowType !== 1) return { rowType: data.rowType, text: data.text };
       var m = data.message;
       var text = data.renderContentOnly ? "" : m.content;
+      // Seen on Discord 357.17: a message grouped under the one above (noTime) has no time and no picture,
+      // a system row like "joined the server" (type 7) no name and no time. "edited" is a word or "".
       var ref = m.messageReference && D.messages[m.messageReference.message_id];
       return { rowType: 1, message: {
-        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: m.noTime ? undefined : "Today at 12:00", edited: m.editedTimestamp ? "edited" : "",
-        content: m.nodes || (text ? [{ type: "text", content: text }] : []), embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; return o; }), reactions: (m.reactions || []).slice(), messageSnapshots: m.messageSnapshots && m.messageSnapshots.map(function (s) { return { message: { content: s.message.nodes || [{ type: "text", content: s.message.content }], attachments: (s.message.attachments || []).slice(), embeds: (s.message.embeds || []).slice() } }; }), avatarURL: "https://cdn.discordapp.com/avatars/1/a_b.webp?size=40", state: "SENT",
+        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.type === 7 ? undefined : m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: m.noTime || m.type === 7 ? undefined : "Today at 12:00", edited: m.editedTimestamp ? "edited" : "",
+        content: m.nodes || (text ? [{ type: "text", content: text }] : []), embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; if (a.flags & 8) { o.isSpoiler = true; o.spoiler = "SPOILER"; } return o; }), reactions: (m.reactions || []).slice(), messageSnapshots: m.messageSnapshots && m.messageSnapshots.map(function (s) { return { message: { content: s.message.nodes || [{ type: "text", content: s.message.content }], attachments: (s.message.attachments || []).slice(), embeds: (s.message.embeds || []).slice() } }; }), avatarURL: m.noTime ? undefined : "https://cdn.discordapp.com/avatars/1/a_b.webp?size=40", state: "SENT",
       } };
     };
     exports.default = RowManager;
@@ -103,9 +107,10 @@ export const DISCORD_MODULES = [
     P.get = function (id) { return this._array.filter(function (m) { return m.id === id; })[0]; };
     P.has = function (id) { return !!this.get(id); };
     P.update = function (id, fn) { return new ChannelMessages(this.channelId, this._array.map(function (m) { return m.id === id ? fn(m) : m; })); };
+    P.remove = function (id) { return new ChannelMessages(this.channelId, this._array.filter(function (m) { return m.id !== id; })); };
     ChannelMessages.get = function (c) { return new ChannelMessages(c, Object.keys(D.messages).map(function (k) { return D.messages[k]; }).filter(function (m) { return m.channel_id === c; })); };
     ChannelMessages.getOrCreate = ChannelMessages.get;
-    ChannelMessages.commit = function (l) { D.commits = (D.commits || 0) + 1; l._array.forEach(function (m) { D.messages[m.id] = m; }); };
+    ChannelMessages.commit = function (l) { D.commits = (D.commits || 0) + 1; Object.keys(D.messages).forEach(function (k) { if (D.messages[k].channel_id === l.channelId && !l.has(k)) delete D.messages[k]; }); l._array.forEach(function (m) { D.messages[m.id] = m; }); };
     module.exports = ChannelMessages;` },
   // What an open chat does on every change of its messages, as in Discord 357.17: each row is built, but
   // only those whose message is new, gone or different from the one drawn before go to the phone's list.
@@ -147,13 +152,16 @@ export const DISCORD_MODULES = [
   { id: 5024, code: `${STATE} module.exports = { startTyping: function (c) { D.typing.push(c); }, stopTyping: function () {} };` },
   { id: 5025, code: `${STATE} module.exports = { createPendingReply: record("createPendingReply"), deletePendingReply: record("deletePendingReply") };` },
   { id: 5026, code: `${STATE}
-    function CloudUpload(file) { this.filename = file.filename; this.mimeType = file.mimeType; this.item = file; this.spoiler = false; }
-    CloudUpload.prototype.upload = function () { D.uploads.push(this.filename); return Promise.resolve(); };
+    // "spoiler" is what makes a file a spoiler (is_spoiler in the request); its name decides nothing.
+    function CloudUpload(file) { this.filename = file.filename; this.mimeType = file.mimeType; this.item = file; if (!file.old) this.spoiler = false; }
+    CloudUpload.prototype.upload = function () { D.uploads.push(this.filename); D.uploaded = { filename: this.filename, spoiler: this.spoiler }; return Promise.resolve(); };
     module.exports = { CloudUpload: CloudUpload };` },
   { id: 5027, code: `${STATE} module.exports = { setString: function (s) { D.copied = s; }, getString: function () { return Promise.resolve(D.copied || ""); } };` },
   { id: 5028, code: `${STATE}
     function verb(name) { return function (o) { D.calls.push(["http." + name, o]); var r = D.http && D.http(name, o); return r instanceof Error ? Promise.reject(r) : Promise.resolve(r || { ok: true, status: 200, body: {} }); }; }
-    module.exports = { getAPIBaseURL: function () { return "https://discord.com/api/v9"; }, get: verb("get"), post: verb("post"), put: verb("put"), patch: verb("patch"), del: verb("del") };` },
+    module.exports = { getAPIBaseURL: function () { return "https://discord.com/api/v9"; }, get: verb("get"), post: verb("post"), put: verb("put"), patch: verb("patch"), del: verb("del") };
+    // Discord's own code calls these, never the ones above.
+    module.exports.HTTP = { get: verb("get"), post: verb("post"), put: verb("put"), patch: verb("patch"), del: verb("del") };` },
   { id: 5029, code: `${STATE} module.exports = { getBestActiveInputForChannelId: function (c) { return { insertText: function (t) { D.inserted.push([c, t]); } }; } };` },
   { id: 5030, code: `${STATE} module.exports = { transitionToGuild: record("transitionToGuild"), transitionToChannel: record("transitionToChannel") };` },
   { id: 5031, code: `${STATE} module.exports = { selectVoiceChannel: record("selectVoiceChannel"), selectChannel: record("selectChannel") };` },
@@ -163,6 +171,8 @@ export const DISCORD_MODULES = [
   { id: 5035, code: store("SlowmodeStore", `P.getSlowmodeCooldownGuess = function () { return D.cooldown || 0; }; P.isChannelOnCooldown = function () { return (D.cooldown || 0) > 0; };`) },
   { id: 5036, code: store("GuildAvailabilityStore", `P.isUnavailable = function (id) { return !!(D.unavailable || {})[id]; };`) },
   { id: 5037, code: `${STATE} module.exports = { toggleShowAllChannels: record("toggleShowAllChannels") };` },
+  { id: 5043, code: store("PendingReplyStore", `P.getPendingReply = function (c) { return (D.replies || {})[c]; };`) },
+  { id: 5042, code: `module.exports = { createBotMessage: function (o) { return { id: "-1", type: 0, flags: 64, channel_id: o.channelId, content: o.content, embeds: o.embeds || [], attachments: [], author: { id: "1", username: "Clyde", bot: true }, state: "SENT" }; } };` },
   { id: 5038, code: store("UserGuildSettingsStore", `P.isOptInEnabled = function () { return true; };`) },
 ];
 const requires = (without = []) => DISCORD_MODULES.map((m) => m.id).filter((id) => !without.includes(id)).map((id) => `require(${id});`).join("");
@@ -186,6 +196,8 @@ const CHAT_VIEW = `
     },
     event: function (a) {
       var m = a.message;
+      // A new message takes the place of one whose id is its nonce, as when your own was sent.
+      if (a.type === "MESSAGE_CREATE" && m.nonce && D.messages[m.nonce]) delete D.messages[m.nonce];
       if (a.type === "MESSAGE_CREATE" || a.type === "MESSAGE_UPDATE") D.messages[m.id] = Object.assign({}, D.messages[m.id] || { type: 0, flags: 0, embeds: [], attachments: [], reactions: [], mentions: [] }, m);
       else if (a.type === "MESSAGE_DELETE") delete D.messages[a.id];
       else if (a.type === "MESSAGE_DELETE_BULK") a.ids.forEach(function (id) { delete D.messages[id]; });
@@ -258,6 +270,10 @@ export async function discordWorld(o = {}) {
   /** The chat row Discord would draw for a message. */
   w.row = (m, extra = {}) => new D.RowManager().generate({ rowType: 1, message: m.id ? m : w.message(m), ...extra });
   w.rowText = (m) => textOf(w.row(m).message.content);
+  /** What Discord itself asks its API for. */
+  w.request = (verb, request) => w.find("getAPIBaseURL").HTTP[verb](request);
+  /** Lets an open chat draw what is due. */
+  w.draw = async () => { for (let i = 0; i < 4; i++) { w.tick(100); await w.settle(); } };
   w.dispatch = (action) => { D.flux.dispatch(action); return w.settle(); };
   /** Runs a slash command; `args` by option name. Resolves to what was sent or shown. */
   w.command = async (name, args = {}, channelId = "10") => {

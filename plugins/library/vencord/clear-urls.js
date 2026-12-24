@@ -4,7 +4,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-clear-urls",
   name: "Clear URLs",
   description: "Removes tracking from links you send.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "ClearURLs", by: ["adryd", "thororen"], differs: "The original downloads the ClearURLs rule list at each start. This one has a short list of its own that you can add to, and it cleans edits too." },
   settings: {
@@ -39,11 +39,29 @@ typeof fushicho === "object" && fushicho.plugins.register({
       if (kept.length === all.length) return url;
       return url.slice(0, start) + (kept.length ? "?" + kept.join("&") : "") + url.slice(end);
     }
+    // Whether a sign such as ** before a link is still open there. An _ within a word is none.
+    function isOpen(sign, before) {
+      const parts = before.replace(/https?:\S+/g, " ").split(/(\*+|_+|~~|\|\|)/);
+      let open = false;
+      for (let i = 1; i < parts.length; i += 2) {
+        if (parts[i] === sign && !(sign.charAt(0) === "_" && /\w$/.test(parts[i - 1]) && /^\w/.test(parts[i + 1]))) open = !open;
+      }
+      return open;
+    }
+    // What ends the sentence isn't part of the link, nor a sign that closes there. Any other sign is.
+    function linkEnd(link, before) {
+      let end = link.length;
+      for (;;) {
+        while (")]}.,;:!'\"".indexOf(link.charAt(end - 1)) !== -1) end--;
+        const sign = /(?:\*+|_+|~~|\|\|)$/.exec(link.slice(Math.max(0, end - 8), end));
+        if (!sign || !isOpen(sign[0], before)) return end;
+        end -= sign[0].length;
+      }
+    }
     function cleanText(message) {
       if (message.content.indexOf("?") === -1) return;
-      message.content = d.outsideCode(message.content, (text) => text.replace(/https?:\/\/[^\s<>]+/g, (link) => {
-        let end = link.length; // what ends the sentence isn't part of the link
-        while (")]}.,;:!'\"*_~|".indexOf(link.charAt(end - 1)) !== -1) end--;
+      message.content = d.outsideCode(message.content, (text) => text.replace(/https?:\/\/[^\s<>]+/g, (link, at) => {
+        const end = linkEnd(link, text.slice(0, at));
         return clean(link.slice(0, end)) + link.slice(end);
       }));
     }

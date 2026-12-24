@@ -163,3 +163,12 @@ test("saving the setting that is there already draws nothing", async () => {
   await draw(w);
   assert.equal(w.chat.changes.length, 1);
 });
+
+test("a store that throws when it is told to look again costs a line in the log: an error in a timer would close Discord", async () => {
+  const w = await open({ plugin(api) { api.discord.replace("store:ChannelStore", "getChannel", (args, original) => original(...args)); } });
+  w.run(`fushicho.metro.findByStoreName("ChannelStore").emitChange = function () { throw new Error("moved"); };`);
+  w.api.settings.set("mark", "?");
+  w.tick(200);
+  w.tick(10);
+  assert.ok(w.hasLog(/telling Discord about a change failed/));
+});

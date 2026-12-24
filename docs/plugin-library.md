@@ -94,6 +94,7 @@ the plugin logs a warning and does nothing.
 | Chat rows | function named `RowManager`, `prototype.generate` | Unbound, nexpid's and fres621's plugins |
 | Row fields: `tagText`, `backgroundHighlight`, `roleColors`, `usernameColor`, `messageSnapshots` | on the row `generate` returns | Unbound |
 | Message menu | `openLazy` + `hideActionSheet`, key ending in `MessageLongPressActionSheet`; or the file `modules/messages/native/long_press/LongPressMessageActionSheet.tsx` | the first in most mobile mods, the second in Unbound |
+| Covered uploads | `spoiler` on the upload decides, not a name with `SPOILER_`; in a message, `flags & 8` of the attachment | Discord 357.17 |
 | Uploads | `CloudUpload.prototype.upload` | Unbound, Vencord. The fallback `reactNativeCompressAndExtractData` was in none of the sources read. |
 | Slash commands | export `getBuiltInCommands` | Unbound, Kettu, Revenge |
 | Events | `_interceptors` + `dispatch` + `subscribe` | Kettu, Revenge, Valenced |
@@ -104,6 +105,9 @@ the plugin logs a warning and does nothing.
 | Profile status | `CustomStatusSetting` | Unbound |
 | Activity pictures | `fetchAssetIds` + `getAssetIds` | Unbound, Vencord |
 | Reactions | `addReaction` + `removeReaction` | Unbound, Vencord |
-| Discord's API | `getAPIBaseURL` + `get` + `post` | Unbound |
+| Discord's API | `getAPIBaseURL` + `get` + `post`; Discord itself calls the copies in that module's `HTTP` | Unbound; the copies in Discord 357.17 |
+| Loading a channel again | `fetchMessages({ channelId, limit })` next to `sendMessage` | Vencord |
+| Answering with a command | `PendingReplyStore`, `getSendMessageOptionsForReply` next to `sendMessage`, the event `DELETE_PENDING_REPLY` | Vencord |
+| A message made on the phone | `createBotMessage`, `receiveMessage` | Vencord; many Vendetta plugins |
 | Friend requests and spam | the files `modules/people/hooks/useFriendRequestCounts.tsx`, `modules/message_request/hooks/useMessageRequestsCount.tsx`, `modules/messages/isSpam.tsx`, `modules/messages/validateJumpWithAlert.tsx` | Unbound |
 | Stores | by name, such as `RelationshipStore` | all of them; `SlowmodeStore` in Unbound only; `GuildMemberCountStore` and `ActiveJoinedThreadsStore` in Vencord only, which is a desktop mod |

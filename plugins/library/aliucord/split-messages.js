@@ -4,7 +4,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-split-messages",
   name: "Split messages",
   description: "Sends a text that is too long for one message as several.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "SplitMessages", by: ["rushii"], differs: "Cuts at the end of a line or word instead of in the middle. A text that needs more messages than you allow isn't sent at all instead of being cut off." },
   settings: {
@@ -48,6 +48,6 @@ typeof fushicho === "object" && fushicho.plugins.register({
       if (parts.length <= api.settings.get("max")) return parts;
       api.ui.toast("That would be " + parts.length + " messages; you allow " + api.settings.get("max"));
       return false;
-    });
+    }, 1); // after the plugins that change the text
   },
 });

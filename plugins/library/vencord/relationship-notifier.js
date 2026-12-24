@@ -2,7 +2,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-relationship-notifier",
   name: "Relationship notifier",
   description: "Tells you when a friend removes you, or you are removed from a server or group.",
-  version: "1.0.1",
+  version: "1.0.2",
+  api: 2,
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "RelationshipNotifier", by: ["nick"], differs: "Friend requests taken back while Discord was closed aren't noticed." },
   settings: {
@@ -17,7 +18,6 @@ typeof fushicho === "object" && fushicho.plugins.register({
   },
   start(api) {
     const d = api.discord;
-    const HTTP = ["getAPIBaseURL", "get", "post"];
     const GROUP = 3;
     const mine = new Set(); // what the user removed themself, as "friends:id"
     const nameOf = (user) => (user ? d.nameOf(user) + (user.username && user.username !== d.nameOf(user) ? " (" + user.username + ")" : "") : "Someone");
@@ -36,7 +36,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
 
     // Discord tells of a removal the same way whoever did it, so watch what this phone asks for.
     function note(request) {
-      const url = String((request && request.url) || request).split("?")[0];
+      const url = String(request.url).split("?")[0];
       const m = /\/users\/@me\/(relationships|guilds)\/(\d+)$/.exec(url) || /\/(channels)\/(\d+)$/.exec(url) || /\/(guilds)\/(\d+)\/delete$/.exec(url);
       if (!m) return;
       const kind = { guilds: "servers", channels: "groups" }[m[1]];
@@ -45,8 +45,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
         d.later(60000, () => mine.delete(k + ":" + m[2]));
       });
     }
-    d.hold(HTTP, "del", (args) => note(args[0]));
-    d.hold(HTTP, "post", (args) => note(args[0]));
+    d.onRequest(["del", "post"], note);
 
     d.intercept(["RELATIONSHIP_REMOVE", "GUILD_DELETE", "CHANNEL_DELETE"], (event) => {
       if (event.type === "RELATIONSHIP_REMOVE") {

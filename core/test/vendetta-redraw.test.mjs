@@ -262,6 +262,7 @@ test("a storage change right after a start doesn't hold the start's redraw back"
   w.context.__vd.plugin.storage.mark = "1"; // an answer that came now
   await draw(w, 3);
   assert.deepEqual(texts(w.chat), all("1"));
+});
 
 test("a plugin that counts rows in its settings from its own patch doesn't make the chat draw for ever", async () => {
   let built = 0;

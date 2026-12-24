@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-show-me-your-name",
   name: "Show me your name",
   description: "Shows people's usernames next to their nicknames in the chat.",
-  version: "1.0.1",
+  version: "1.0.2",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "ShowMeYourName", by: ["Rini", "TheKodeToad", "rae"] },
   settings: {
@@ -36,7 +36,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
       return mode === "nick-user" ? nick + " (" + name + ")" : name + " (" + nick + ")";
     }
     d.onRow((row, message) => {
-      row.username = nameFor(message.author, row.username, message.channel_id);
+      if (row.username) row.username = nameFor(message.author, row.username, message.channel_id);
       const answered = api.settings.get("inReplies") && row.referencedMessage && row.referencedMessage.message;
       const user = answered && answered.authorId && d.user(answered.authorId);
       if (user) answered.username = nameFor(user, answered.username, message.channel_id);
