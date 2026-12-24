@@ -538,3 +538,11 @@ test("clean-channel-names: apostrophes, currency and Japanese repeat marks are p
   assert.equal(name("under-5\u20AC"), "under 5\u20AC");
   assert.equal(name("\u300Crules\u300D\u2502info"), "rules info");
 });
+
+test("keyword-notify: whole words also in other alphabets", async () => {
+  const hits = async (keywords, content) => { const w = await world("keyword-notify", { keywords, whole: true }); await incoming(w, { content }); return w.toasts().length; };
+  assert.equal(await hits("\u043A\u043E\u0442", "\u043A\u043E\u0442\u043B\u0435\u0442\u0430"), 0);
+  assert.equal(await hits("\u043A\u043E\u0442", "\u041A\u043E\u0442!"), 1);
+  assert.equal(await hits("\u03BD\u03B1\u03B9", "\u03BD\u03B1\u03B9;"), 1);
+  assert.equal(await hits("\u732B", "\u732B\u304C\u597D\u304D"), 1, "no spaces between words there");
+});

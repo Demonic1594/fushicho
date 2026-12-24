@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-keyword-notify",
   name: "Keyword notify",
   description: "Tells you when someone writes one of your words, and keeps a list.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Keyword Notify", by: ["camila314", "x3rt", "benjas333", "adrian"], differs: "A short note and the list of /keywords, instead of an entry among your notifications. The channel you have open doesn't count." },
   settings: {
@@ -18,7 +18,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
   start(api) {
     const d = api.discord;
     const MOST = 50;
-    const LETTER = "\\w\\u00c0-\\u024f";
+    // Latin, Greek, Cyrillic, Armenian, Hebrew, Arabic, Indian and Georgian letters; the languages after them put no spaces between words.
+    const LETTER = "\\w\\u00c0-\\u024f\\u0386\\u0388-\\u0588\\u05d0-\\u05f2\\u0620-\\u065f\\u066e-\\u06d3\\u0900-\\u0963\\u0966-\\u0dff\\u10a0-\\u10fa\\u1e00-\\u1fff";
     let read = null;
     let patterns = [];
     // One pattern per line of the settings, made again when they change.
