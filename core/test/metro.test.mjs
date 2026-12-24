@@ -418,3 +418,20 @@ test("onEach sees a module that loads while it goes through the ones already the
   `);
   assert.deepEqual([...w.T.hits], [9151, 9152], "each once, and none after the cancel");
 });
+
+test("waitFor looks again after a search that found nothing, except in the same run of code", async () => {
+  const w = booted();
+  w.run(`
+    __test.reads = 0;
+    __d(function (g, r, d, a, m) { m.exports = { get gotLater() { __test.reads++; return __test.value; } }; }, 9161, []);
+    __r(9161);
+    __test.reads = 0; __test.hits = 0;
+    __test.wait = function () { fushicho.metro.waitFor(fushicho.metro.filters.byProps("gotLater"), function () { __test.hits++; }); };
+    for (var i = 0; i < 50; i++) __test.wait(); // as many plugins starting together
+  `);
+  assert.equal(w.T.reads, 1, "one search for all of them");
+  await w.settle();
+  w.T.value = 1; // the export gets its value after its module ran, and nothing else loads
+  w.T.wait();
+  assert.equal(w.T.hits, 1);
+});

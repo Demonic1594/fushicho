@@ -644,3 +644,17 @@ test("after a start in safe mode the pages say plugins aren't loaded, not that t
   row = byKey(openPage(unreadable, "plugins").tree, "skipped", "TableRow");
   assert.match(row.props.subLabel, /Restart Discord to try again/);
 });
+
+test("the title a plugin gives its settings page is shown, unless it is the plugin's name", () => {
+  const w = createWorld().loadCore();
+  const items = [{ type: "info", text: "x" }];
+  // Reading a setting first must not make the plugin's id its title.
+  w.fushicho.plugins.register({ id: "a", name: "Plugin A", settings: { title: "Fancy options", items }, start(api) { api.settings.get("k"); } });
+  w.fushicho.plugins.register({ id: "b", name: "Plugin B", settings: { items }, start(api) { api.settings.get("k"); } });
+  w.fushicho.plugins.register({ id: "c", name: "Plugin C", settings: { title: "Plugin C", items }, start() {} });
+  w.boot();
+  const count = (page, text) => labelsOf(openPage(w, page).tree).filter((t) => t === text).length;
+  assert.equal(count("plugin:a", "Fancy options"), 1);
+  assert.equal(count("plugin:b", "b"), 0);
+  assert.equal(count("plugin:c", "Plugin C"), 1, "not twice");
+});
