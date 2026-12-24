@@ -7,8 +7,10 @@ import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.logic.BridgeProtocol
+import dev.fushicho.loader.logic.JsonValues
 import dev.fushicho.loader.logic.LogSink
 import dev.fushicho.loader.logic.Logger
+import dev.fushicho.loader.logic.RecoveryLogic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,6 +49,10 @@ class BridgeTest {
         home = tmp.newFolder("home")
         outside = tmp.newFile("secret.txt").apply { writeText("secret") }
         boot = BootGuard(File(home, "boot-count"))
+        bridge = bridgeOver(ConfigStore(File(home, "config.json")))
+    }
+
+    private fun bridgeOver(store: ConfigStore): BridgeMethods {
         val host = object : AppHost {
             override fun versionName() = "300.0 - Stable"
             override fun versionCode() = 300000L
@@ -62,7 +68,7 @@ class BridgeTest {
                 return "ReactHost.reload"
             }
         }
-        bridge = BridgeMethods(HomeFs(home), ConfigStore(File(home, "config.json")), boot, host, onCall = { heard++ })
+        return BridgeMethods(HomeFs(home), store, boot, host, onCall = { heard++ })
     }
 
     /** Sends a request map the way React Native hands it over (numbers as Double). */
@@ -313,5 +319,60 @@ class BridgeTest {
         val big = "x".repeat(HomeFs.MAX_FILE_BYTES + 1)
         assertTrue(error("fs.write", "big.txt", big).contains("larger"))
         assertFalse(File(home, "big.txt").exists())
+    }
+
+    // --- Changes the recovery makes while a core runs ---
+
+    private fun stored() = JsonValues.parseObject(File(home, "config.json").readText())
+
+    @Test fun aRunningCoreCannotUndoARecoveryChangeBeforeTheReload() {
+        val store = ConfigStore(File(home, "config.json"))
+        val methods = bridgeOver(store)
+        val coreCopy = store.load() // what the running core holds: safe mode off
+        store.change { RecoveryLogic.withSafeMode(it, true) }
+        store.change { RecoveryLogic.withAllPluginsOff(it) }
+        // Before the reload runs, a plugin saves a setting: the core writes its whole copy back.
+        coreCopy["custom"] = "new"
+        methods.invoke("config.set", listOf(coreCopy))
+        assertEquals("safe mode asked for by the user is lost", true, stored()["safeMode"])
+        assertEquals(true, (stored()["plugins"] as Map<*, *>)["turnOffAll"])
+        assertEquals("the core's own change is kept", "new", stored()["custom"])
+        // The reload hands the stored config to a new core, which may change it again.
+        val fresh = store.loadForNewCore()
+        assertEquals(true, fresh["safeMode"])
+        methods.invoke("config.set", listOf(fresh + ("safeMode" to false)))
+        assertEquals(false, stored()["safeMode"])
+    }
+
+    @Test fun aRecoveryChangeWithoutAReloadIsNotHeld() {
+        val store = ConfigStore(File(home, "config.json"))
+        store.change { RecoveryLogic.withSafeMode(it, true) }
+        store.release() // no reload follows
+        bridgeOver(store).invoke("config.set", listOf(mapOf("safeMode" to false)))
+        assertEquals("the user turned it off in Discord", false, stored()["safeMode"])
+    }
+
+    @Test fun theLastRecoveryChangeCounts() {
+        val store = ConfigStore(File(home, "config.json"))
+        store.change { RecoveryLogic.withSafeMode(it, true) }
+        store.change { RecoveryLogic.withSafeMode(it, false) }
+        assertEquals(false, stored()["safeMode"])
+        store.save(mapOf("safeMode" to true))
+        assertEquals(false, stored()["safeMode"])
+    }
+
+    @Test fun aRecoveryChangeThatCouldNotBeSavedIsNotHeld() {
+        var fail = true
+        val file = File(home, "config.json").apply { writeText("""{"safeMode": false}""") }
+        val store = ConfigStore(file) { if (fail) throw java.io.IOException("EIO") else it.readText() }
+        try {
+            store.change { RecoveryLogic.withSafeMode(it, true) }
+            org.junit.Assert.fail("the file can't be read, so it must not be written")
+        } catch (_: ConfigStore.UnreadableException) {
+        }
+        fail = false
+        store.load()
+        store.save(mapOf("custom" to 1))
+        assertEquals(false, stored()["safeMode"])
     }
 }

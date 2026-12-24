@@ -29,6 +29,12 @@ object RestartPlan {
     /** `RunningAppProcessInfo.IMPORTANCE_VISIBLE`: at or below it, the app has a visible window. */
     const val IMPORTANCE_VISIBLE = 200
 
+    /**
+     * `RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE`: only a service runs in the foreground
+     * (Discord during a call), without a visible window, although the number is below [IMPORTANCE_VISIBLE].
+     */
+    const val IMPORTANCE_FOREGROUND_SERVICE = 125
+
     /** How long a close-only restart waits, so the bridge reply and the core's toast get out first. */
     const val CLOSE_DELAY_MS = 1500L
 
@@ -70,7 +76,7 @@ object RestartPlan {
     fun obstacle(importance: Int?, hasLauncher: Boolean): String? = when {
         !hasLauncher -> "Discord has no launcher activity"
         // Unknown importance: try, as before.
-        importance != null && importance > IMPORTANCE_VISIBLE -> "Discord is not in the foreground (importance $importance)"
+        importance != null && (importance > IMPORTANCE_VISIBLE || importance == IMPORTANCE_FOREGROUND_SERVICE) -> "Discord is not in the foreground (importance $importance)"
         else -> null
     }
 

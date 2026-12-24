@@ -55,4 +55,11 @@ class RestartPlanTest {
         assertThrows(IllegalArgumentException::class.java) { RestartPlan.options(listOf(mapOf("ifCannotReopen" to true))) }
         assertThrows(IllegalArgumentException::class.java) { RestartPlan.options(listOf(1, 2)) }
     }
+
+    @Test fun aCallInTheBackgroundIsNotTheForeground() {
+        // Discord keeps a foreground service during a call; Android still blocks starting activities then.
+        val service = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        assertEquals(Action.Refuse("Discord is not in the foreground (importance $service)"), RestartPlan.decide(service, true, IfCannotReopen.FAIL))
+        assertEquals(Action.CloseOnly("Discord is not in the foreground (importance $service)"), RestartPlan.decide(service, true, IfCannotReopen.CLOSE))
+    }
 }

@@ -174,4 +174,23 @@ class FastCoreTest {
         assertFalse(FastCore.wanted(skipped))
         assertFalse(FastCore.wanted(emptyList()))
     }
+
+    @Test fun thePlainCoreInTheSameProcessDoesNotConfirmTheBytecode() {
+        val a = apk("assets/fushicho.98.hbc" to hbc(98))
+        val f = files(a)
+        assertTrue(f.choose(98) != null) // the core never answers, so the user reloads into safe mode
+        f.notUsed()
+        f.confirm() // the first call of the plain core
+        assertNull("the try that failed still counts", files(a).choose(98))
+    }
+
+    @Test fun withoutTheBridgeThePlainCoreRunsAndNothingCountsAsAFailure() {
+        val a = apk("assets/fushicho.98.hbc" to hbc(98))
+        repeat(4) {
+            val f = files(a)
+            assertNull(f.choose(98, canConfirm = false)) // no call from the core can arrive
+            assertEquals("the loader can't hear from the core in this Discord; the plain core is used", f.result.note)
+        }
+        assertTrue(files(a).choose(98) != null)
+    }
 }

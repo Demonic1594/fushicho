@@ -74,31 +74,33 @@ object JsonValues {
     }
 
     /** Plain value to an org.json value (JSONObject/JSONArray/primitive/JSONObject.NULL). */
-    fun fromPlain(value: Any?): Any = fromPlain(value, 0)
+    fun fromPlain(value: Any?): Any = fromPlain(toPlain(value), 0)
 
     private fun fromPlain(value: Any?, depth: Int): Any {
         if (depth > MAX_DEPTH) throw InvalidValueException("value is nested too deeply")
-        return when (val plain = if (depth == 0) toPlain(value) else value) {
+        return when (value) {
             null -> JSONObject.NULL
-            is String, is Boolean, is Int -> plain
-            is Double -> plain
+            is String, is Boolean, is Int, is Double -> value
             is Map<*, *> -> {
                 val obj = JSONObject()
-                for ((k, v) in plain) obj.put(k as String, fromPlain(v, depth + 1))
+                for ((k, v) in value) obj.put(k as String, fromPlain(v, depth + 1))
                 obj
             }
             is List<*> -> {
                 val arr = JSONArray()
-                for (v in plain) arr.put(fromPlain(v, depth + 1))
+                for (v in value) arr.put(fromPlain(v, depth + 1))
                 arr
             }
-            else -> throw InvalidValueException("unsupported value type: ${plain.javaClass.name}")
+            else -> throw InvalidValueException("unsupported value type: ${value.javaClass.name}")
         }
     }
 
-    /** Serializes a plain map as a JSON object text. */
-    fun stringify(map: Map<String, Any?>, indent: Int = 0): String {
-        val obj = fromPlain(map) as JSONObject
+    /**
+     * Serializes a plain map as a JSON object text.
+     * @param wrapped how many levels [map] adds around values that are within [MAX_DEPTH] themselves.
+     */
+    fun stringify(map: Map<String, Any?>, indent: Int = 0, wrapped: Int = 0): String {
+        val obj = fromPlain(toPlain(map, -wrapped), -wrapped) as JSONObject
         return if (indent > 0) obj.toString(indent) else obj.toString()
     }
 

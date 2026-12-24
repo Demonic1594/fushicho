@@ -85,9 +85,11 @@ Bytecode runs only on the exact version it was made for, so the loader never gue
   the core's first bridge call clears it (`bridge.info` or its first log lines, as soon as the
   bridge can be reached, seconds before `boot.ok`), so closing Discord early isn't a failure. After a try that never got that far the next start runs the plain core,
   and after 2 in a row every start does, until Fushicho or Discord's bytecode version changes or
-  the tweak is switched off and on. A crash after that first call counts for the boot guard
+  the tweak is switched off and on. Without the bridge no call can arrive, so the plain core runs. A crash after that first call counts for the boot guard
   (section 5), whose safe mode runs the plain core.
 - Safe mode and the dev core always run plain JavaScript.
+- When React Native can't load `home/fushicho.hbc`, the plain core runs in the same start. When no
+  core could be loaded, the plugins are skipped.
 
 In safe mode (`config.safeMode` true, reason `"user"`; crash-loop safe mode, or an unreadable `config.json`, from section 5) the
 loader runs `native.js` and the **packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
@@ -241,7 +243,7 @@ Two levels, chosen by what changed:
   closes. Android only lets an app start an activity while it is in the foreground (background
   activity launch rules, stricter from Android 14), and a separate restart process can't be added
   to a patched Discord, so the loader relaunches only when Discord's importance is visible or
-  better. Otherwise `ifCannotReopen` decides: `"fail"` leaves Discord running (the core then
+  better (a call's foreground service alone doesn't count). Otherwise `ifCannotReopen` decides: `"fail"` leaves Discord running (the core then
   reloads, for JavaScript-only changes, with a toast saying so), `"close"` ends the process after
   1.5 s and the core's toast asks the user to open Discord again. Each step is logged with the
   prefix `Restart:`; the reload's with `Reload:` (loader) and `reload:` (core).
@@ -273,7 +275,8 @@ Starts are not counted when the bridge or the core isn't present, because no `bo
 could arrive then.
 
 How the last counted start ended (Android 11 and newer). When the loader counts a start it also
-writes `home/boot-start` (`<pid> <ms>`). The next process, the first time it reads the count
+writes `home/boot-start` (`<pid> <ms>`, then ` x<n>` when this
+process made n of the counts: a reload before `boot.ok` counts too). The next process, the first time it reads the count
 (at its start, or when Discord's bundle loads if Android can't be asked that early), asks Android
 how that process ended (`ActivityManager.getHistoricalProcessExitReasons` for that pid, this app's
 own processes only) and removes the file:
@@ -282,7 +285,7 @@ own processes only) and removes the file:
   crash signal such as SIGSEGV or SIGABRT, or `System.exit` with a status other than 0): it
   counts, as before;
 - anything else (the user closed Discord, Android stopped it in the background, it was updated):
-  it is taken off the count (`count - 1`), so closing Discord before it finishes starting never
+  what it counted is taken off again, so closing Discord before it finishes starting never
   leads to crash-loop safe mode;
 - no answer (Android 10 or older, no record for that pid, `REASON_UNKNOWN`, a record older than
   the start, or the call failed): it counts, as before.
@@ -304,7 +307,9 @@ uses the safe mode above; every step logs one `Recovery:` line in `loader.log`.
   `ShortcutManager.addDynamicShortcuts`, so it never replaces Discord's own shortcuts. Its
   intent targets Discord's launcher activity with the action `dev.fushicho.action.SAFE_MODE`.
   The launcher activity's `onCreate` (hooked on `Activity`) and `onNewIntent` see that action,
-  replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. If this
+  replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. A screen
+  that Android creates again (from saved state, or from the recent apps) gets its old intent once
+  more; that is not a new request. If this
   process already injected Fushicho without safe mode, or in crash-loop safe mode (whose core
   holds a copy of the config without the flag and would write it back), Discord reloads (React
   Native's reload, or a restart when that isn't found); otherwise the start that is loading
@@ -784,7 +789,10 @@ The core shows each native tweak as a row in Settings with no JS effect, reading
 Start guard: `home/native-pending` counts starts that applied native tweaks and then stopped
 before Discord's bundle loaded. A start clears it when `native.js` is written, or once its process
 has kept running for 20 s (Discord's process also starts in the background, for a push
-notification or a sync job, without loading its bundle; those starts don't count). After 2 counted
+notification or a sync job, without loading its bundle; those starts don't count). Android freezes
+such a process after about 10 s and may stop it frozen, so `home/native-start` (`<pid> <ms>`) names
+the process that counted, and on Android 11+ the next one takes that count off again when Android says
+it didn't crash (the rule of section 5). After 2 counted
 starts in a row, or when this start will be a crash-loop safe-mode start (section 5), native
 tweaks are skipped for that start and each enabled one reports `error` ("skipped for this start:
 ..."), so a tweak that breaks Discord's start can still be switched off from Discord.

@@ -21,7 +21,7 @@ object CoreExtractor {
             }
             if (entry.size >= 0 && entry.crc >= 0 && isSame(target, entry.size, entry.crc)) return true
             val bytes = zip.getInputStream(entry).use { it.readBytes() }
-            AtomicFiles.write(target, bytes)
+            AtomicFiles.write(target, bytes, sync = false)
             Logger.i("Extracted ${target.name} (${bytes.size} bytes)")
             return true
         }
@@ -31,7 +31,7 @@ object CoreExtractor {
     fun fromStream(open: () -> InputStream?, target: File): Boolean {
         val bytes = open()?.use { it.readBytes() } ?: return false
         if (isSame(target, bytes.size.toLong(), crc(bytes))) return true
-        AtomicFiles.write(target, bytes)
+        AtomicFiles.write(target, bytes, sync = false)
         Logger.i("Extracted the core from a resource stream (${bytes.size} bytes)")
         return true
     }
