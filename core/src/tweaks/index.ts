@@ -300,7 +300,8 @@ export function createTweaks(deps: TweaksDeps): TweaksInternals {
     const targets = def.targets || [];
     const isFound = function (n: string) { return found.indexOf(n) !== -1; };
     const isMissing = function (n: string) { return missing.indexOf(n) !== -1; };
-    const pending = targets.filter(function (t) { return !isFound(t.name) && !isMissing(t.name); });
+    // An optional target may never come: it is no reason to say "waiting".
+    const pending = targets.filter(function (t) { return !t.optional && !isFound(t.name) && !isMissing(t.name); });
     if (pending.length && !report.deadlinePassed) return { state: "waiting", found: found, missing: missing, note: report.note };
     const required = targets.filter(function (t) { return t.required; });
     const counted = targets.filter(function (t) { return !t.optional; });

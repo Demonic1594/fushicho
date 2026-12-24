@@ -20,7 +20,7 @@ on Android 17; the core runs inside Discord (its start notice shows).
   have a similar plugin, both are there. Each was also run inside the real code
   of Discord 357.17, on a PC without a server or a screen; not all of them on a
   phone yet.
-- **Discord check** (Settings > Fushicho > Logs): which of the 56 Discord parts
+- **Discord check** (Settings > Fushicho > Logs): which of the 61 Discord parts
   that plugins use are there in your Discord version, which changed, and what to
   open for the ones Discord loads later. A plugin's page says what that plugin
   needs and what is missing, and Share diagnostics includes all of it, so one
@@ -359,6 +359,17 @@ on Android 17; the core runs inside Discord (its start notice shows).
   name the functions they came from.
 
 ### Fixed
+
+**From a phone's diagnostics**
+
+- At every start, Discord's own start-up report failed with "Cannot read property
+  'startsWith' of undefined": Fushicho's mark in its timing log had no text.
+- Share diagnostics says which React, React Native, Hermes and Android the phone
+  runs. All of them were always "unknown".
+- A tweak whose needed parts are all there says "Active" at once, not "Waiting for
+  Discord…" for half a minute because of an optional part.
+- The Discord check says when Discord really loads the send button (send a message
+  once) and the spam check (tap a reply to jump to its message once).
 
 **Plugins**
 

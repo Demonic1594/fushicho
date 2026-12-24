@@ -99,8 +99,9 @@ export function createStartupTimings(src: TimingSources): TweakDef {
         filter: hinted({ only: "object", needs: "markAndLog" }, function (e) { return typeof e.mark === "function" && typeof e.markAndLog === "function"; }),
       }], function (m: any) {
         // A mark in Discord's own timing log (its debug log export), to show where Fushicho sits.
+        // mark(emoji, log): Discord's start-up report reads every mark's text and throws on one without.
         try {
-          m.mark("Fushicho core loaded");
+          m.mark("🔥", "Fushicho core loaded");
         } catch (e) {
           ctx.log.info("startupTimings: Discord's AppStartPerformance.mark failed:", e);
         }

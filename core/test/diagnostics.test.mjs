@@ -138,6 +138,18 @@ test("Logs page: Copy diagnostics puts the scrubbed text on the clipboard", asyn
   assert.equal((w.T.shared || []).length, 0);
 });
 
+test("Share diagnostics says which React, React Native, Hermes and Android this phone runs", async () => {
+  const w = bootWith();
+  await w.settle();
+  w.run(`globalThis.HermesInternal = { getRuntimeProperties: function () { return { "OSS Release Version": "for RN 0.79.2", "Bytecode Version": 98 }; } };
+    var RN = __r(${IDS.reactNative}); RN.Platform.constants = { Release: "17" }; RN.Platform.Version = 37; __test.React.version = "19.0.0";`);
+  const before = w.fushicho.metro.moduleCount;
+  press(logsTree(w), "diag-copy");
+  await w.settle(10);
+  assert.match(w.T.clipboard, /\nReact 19\.0\.0, React Native 0\.79\.2, Hermes for RN 0\.79\.2 \(bytecode 98\)\nAndroid 17 \(SDK 37\)\n/);
+  assert.equal(w.fushicho.metro.moduleCount, before, "looking loads nothing");
+});
+
 test("Logs page: Share diagnostics uses Android's share sheet, and copies when there is none", async () => {
   const w = bootWith();
   await w.settle();

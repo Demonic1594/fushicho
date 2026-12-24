@@ -51,6 +51,9 @@ test("before Discord loaded its modules every part is 'not seen', with a hint wh
   const early = (key) => key.startsWith("store:") || key === "props:Image,View"; // React Native itself is there first
   assert.ok(list.every((p) => p.state === "not seen" || early(p.key)), JSON.stringify(list.filter((p) => p.state !== "not seen").map((p) => p.key)));
   assert.match(list.find((p) => /LongPressMessageActionSheet/.test(p.key)).hint, /hold/i);
+  // Discord 357.17 loads these two when they are first needed, not with a channel.
+  assert.match(list.find((p) => /ChatInputSendUtils/.test(p.key)).hint, /send a message/i);
+  assert.match(list.find((p) => /isSpam/.test(p.key)).hint, /tap a reply/i);
 });
 
 test("the list has every Discord part that api.discord and the library's plugins use", async () => {

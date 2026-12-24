@@ -521,9 +521,9 @@ function main(): void {
     return readLoader.then(function (loaderLog) {
       let d: any = {};
       try {
-        d = (compat.api as any).debug.getDebugInfo() || {};
-      } catch (_) {
-        d = {};
+        d = compat.api.shared.debug.getDebugInfo() || {};
+      } catch (e) {
+        log.warn("diagnostics: reading the versions failed:", e);
       }
       const sub = function (o: any, k: string): any { return o && typeof o === "object" ? o[k] : undefined; };
       let summary = "";

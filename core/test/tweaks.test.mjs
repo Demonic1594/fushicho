@@ -44,7 +44,9 @@ const DISCORD = {
       " unsubscribe: function (t, f) { subs[t] = (subs[t] || []).filter(function (x) { return x !== f; }); }," +
       " count: function (t) { return (subs[t] || []).length; } };",
   },
-  appStart: { id: 308, code: "module.exports = { mark: function (l) { (__test.marks || (__test.marks = [])).push(l); }, markAndLog: function () {} };" },
+  // As in Discord 357.17: mark(emoji, log, delta), and a report that reads every entry's text.
+  appStart: { id: 308, code: "var logs = []; module.exports = { logs: logs, mark: function (emoji, log, delta) { logs.push({ emoji: emoji, prefix: '', log: log, delta: delta }); }, markAndLog: function () {}," +
+    " report: function () { return logs.filter(function (e) { return e.log.startsWith('Require '); }).length; } };" },
   liveCrash: { id: 309, code: "exports.submitLiveCrashReport = function () { __test.liveCrash = 1; };" },
 };
 
@@ -450,6 +452,14 @@ test("sentryOff: liveCrashReport stays optional", () => {
   assert.deepEqual([...s.missing], ["liveCrashReport"]);
 });
 
+test("a tweak that only waits for an optional part is active, not waiting", () => {
+  const w = createWorld().loadCore().boot(bundleWith(["initSentry", "sentryUtils", "navigation"]));
+  const s = tweak(w, "sentryOff");
+  assert.deepEqual([s.state, s.stateText], ["active", "Active"]);
+  const early = createWorld().loadCore().boot(bundleWith(["initSentry", "sentryUtils"]));
+  assert.equal(tweak(early, "sentryOff").state, "waiting", "a part it needs is still missing");
+});
+
 // ------------------------------------------------------------ crashLog
 test("crashLog: logs Discord's crash-screen error once, with the component stack; logs modules that fail to load", () => {
   const w = present();
@@ -579,7 +589,9 @@ test("crashRecover: when Discord can't reopen by itself, it reloads instead and 
 // ------------------------------------------------------------ startupTimings
 test("startupTimings: one line with the phases in order and Fushicho's own cost", () => {
   const w = createWorld({ native: nativeWith({ startedAt: Date.now() - 500 }) }).loadCore().boot(bundleWith(ALL));
-  assert.ok(w.T.marks && w.T.marks[0] === "Fushicho core loaded", "a mark in Discord's own timing log");
+  const own = w.run("__r(308)");
+  assert.deepEqual([...own.logs].map((e) => typeof e.emoji + " " + e.log), ["string Fushicho core loaded"], "a mark in Discord's own timing log");
+  assert.equal(own.report(), 0, "Discord's report reads the text of every mark: one without text makes it throw at every start");
   w.run("__r(307).dispatch({ type: 'CONNECTION_OPEN' })");
   const lines = w.logs(1).filter((t) => /\] startupTimings: /.test(t));
   assert.equal(lines.length, 1);

@@ -48,6 +48,7 @@ export interface PluginParts { found: string[]; waiting: string[]; missing: stri
 const HOLD = "Hold a message to open its menu once.";
 const FRIENDS = "Open your friends list once.";
 const CALL = "Open a voice channel or a call once.";
+const JUMP = "Tap a reply to jump to its message once.";
 
 function part(key: string, does: string, methods?: string[], hint?: string, at?: string): Part {
   return { key: key, does: does, methods: methods, hint: hint, at: at };
@@ -64,7 +65,7 @@ export const PARTS: Part[] = [
   part("props:createPendingReply", "Replying", undefined, "Reply to a message once."),
   part("props:CloudUpload", "Uploading files", ["upload"], "Send a picture once.", "CloudUpload.prototype"),
   part("props:getBestActiveInputForChannelId", "The text box", undefined, "Open a channel once."),
-  part("path:modules/chat_input/native/accessories/ChatInputSendUtils.tsx", "The send button", ["chatInputHandleSendText"], "Open a channel once."),
+  part("path:modules/chat_input/native/accessories/ChatInputSendUtils.tsx", "The send button", ["chatInputHandleSendText"], "Send a message once."),
   part("props:getMaxMessageLength", "The length limit of messages"),
   part("props:getBuiltInCommands", "Slash commands", undefined, "Type / in a channel once."),
   part("props:openLazy,hideActionSheet", "Menus"),
@@ -86,8 +87,8 @@ export const PARTS: Part[] = [
   part("props:createFriendInvite", "Friend invites", ["getAllFriendInvites", "revokeFriendInvites"], FRIENDS),
   part("props:CustomStatusSetting", "Your custom status"),
   part("props:fetchAssetIds,getAssetIds", "Pictures in your activity"),
-  part("path:modules/messages/isSpam.tsx", "Hiding likely spam", ["isSpam", "isSpammer"], "Open a channel once."),
-  part("path:modules/messages/validateJumpWithAlert.tsx", "Jumping to messages of blocked people", ["default"], "Tap a reply to jump to its message once."),
+  part("path:modules/messages/isSpam.tsx", "Hiding likely spam", ["isSpam", "isSpammer"], JUMP),
+  part("path:modules/messages/validateJumpWithAlert.tsx", "Jumping to messages of blocked people", ["default"], JUMP),
   part("path:modules/people/hooks/useFriendRequestCounts.tsx", "The number of friend requests", ["getIncomingFriendRequestCount", "useIncomingFriendRequestCount"], FRIENDS),
   part("path:modules/message_request/hooks/useMessageRequestsCount.tsx", "The number of message requests", ["useMessageRequestsCount"], "Open your messages once."),
   part("path:modules/suspicious_downloads/SuspiciousDownloadUtils.tsx", "Warnings about downloads", ["isSuspiciousDownload"], "Tap a file in a chat once."),
