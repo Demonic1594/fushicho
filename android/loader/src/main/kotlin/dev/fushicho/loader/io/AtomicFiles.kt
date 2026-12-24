@@ -8,7 +8,13 @@ import java.nio.file.StandardCopyOption
 
 /** Crash-safe file writes: write a temp file in the same folder, fsync, then rename over the target. */
 object AtomicFiles {
-    fun write(target: File, bytes: ByteArray) {
+    /**
+     * @param sync waits until the bytes are on the disk, so the file also survives the phone losing
+     *   power. Without it the file is as safe when Discord's process dies, which is enough for files
+     *   that every start writes again or checks (counters, native.js, the extracted core): each
+     *   sync holds up Discord's start.
+     */
+    fun write(target: File, bytes: ByteArray, sync: Boolean = true) {
         val dir = target.absoluteFile.parentFile ?: throw IOException("no parent folder for $target")
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("cannot create folder $dir")
         if (target.isDirectory) throw IOException("${target.name} is a folder")
@@ -19,7 +25,7 @@ object AtomicFiles {
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
                 out.flush()
-                out.fd.sync()
+                if (sync) out.fd.sync()
             }
             try {
                 // rename(2): atomic and replaces an existing target on Linux/Android.
@@ -32,5 +38,5 @@ object AtomicFiles {
         }
     }
 
-    fun writeText(target: File, text: String) = write(target, text.toByteArray(Charsets.UTF_8))
+    fun writeText(target: File, text: String, sync: Boolean = true) = write(target, text.toByteArray(Charsets.UTF_8), sync)
 }

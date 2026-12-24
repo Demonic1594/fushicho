@@ -125,7 +125,7 @@ class BootGuard(
 
     private fun writeCount(count: Int) {
         try {
-            AtomicFiles.writeText(counterFile, count.toString())
+            AtomicFiles.writeText(counterFile, count.toString(), sync = false)
         } catch (t: Throwable) {
             Logger.w("Could not write ${counterFile.name}; crash-loop protection may not work", t)
         }
@@ -140,7 +140,7 @@ class BootGuard(
     private fun writeRecord() {
         val pid = exits.myPid() ?: return
         try {
-            AtomicFiles.writeText(startFile, SafeModePolicy.formatStartRecord(SafeModePolicy.StartRecord(pid, exits.now(), own)))
+            AtomicFiles.writeText(startFile, SafeModePolicy.formatStartRecord(SafeModePolicy.StartRecord(pid, exits.now(), own)), sync = false)
         } catch (t: Throwable) {
             Logger.w("Could not write ${startFile.name}", t)
         }

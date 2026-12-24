@@ -252,7 +252,7 @@ class Fushicho(
             startedAt = startedAt,
             syscolors = SystemColorsReader.get(),
         )
-        AtomicFiles.writeText(nativeFile, payload)
+        AtomicFiles.writeText(nativeFile, payload, sync = false)
 
         val pluginNames = if (corePath == null || decision.safeMode) emptyList() else pluginsDir.list()?.filter { File(pluginsDir, it).isFile }.orEmpty()
         return ScriptPlan.build(nativeFile.absolutePath, corePath, pluginsDir.absolutePath, pluginNames, decision.safeMode, chosenCore.takeIf { it != corePath })

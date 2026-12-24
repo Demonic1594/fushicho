@@ -71,7 +71,7 @@ class NativeStartGuard(
     private fun writeRecord() {
         val pid = exits.myPid() ?: return
         try {
-            AtomicFiles.writeText(startFile, SafeModePolicy.formatStartRecord(SafeModePolicy.StartRecord(pid, exits.now())))
+            AtomicFiles.writeText(startFile, SafeModePolicy.formatStartRecord(SafeModePolicy.StartRecord(pid, exits.now())), sync = false)
         } catch (t: Throwable) {
             Logger.w("Could not write ${startFile.name}", t)
         }

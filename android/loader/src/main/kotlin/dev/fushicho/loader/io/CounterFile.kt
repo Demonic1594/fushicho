@@ -17,7 +17,7 @@ class CounterFile(val file: File) {
     @Synchronized
     fun write(count: Int) {
         try {
-            AtomicFiles.writeText(file, count.toString())
+            AtomicFiles.writeText(file, count.toString(), sync = false)
         } catch (t: Throwable) {
             Logger.w("Could not write ${file.name}", t)
         }
