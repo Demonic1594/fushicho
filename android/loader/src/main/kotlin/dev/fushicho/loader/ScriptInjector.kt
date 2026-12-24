@@ -13,7 +13,11 @@ import dev.fushicho.loader.logic.ScriptPlan
  * own BundleUpdaterManager.reload) makes a new React instance, which is injected the same way:
  * native.js is written again and the boot guard counts it as a new start.
  */
-class ScriptInjector(private val prepare: () -> List<ScriptPlan.Script>) {
+class ScriptInjector(
+    /** Called when the precompiled core couldn't be loaded, before the plain one runs. */
+    private val onFallback: () -> Unit = {},
+    private val prepare: () -> List<ScriptPlan.Script>,
+) {
     companion object {
         /** Bridgeless architecture: the JNI entry points. Their names are fixed by JNI registration. */
         const val REACT_INSTANCE = "com.facebook.react.runtime.ReactInstance"
@@ -110,13 +114,6 @@ class ScriptInjector(private val prepare: () -> List<ScriptPlan.Script>) {
             Logger.e("Preparing scripts failed; Discord loads without Fushicho", t)
             return
         }
-        for (script in scripts) {
-            try {
-                Logger.i("Running ${script.kind.name.lowercase()} script ${script.path}")
-                load(script.path)
-            } catch (t: Throwable) {
-                Logger.e("Script ${script.path} failed", t)
-            }
-        }
+        ScriptPlan.run(scripts, onFallback, load)
     }
 }

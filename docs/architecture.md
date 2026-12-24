@@ -88,6 +88,8 @@ Bytecode runs only on the exact version it was made for, so the loader never gue
   the tweak is switched off and on. Without the bridge no call can arrive, so the plain core runs. A crash after that first call counts for the boot guard
   (section 5), whose safe mode runs the plain core.
 - Safe mode and the dev core always run plain JavaScript.
+- When React Native can't load `home/fushicho.hbc`, the plain core runs in the same start. When no
+  core could be loaded, the plugins are skipped.
 
 In safe mode (`config.safeMode` true, reason `"user"`; crash-loop safe mode, or an unreadable `config.json`, from section 5) the
 loader runs `native.js` and the **packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks

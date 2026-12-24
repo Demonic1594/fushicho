@@ -100,7 +100,7 @@ class Fushicho(
         step("bridge") {
             bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host, onCall = fastCore::confirm))
         }
-        step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
+        step("script injector") { ScriptInjector(::precompiledFailed, ::prepareScripts).install(classLoader) }
         step("bundle info") { DiscordBundle.install(classLoader) }
         step("network probe") { NetworkProbe.install(classLoader) }
         step("recovery") { recovery.install() }
@@ -255,7 +255,7 @@ class Fushicho(
         AtomicFiles.writeText(nativeFile, payload)
 
         val pluginNames = if (corePath == null || decision.safeMode) emptyList() else pluginsDir.list()?.filter { File(pluginsDir, it).isFile }.orEmpty()
-        return ScriptPlan.build(nativeFile.absolutePath, corePath, pluginsDir.absolutePath, pluginNames, decision.safeMode)
+        return ScriptPlan.build(nativeFile.absolutePath, corePath, pluginsDir.absolutePath, pluginNames, decision.safeMode, chosenCore.takeIf { it != corePath })
     }
 
     /**
@@ -276,6 +276,12 @@ class Fushicho(
         val path = fastCore.choose(DiscordBundle.bytecodeVersion(), canConfirm = bridgeInstalled)
         FastCore.result = fastCore.result
         return path
+    }
+
+    /** React Native couldn't load the precompiled core; the plain one runs in this start. */
+    private fun precompiledFailed() {
+        fastCore.notUsed()
+        FastCore.result = TweakResult(note = "the precompiled core could not be loaded; the plain core is used")
     }
 
     /** `home/dev/fushicho.js` when devCore is on and the file exists, else null. */
