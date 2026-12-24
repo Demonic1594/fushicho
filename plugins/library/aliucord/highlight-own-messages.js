@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-highlight-own-messages",
   name: "Highlight own messages",
   description: "Gives your own messages a background or a text colour.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "HighlightOwnMessages", by: ["Cloudburst"], differs: "Without moving your messages to the right side." },
   settings: {
@@ -20,6 +20,6 @@ typeof fushicho === "object" && fushicho.plugins.register({
       const background = color("background");
       if (background) d.highlight(whole, background, background.slice(0, 7));
       if (color("text")) row.textColor = d.color(color("text"));
-    });
+    }, true); // first: colours that mean something stay on top
   },
 });

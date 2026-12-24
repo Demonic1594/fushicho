@@ -3,7 +3,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-translate",
   name: "Translate in place",
   description: "Replaces a message with its translation, and /translate translates your own text.",
-  version: "1.0.1",
+  version: "1.0.2",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "Translate", by: ["Ty"] },
   settings: {
@@ -41,8 +41,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
       if (!t) return;
       if (message.content !== t.of) return void shown.delete(message.id); // edited since
       row.content = [];
-      d.addText(row, t.text + " (translated: " + t.from + " → " + t.to + ")");
-    });
+      d.addText(row, t.text);
+      d.addLabel(row, "translated: " + t.from + " → " + t.to);
+    }, true); // first: other plugins add to the text
     d.addCommand({
       name: "translate", description: "Translate a text",
       options: [
