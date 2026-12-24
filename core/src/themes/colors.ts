@@ -289,3 +289,46 @@ export function buildColors(theme: Theme, base: Base, definitions: Definitions, 
   }
   return { colors: colors, count: Object.keys(colors).length, total: names.length, problem: "" };
 }
+
+// ---------------------------------------------------------------- Android's side
+
+const SUFFIX: Record<Base, string> = { dark: "ash", darker: "dark", midnight: "onyx", light: "light" };
+
+/**
+ * The same colours for what Discord draws natively, such as messages: by the
+ * names of Android's colour resources. A see-through colour has a resource per
+ * name and theme (BORDER_SUBTLE is border_subtle_dark); a solid one only has
+ * the raw colour's (neutral_86), which several names share: it gets the colour
+ * that most of them have.
+ */
+export function nativeColors(theme: Theme, colors: Record<string, Hex>, base: Base, definitions: Definitions): { names: Record<string, Hex>; raw: Record<string, Hex> } {
+  const names: Record<string, Hex> = {};
+  const raw: Record<string, Hex> = {};
+  const own = function (from: any, name: string): any { return Object.prototype.hasOwnProperty.call(from, name) ? from[name] : undefined; };
+  const votes: Record<string, Record<string, number>> = Object.create(null);
+  Object.keys(definitions).forEach(function (name) {
+    const d = definitions[name][base];
+    if (!d) return;
+    const c: Hex | undefined = own(colors, name);
+    if (d.opacity !== undefined && d.opacity < 1) {
+      if (c) names[name.toLowerCase() + "_" + SUFFIX[base]] = c;
+      return;
+    }
+    const of = votes[d.raw] || (votes[d.raw] = Object.create(null));
+    of[c || ""] = (of[c || ""] || 0) + 1; // "" is Discord's own
+  });
+  const side = base === "light" ? theme.light : theme.dark;
+  if (side) {
+    Object.keys(side.raw).forEach(function (name) {
+      const c = side.raw[name];
+      if (c.charAt(0) === "#" && !votes[name]) raw[name.toLowerCase()] = c;
+    });
+  }
+  Object.keys(votes).forEach(function (name) {
+    const of = votes[name];
+    let best = "";
+    Object.keys(of).forEach(function (c) { if (c && of[c] > (best ? of[best] : 0)) best = c; });
+    if (best && of[best] >= (of[""] || 0)) raw[name.toLowerCase()] = best;
+  });
+  return { names: names, raw: raw };
+}

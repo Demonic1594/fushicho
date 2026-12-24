@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { definitions, discordRaw, TOKENS } from "./helpers/colors.mjs";
 import { loadSrc } from "./helpers/unit.mjs";
 
-const { readTheme, buildColors, parseColor, contrast } = await loadSrc("src/themes/colors.ts");
+const { readTheme, buildColors, nativeColors, parseColor, contrast } = await loadSrc("src/themes/colors.ts");
 
 /** A theme as published for Vendetta and Bunny: the names of Discord in 2023, [dark, light]. */
 const OLD = {
@@ -112,4 +112,31 @@ test("a theme whose text would disappear in its background isn't used", () => {
   assert.equal(same.count, 0);
   assert.match(same.problem, /can't be read/);
   assert.equal(build({ ...OLD, semanticColors: { ...OLD.semanticColors, TEXT_NORMAL: ["#10212b", "#12303f"] } }, "light").problem, "");
+});
+
+test("the native side gets one colour per name Android knows: see-through ones by theme, solid ones by the raw colour they draw from", () => {
+  const theme = readTheme(OLD);
+  const built = buildColors(theme, "darker", definitions(), discordRaw()).colors;
+  const n = nativeColors(theme, built, "darker", definitions());
+  assert.equal(n.names.border_subtle_dark, built.BORDER_SUBTLE, "JavaScript's darker is _dark there");
+  assert.equal(n.names.mention_background_dark, built.MENTION_BACKGROUND);
+  assert.equal(n.names.text_default_dark, undefined, "a solid colour has no name of its own there");
+  assert.equal(n.raw.neutral_86, "#10202a", "the chat's background");
+  assert.equal(n.raw.neutral_5, "#cfe4ee", "text");
+  assert.equal(n.raw.neutral_29, "#7fa0b0");
+  assert.equal(n.raw.blue_new_37, "#5cc8ff");
+  assert.equal(n.raw.brand_500, "#2fb8a0", "a raw colour of the theme no name draws from");
+  assert.equal(n.raw.neutral_1, undefined, "white on buttons stays white");
+  for (const [base, suffix] of [["dark", "ash"], ["midnight", "onyx"], ["light", "light"]]) {
+    const b = buildColors(theme, base, definitions(), discordRaw()).colors;
+    assert.equal(nativeColors(theme, b, base, definitions()).names["border_subtle_" + suffix], b.BORDER_SUBTLE);
+  }
+});
+
+test("names that share a raw colour but not a theme colour: the native side gets what most of them have", () => {
+  const defs = { A: { darker: { raw: "NEUTRAL_9", opacity: 1 } }, B: { darker: { raw: "NEUTRAL_9", opacity: 1 } }, C: { darker: { raw: "NEUTRAL_9", opacity: 1 } }, D: { darker: { raw: "RED_1", opacity: 1 } }, E: { darker: { raw: "RED_1", opacity: 1 } } };
+  const theme = { fushicho: 1, name: "x", old: false, dark: { semantic: {}, raw: {} }, light: null, skipped: 0 };
+  assert.equal(nativeColors(theme, { A: "#111111", B: "#222222", C: "#222222" }, "darker", defs).raw.neutral_9, "#222222");
+  assert.equal(nativeColors(theme, { A: "#111111" }, "darker", defs).raw.neutral_9, undefined, "most keep Discord's");
+  assert.equal(nativeColors(theme, { D: "#ff0000" }, "darker", defs).raw.red_1, "#ff0000", "even: the theme's");
 });
