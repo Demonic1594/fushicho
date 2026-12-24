@@ -2,9 +2,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-unsuppress-embeds",
   name: "Unsuppress embeds",
   description: "Brings a message's removed embeds back, or removes them.",
-  version: "1.0.1",
+  version: "1.0.2",
   authors: ["Fushicho"],
-  origin: { client: "vencord", plugin: "UnsuppressEmbeds", by: ["rad", "HypedDomi"] },
+  origin: { client: "vencord", plugin: "UnsuppressEmbeds", by: ["rad", "HypedDomi"], differs: "On other people's messages only where you may manage messages: Discord refuses it elsewhere." },
   start(api) {
     const d = api.discord;
     const SUPPRESSED = 4; // in a message's flags

@@ -2,13 +2,14 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-irc-colors",
   name: "IRC colors",
   description: "Gives everyone a name colour of their own, always the same.",
-  version: "1.0.0",
+  version: "1.1.0",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "IrcColors", by: ["Grzesiek11", "jamesbt365"], differs: "Colours names in the chat, not in the member list." },
   settings: {
     items: [
       { type: "number", key: "lightness", title: "Lightness", description: "Higher suits a dark theme", default: 70, min: 0, max: 100, step: 5 },
       { type: "number", key: "saturation", title: "Colourfulness", default: 100, min: 0, max: 100, step: 5 },
+      { type: "text", key: "seed", title: "Deal the colours anew", description: "Any word gives everyone another colour", default: "", maxLength: 40 },
       { type: "switch", key: "onlyWithoutColor", title: "Only people without a role colour", default: false },
       { type: "switch", key: "onlyInDms", title: "Only in direct messages", default: false },
     ],
@@ -26,9 +27,10 @@ typeof fushicho === "object" && fushicho.plugins.register({
     function colorOf(id) {
       const s = api.settings.get("saturation") / 100;
       const l = api.settings.get("lightness") / 100;
-      const key = id + ":" + s + ":" + l;
+      const seed = api.settings.get("seed");
+      const key = id + ":" + s + ":" + l + ":" + seed;
       if (!colors.has(key)) {
-        const h = hue(id);
+        const h = hue(id + seed);
         const part = (n) => { // hsl to rgb
           const k = (n + h / 30) % 12;
           return hex(Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))));

@@ -3,7 +3,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-anonymise-file-names",
   name: "Anonymise file names",
   description: "Files you send get a random name, so the real one tells nobody anything.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "AnonymiseFileNames", by: ["fawn"], differs: "On or off for all files; there is no button on each file. Only the name changes, not what is saved inside the file." },
   settings: {
@@ -17,7 +17,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
     ],
   },
   start(api) {
-    const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const LETTERS = "0123456789bcdfghjklmnpqrstvwxyz"; // no vowels: no words by accident
     function newName() {
       const method = api.settings.get("method");
       if (method === "same") return api.settings.get("name") || "image";

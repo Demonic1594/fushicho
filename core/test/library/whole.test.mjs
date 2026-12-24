@@ -70,3 +70,41 @@ test("every library plugin's settings page is a valid one", async () => {
   }
   assert.deepEqual(problems, []);
 });
+
+// Rich enough that each plugin that changes how messages look has something to change.
+const REF = "175928847299117063";
+const CHAT = [
+  { id: REF, content: "old", nick: "Countess" },
+  { content: "||x|| hello", nodes: [{ type: "spoiler", content: [{ type: "text", content: "x" }] }, { type: "codeBlock", content: "  a\n  b" }], editedTimestamp: new Date(1e12), messageReference: { message_id: REF, channel_id: "10" }, nonce: "175928800000000000", id: "175928900000000000" },
+  { author: "100", attachments: [{ id: "1", url: "a.png", filename: "a.png", flags: 8 }] },
+  { noTime: true, author: "300", embeds: [{ image: { url: "b" } }] },
+  { type: 7, content: "" },
+];
+const COLORS = { myName: "#ff0000", myText: "#00ff00", otherName: "#0000ff", otherText: "#112233" };
+
+test("Vencord and Bluecord plugins that change messages show in an open chat when turned on, and vanish when turned off", async () => {
+  const problems = [];
+  for (const p of LIBRARY.filter((x) => /^(vencord|bluecord)$/.test(x.client) && /\.onRow\(/.test(x.code))) {
+    const settings = p.id === "bluecord-message-colors" ? COLORS : p.id === "vencord-show-me-your-name" ? { inReplies: true } : p.id === "vencord-hide-media" ? { hidden: ["502"] } : {};
+    const w = await discordWorld({ library: p.id, settings, setup: `__test.discord.profiles = { 200: { pronouns: "They/Them" } };` });
+    w.D.channels["10"].nsfw_ = true;
+    CHAT.forEach((m, i) => w.message({ id: "50" + i, ...m }));
+    const rows = () => JSON.stringify(Object.keys(w.chat.rows).sort().map((id) => ({ ...w.chat.rows[id], changeType: 0 })));
+    w.openChat();
+    const on = rows();
+    w.fushicho.plugins.setEnabled(p.id, false);
+    await w.draw();
+    const off = rows();
+    const base = await discordWorld({});
+    CHAT.forEach((m, i) => base.message({ id: "50" + i, ...m }));
+    base.openChat();
+    if (off !== JSON.stringify(Object.keys(base.chat.rows).sort().map((id) => ({ ...base.chat.rows[id], changeType: 0 })))) problems.push(p.id + " leaves something in the chat");
+    w.fushicho.plugins.setEnabled(p.id, true);
+    await w.draw();
+    if (rows() !== on) problems.push(p.id + " doesn't show at once");
+    // These only act on what happens while they run, or what you pick in the menu; their own tests cover them.
+    const waits = ["vencord-message-logger", "vencord-reveal-all-spoilers", "vencord-translate", "bluecord-anti-message-delete", "bluecord-anti-message-edit"].includes(p.id);
+    if (!waits && on === off) problems.push(p.id + " changes nothing in this chat");
+  }
+  assert.deepEqual(problems, []);
+});

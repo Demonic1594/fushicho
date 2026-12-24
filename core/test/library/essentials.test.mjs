@@ -222,7 +222,10 @@ test("vencord-read-all-notifications: /readall marks every unread channel of eve
 test("vencord-send-timestamps: times in backticks become timestamps, other code stays", async () => {
   const w = await discordWorld({ library: "vencord-send-timestamps" });
   assert.match(await w.send("at `18:30` and `6:05 pm`"), /^at <t:\d+:t> and <t:\d+:t>$/);
-  for (const same of ["`25:00`", "``18:30``", "```18:30```", "18:30", "`18:3`", "`13:00 pm`"]) assert.equal(await w.send(same), same);
+  const time = async (text) => new Date(Number(/<t:(\d+):t>/.exec(await w.send(text))[1]) * 1000);
+  assert.deepEqual([(await time("`0:13PM`")).getHours(), (await time("`0:13PM`")).getMinutes()], [12, 13]);
+  assert.equal((await time("`24:00`")).getHours(), 0);
+  for (const same of ["`24:01`", "`25:00`", "``18:30``", "```18:30```", "18:30", "`18:3`", "`13:00 pm`"]) assert.equal(await w.send(same), same);
   const [, a, b] = /<t:(\d+):t> <t:(\d+):t>/.exec(await w.send("`12:00 am` `00:00`"));
   assert.equal(a, b);
 });
@@ -291,4 +294,18 @@ test("unbound-slowmode-queue: the parts of a split message wait for each other",
     await w.pass(10000);
     assert.equal(w.D.sent.length, 2);
   }
+});
+
+test("vencord-silent-message-toggle: only where you turned it on, unless you want it everywhere", async () => {
+  const w = await discordWorld({ library: "vencord-silent-message-toggle" });
+  await w.command("silent");
+  assert.equal(await w.send("elsewhere", {}, "11"), "elsewhere");
+  assert.equal(await w.send("here"), "@silent here");
+  await w.command("silent");
+  await w.dispatch({ type: "CHANNEL_SELECT", channelId: "11" });
+  assert.equal(await w.send("back again"), "back again", "off once you leave the channel");
+  const all = await discordWorld({ library: "vencord-silent-message-toggle", settings: { everywhere: true } });
+  await all.command("silent");
+  await all.dispatch({ type: "CHANNEL_SELECT", channelId: "11" });
+  assert.equal(await all.send("x", {}, "11"), "@silent x");
 });

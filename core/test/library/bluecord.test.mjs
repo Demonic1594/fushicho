@@ -218,3 +218,27 @@ test("exact-timestamps and high-quality-icons: rows without a time or a picture 
   const icons = await world("high-quality-icons");
   assert.equal(icons.row(icons.message({ noTime: true })).message.avatarURL, undefined);
 });
+
+test("anti-message-delete: a picture without text says that it was deleted; turned off, the plugin lets all go", async () => {
+  const w = await world("anti-message-delete");
+  w.message({ id: "500" });
+  w.message({ id: "501", content: "", attachments: [{ id: "1", url: "a.png" }] });
+  w.openChat();
+  for (const id of ["500", "501"]) await w.dispatch({ type: "MESSAGE_DELETE", id, channelId: "10" });
+  await w.draw();
+  assert.equal(w.chat.rows["500"].message.edited, "");
+  assert.equal(w.chat.rows["501"].message.edited, "deleted", "there is no text to colour");
+  w.stop();
+  await w.draw();
+  assert.deepEqual(Object.keys(w.chat.rows), []);
+});
+
+test("anti-reaction-delete: turned off, the plugin takes away what others had taken away", async () => {
+  const w = await world("anti-reaction-delete");
+  const e = { type: "MESSAGE_REACTION_REMOVE", userId: "200", messageId: "500", channelId: "10", emoji: { id: null, name: "👍" } };
+  await w.dispatch(e);
+  assert.equal(w.D.dispatched.length, 0);
+  w.stop();
+  await w.draw();
+  assert.deepEqual(plain(w.D.dispatched), [e]);
+});
