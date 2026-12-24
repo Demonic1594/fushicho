@@ -40,6 +40,9 @@ object State {
     /** The steps of the current (or last) run, shown as a list. */
     @Volatile var steps: RunSteps? = null
 
+    /** Android's install dialog was opened for the current run and hasn't answered yet. */
+    @Volatile var installDialogOpen = false
+
     /** The package the last successful install went to (the home screen's "Open Discord"). */
     @Volatile var installedPackage: String? = null
 
@@ -58,6 +61,7 @@ object State {
 
     fun begin() {
         busy = true
+        installDialogOpen = false
         percent = -1
         outcome = null
         status = "Working…"
@@ -72,6 +76,7 @@ object State {
 
     fun end(message: String, result: RunOutcome? = null) {
         busy = false
+        installDialogOpen = false
         status = message
         percent = -1
         outcome = result

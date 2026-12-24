@@ -562,6 +562,7 @@ class MainActivity : ScreenActivity() {
             } else {
                 try {
                     startActivity(confirmation)
+                    State.installDialogOpen = action == PackageOps.ACTION_INSTALL_RESULT
                     State.steps?.let { it.note(StepId.INSTALL, "Waiting for you to confirm"); it.note(StepId.UNINSTALL_OLD, "Waiting for you to confirm") }
                     State.changed()
                     null

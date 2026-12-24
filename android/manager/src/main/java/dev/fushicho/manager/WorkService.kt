@@ -18,6 +18,8 @@ import android.util.Log
 import dev.fushicho.manager.core.BackgroundRules
 import dev.fushicho.manager.core.ProgressThrottle
 import dev.fushicho.manager.core.ResultNotice
+import dev.fushicho.manager.core.RunOutcome
+import dev.fushicho.manager.core.StepId
 
 /**
  * Keeps the manager's process at foreground priority while it patches and installs, so Android
@@ -100,6 +102,20 @@ class WorkService : Service() {
         Notifications.postResultIfHidden(this)
         // Only stops if no newer start request came in meanwhile.
         stopSelfResult(lastStartId)
+    }
+
+    /**
+     * The manager was swiped away (see [BackgroundRules.swipingAwayEndsRun]). If the user had
+     * already confirmed, Android still installs and its result is handled as usual.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!BackgroundRules.swipingAwayEndsRun(State.busy, State.installDialogOpen)) return
+        val reason = "Android's install dialog was closed. The patched Discord is ready: tap \"Install\" to try again."
+        State.steps?.fail(StepId.INSTALL, reason)
+        State.end(reason, RunOutcome.CANCELLED)
+        val app = applicationContext
+        Io.executor.execute { RunRecorder.saveInstall(app, RunOutcome.CANCELLED) }
     }
 
     /**
