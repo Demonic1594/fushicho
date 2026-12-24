@@ -5,6 +5,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
@@ -622,14 +623,7 @@ class MainActivity : ScreenActivity() {
             status == InstallStatus.SUCCESS -> {
                 steps.succeed(StepId.INSTALL)
                 val pending = Pending.load(this)
-                if (pending != null) {
-                    SignerStore.setLastPatchConfirmed(this, pending.packageName, pending.signerConfirmed)
-                    State.installedPackage = pending.packageName
-                    // Keep (move) the installed APKs when the run asked for it, before the work files go.
-                    runCatching { PatchJob.keepInstalledApks(this, pending) }
-                        .onSuccess { kept -> if (kept.isNotEmpty()) State.log("Kept ${kept.size} patched APK file(s) to export from Settings") }
-                        .onFailure { State.log("Couldn't keep the patched APKs: ${it.message ?: it.javaClass.simpleName}") }
-                }
+                if (pending != null) settleInstalled(app, pending)
                 Pending.clear(this)
                 saveInstallLog(RunOutcome.INSTALLED)
                 EXECUTOR.execute { workspace.clear() }
@@ -645,6 +639,34 @@ class MainActivity : ScreenActivity() {
             }
         }
         refreshStatus()
+    }
+
+    /** What follows from [pending] being installed now. Its files may be moved, so clear the record right after. */
+    private fun settleInstalled(app: Context, pending: Pending) {
+        SignerStore.setLastPatchConfirmed(app, pending.packageName, pending.signerConfirmed)
+        State.installedPackage = pending.packageName
+        // Keep (move) the installed APKs when the run asked for it, before the work files go.
+        runCatching { PatchJob.keepInstalledApks(app, pending) }
+            .onSuccess { kept -> if (kept.isNotEmpty()) State.log("Kept ${kept.size} patched APK file(s) to export from Settings") }
+            .onFailure { State.log("Couldn't keep the patched APKs: ${it.message ?: it.javaClass.simpleName}") }
+    }
+
+    /**
+     * The patched Discord still to be installed, or null. One that Android installed without the
+     * result reaching the manager (see [ReadyApks.wereInstalled]) is settled instead of offered again.
+     */
+    private fun pendingToInstall(app: Context): Pending? {
+        val pending = Pending.load(app) ?: return null
+        if (State.busy || !pending.wereInstalled(app)) return pending
+        EXECUTOR.execute {
+            // On the patching thread, and only while nothing runs: the files belong to the last run then.
+            if (State.busy || Pending.load(app) != pending) return@execute
+            State.log("${pending.packageName} was installed while the manager was closed")
+            settleInstalled(app, pending)
+            Pending.clear(app)
+            workspace.clear()
+        }
+        return null
     }
 
     /** The current run's steps, or install-only steps when the result arrived in a restarted process. */
@@ -766,7 +788,7 @@ class MainActivity : ScreenActivity() {
             }.toMap()
             val snap = Snapshot(
                 apps, found?.summary, target?.summary, InstallPlans.state(target?.summary, keySha), choices,
-                runCatching { LoaderInfo.bundled(app) }.getOrNull(), Pending.load(app), icons,
+                runCatching { LoaderInfo.bundled(app) }.getOrNull(), pendingToInstall(app), icons,
             )
             main.post {
                 if (isFinishing || isDestroyed) return@post
