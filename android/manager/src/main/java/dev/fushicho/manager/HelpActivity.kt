@@ -75,6 +75,14 @@ class HelpActivity : ScreenActivity() {
             "Play Protect blocks or warns about Discord" to
                 "Play Protect hasn't seen an app signed on your phone before. Tap \"More details\", then \"Install anyway\". " +
                 "The manager doesn't turn Play Protect off.",
+            "Android blocks the app because it can't confirm who made it" to
+                "In some countries Android only installs apps from developers that Google has verified. The patched Discord is " +
+                "signed with a key made on your phone, so it isn't one of them. Android has a way to allow such apps: turn on the " +
+                "developer options and look there for apps from unverified developers. It asks for a restart and a day's " +
+                "wait. The patched Discord stays ready in the manager meanwhile. Installing from a computer with adb isn't checked this way.",
+            "The switch for installing apps can't be turned on" to
+                "Something on the phone blocks it: Android's Advanced Protection, Samsung's Auto Blocker, a work profile or " +
+                "parental controls. It is also locked during a phone call. Advanced Protection also stops later updates of the patched Discord.",
             "Patching stops or the manager closes" to
                 "Patching needs free storage: about three times the size of Discord, plus 200 MB, and more with an app name " +
                 "or as a separate app. Clear work files in Settings, free up space and try again. If it stops when you switch " +

@@ -61,8 +61,11 @@ Everything lives in Discord's data folder, `files/fushicho/` (`home`):
 | `config.json` | loader, bridge | Settings (contract §3). A corrupted file is kept as `config.json.corrupt` and replaced by defaults. |
 | `native.js` | loader | Payload set as `globalThis.__fushicho_native` before anything else runs (contract §2). |
 | `fushicho.js` | loader | The core, copied out of the loader APK when its size differs, or its CRC when it is about to run. |
+| `fushicho.hbc` | loader | The core as Hermes bytecode, used instead when it fits Discord's bytecode version (contract §1). |
+| `fast-core` | loader | How the last tries with `fushicho.hbc` went; after two failures the plain core is used. |
 | `dev/fushicho.js` | you | Used instead of the packaged core when `config.devCore` is `true`. |
 | `plugins/*.js` | you / core | Plugins, run in file-name order (code-point order, hidden files skipped). |
+| `logs/` | loader, core | `loader.log` and the one before it, `core.log`, and the newest five `crash-*.txt`. |
 | `boot-count` | loader, bridge | Crash-loop counter (contract §5). |
 | `boot-start` | loader | The process that made the last count (`<pid> <ms>`, plus ` x<n>` for n counts), so the next start can ask Android whether it crashed (Android 11+, contract §5). |
 | `native-pending` | loader | Native tweaks' start guard: starts that died before Discord's bundle loaded (contract §7). |
@@ -71,13 +74,15 @@ Everything lives in Discord's data folder, `files/fushicho/` (`home`):
 Order of work in Discord's main process (other processes are ignored):
 
 1. Read `config.json`, apply native tweaks (`pinReactNative` first, then `blockCrashReporting`,
-   `blockAttribution`) and log
+   `blockAttribution`, `fastCore`) and log
    `native tweaks: <id>=<state> ...`; the states go into `native.js` as `nativeTweaks`.
 2. Hook `FileReaderModule.readAsDataURL` for the bridge (contract §4).
 3. Hook React Native's script loading. Before Discord's bundle loads into a React instance (once
    per instance), run `native.js`, the core and the plugins with the same `loadSynchronously` flag.
    `native.js` says which bundle is loading (`discord.bundle`, its file's size and date or the OTA
    commit), and `loader.log` gets a `bundle:` line.
+4. Hook Discord's first screen for recovery: the safe-mode shortcut, the two-finger hold and the
+   safe-mode notice (contract §5).
 
 Every hook is wrapped: a failure is logged and Discord carries on as if Fushicho were not there.
 If no core is available, plugins are skipped too (they need `globalThis.fushicho`).
@@ -94,8 +99,8 @@ skipped for that start, and after 2 starts in a row that stopped before Discord'
   `boot.ok`. When it would reach 3 (two boots in a row ended without `boot.ok`), that third boot
   runs in safe mode and the counter resets. The payload only carries `safeModeReason`; it does not
   force `config.safeMode`, and `config.json` is not changed, so the boot after it is normal again.
-  Closing Discord within ~10 s of opening it also counts as a boot without `boot.ok`. Starts are
-  not counted when the bridge or the core isn't present.
+  Closing Discord within ~10 s of opening it only counts on Android 10 and older, which can't say
+  how the last start ended. Starts are not counted when the bridge or the core isn't present.
 
 ### Logs
 

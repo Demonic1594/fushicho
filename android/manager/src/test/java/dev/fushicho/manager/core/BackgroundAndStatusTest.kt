@@ -83,4 +83,27 @@ class BackgroundAndStatusTest {
         assertEquals("com.discord 270.15 (270015), state FUSHICHO_OURS, loader 0.3.0", StatusText.forLog(d, DiscordState.FUSHICHO_OURS))
         assertEquals("not installed", StatusText.forLog(null, DiscordState.NOT_INSTALLED))
     }
+
+    @Test fun aFullPhoneIsRecognisedInsideOtherErrors() {
+        val full = java.io.IOException("write failed: ENOSPC (No space left on device)")
+        assertTrue("storage ran full" in RunFailure.message(RuntimeException("Error when writing", RuntimeException(full)))!!)
+        assertTrue("memory" in RunFailure.message(RuntimeException(OutOfMemoryError()))!!)
+        assertEquals(null, RunFailure.message(java.io.IOException("Broken zip")))
+        assertEquals(null, RunFailure.message(null))
+        val a = RuntimeException("a")
+        val b = RuntimeException("b", a)
+        a.initCause(b) // a loop must not hang the manager
+        assertEquals(null, RunFailure.message(a))
+    }
+
+    @Test fun aRunThatWasCutOffIsReported() {
+        val now = 1_800_000_000_000
+        fun log(outcome: RunOutcome?, at: Long = now - 60_000) = LogEntry(at, File("x"), outcome, null)
+        assertTrue(LogList.wasCutOff(log(RunOutcome.RUNNING), busy = false, hasPending = false, now = now))
+        assertFalse("still running", LogList.wasCutOff(log(RunOutcome.RUNNING), busy = true, hasPending = false, now = now))
+        assertFalse("the card offers the install", LogList.wasCutOff(log(RunOutcome.RUNNING), busy = false, hasPending = true, now = now))
+        for (o in RunOutcome.entries - RunOutcome.RUNNING) assertFalse(LogList.wasCutOff(log(o), false, false, now))
+        assertFalse("old news", LogList.wasCutOff(log(RunOutcome.RUNNING, now - 3 * 24 * 60 * 60 * 1000L), false, false, now))
+        assertFalse(LogList.wasCutOff(null, false, false, now))
+    }
 }
