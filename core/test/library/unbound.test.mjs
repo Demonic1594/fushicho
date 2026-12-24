@@ -529,3 +529,12 @@ test("message-transcript: a forwarded message has its text", async () => {
   await w.command("transcript");
   assert.equal(w.D.copied, "#general\n[2024-03-05 14:07] Countess: (forwarded) from afar\nhttps://cdn.example/b.png");
 });
+
+test("clean-channel-names: apostrophes, currency and Japanese repeat marks are part of the words", async () => {
+  const w = await world("clean-channel-names");
+  const name = (n) => { w.D.channels["10"] = { id: "10", type: 0, guild_id: "1", name: n }; return w.find("getMutablePrivateChannels").getChannel("10").name; };
+  assert.equal(name("what\u2019s-new"), "what\u2019s new");
+  assert.equal(name("\u65E5\u3005\u306E\u96D1\u8AC7"), "\u65E5\u3005\u306E\u96D1\u8AC7");
+  assert.equal(name("under-5\u20AC"), "under 5\u20AC");
+  assert.equal(name("\u300Crules\u300D\u2502info"), "rules info");
+});
