@@ -339,7 +339,7 @@ function main(): void {
           waitForPath: scope.waitForPath,
           get moduleCount() { return metro.moduleCount; },
         }),
-        patcher: Object.freeze(scope.patcher),
+        patcher: Object.freeze(discordHelpers.watchPatches(id, scope.patcher, scope)),
         plugins: api.plugins,
         tweaks: api.tweaks,
         storage: Object.freeze(storage),
@@ -586,6 +586,7 @@ function main(): void {
     noteHookError: plugins.noteHookError,
     guardPatcher: patcherCore.create("vendetta guard"),
     routeAdded: function (route) { return kitFrom ? kitFrom.hasRoute(route) : false; },
+    settingChanged: function (id) { discordHelpers.settingChanged(id, true); },
   });
   compat.setSharedPatcher(patcherCore.create("vendetta"));
   Object.keys(compat.pluginApi).forEach(function (k) {

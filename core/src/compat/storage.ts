@@ -287,9 +287,10 @@ export interface StoredProxy {
 /**
  * Loads a backend's data into a storage proxy that saves itself after changes
  * (debounced, see SAVE_QUIET_MS). While it has something unsaved it is in
- * `waiting`, so its owner can save every such storage at once.
+ * `waiting`, so its owner can save every such storage at once. `onChange`
+ * hears of each real change.
  */
-export function loadStorage(backend: Backend, log: Logger, waiting?: Set<StoredProxy>): Promise<StoredProxy> {
+export function loadStorage(backend: Backend, log: Logger, waiting?: Set<StoredProxy>, onChange?: () => void): Promise<StoredProxy> {
   return Promise.resolve(backend.get()).then(function (data) {
     const made = createProxy(data && typeof data === "object" ? data : {}, log);
     let timer: (() => void) | null = null;
@@ -354,6 +355,7 @@ export function loadStorage(backend: Backend, log: Logger, waiting?: Set<StoredP
     }
     const changed = function () {
       if (closed || unchanged) return;
+      if (onChange) onChange();
       changedSinceArm = true;
       if (pending) return;
       pending = true;
