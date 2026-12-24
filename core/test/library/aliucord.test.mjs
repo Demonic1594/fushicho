@@ -417,3 +417,14 @@ test("first-message: searches age-restricted channels too, and says when Discord
   assert.match(out, /try again/i);
   assert.equal(w.D.calls.filter((c) => c[0] === "http.get").at(-1)[1].query.include_nsfw, true);
 });
+
+test("whois: only an unknown user is called that", async () => {
+  const w = await world("whois");
+  const ask = async (status) => {
+    w.D.http = () => w.run("Object.assign(new Error('x'), { status: " + status + " })");
+    return (await w.command("whois", { id: "175928847299117063" })).local[0];
+  };
+  assert.match(await ask(404), /no user/i);
+  assert.doesNotMatch(await ask(429), /no user/i);
+  assert.match(await ask(429), /couldn't be asked/i);
+});
