@@ -694,8 +694,10 @@ class MainActivity : ScreenActivity() {
         EXECUTOR.execute {
             // On the patching thread, and only while nothing runs: the files belong to the last run then.
             if (State.busy || Pending.load(app) != pending) return@execute
+            RunRecorder.resumeIfNeeded(app)
             State.log("${pending.packageName} was installed while the manager was closed")
             settleInstalled(app, pending)
+            RunRecorder.saveInstall(app, RunOutcome.INSTALLED) // before the record goes: refresh() reads them the other way round
             Pending.clear(app)
             workspace.clear()
         }
@@ -826,11 +828,13 @@ class MainActivity : ScreenActivity() {
                 runCatching { a.info.packageName to pm.getApplicationIcon(a.info.packageName) }.getOrNull()
             }.toMap()
             val pending = pendingToInstall(app)
+            // Also true for one that is being settled: its log doesn't say "installed" yet.
+            val waits = Pending.load(app) != null
             val newestLog = runCatching { RunRecorder.store(app).list().firstOrNull() }.getOrNull()
             val snap = Snapshot(
                 apps, found?.summary, target?.summary, InstallPlans.state(target?.summary, keySha), choices,
                 runCatching { LoaderInfo.bundled(app) }.getOrNull(), pending, icons,
-                LogList.wasCutOff(newestLog, State.busy, pending != null, System.currentTimeMillis()),
+                LogList.wasCutOff(newestLog, State.busy, waits, System.currentTimeMillis()),
             )
             main.post {
                 if (isFinishing || isDestroyed) return@post
