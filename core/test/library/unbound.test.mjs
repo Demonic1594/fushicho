@@ -569,3 +569,12 @@ test("link-unshortener: the full stop after a link isn't part of it", async () =
   await w.press("Unshorten link");
   assert.deepEqual(asked, ["https://bit.ly/abc", "https://bit.ly/def", "https://bit.ly/ghi_"]);
 });
+
+test("discord-status: an answer it can't read isn't good news", async () => {
+  for (const body of ["null", "{}", "[]", '{"incidents":{}}']) {
+    const w = await world("discord-status", {}, { fetch: answers({ "discordstatus.com": body }) });
+    await w.pass(1000);
+    assert.deepEqual(w.toasts(), []);
+    assert.match((await w.command("discordstatus")).local[0], /can't ask/i, body);
+  }
+});

@@ -449,3 +449,35 @@ test("yoink: a forward has its text and isn't a reply; neither is a note about a
   assert.deepEqual(rows.map((r) => r[2]), ["", "", "400"]);
   assert.deepEqual(rows[0].slice(5), ["from afar", "https://cdn.example/b.png"]);
 });
+
+test("clear-urls: rules of an unexpected shape are said to be missing, and one bad entry doesn't cost the others", async () => {
+  const run = async (rules) => {
+    const lost = [];
+    const note = (e) => lost.push(e.message);
+    process.on("unhandledRejection", note);
+    const w = await world("clear-urls", {}, { fetch: answers({ "ClearURLs/Rules": JSON.stringify(rules) }) });
+    await w.settle();
+    w.tick(1);
+    await w.settle();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    process.off("unhandledRejection", note);
+    assert.deepEqual(lost, []);
+    return [await w.send("https://a.example/?utm_source=1&x=2"), w.T.logs.some((l) => /ClearURLs rules couldn't be loaded/.test(l.text))];
+  };
+  for (const rules of [null, {}, [], 5, { providers: null }]) assert.deepEqual(await run(rules), ["https://a.example/?utm_source=1&x=2", true], JSON.stringify(rules));
+  assert.deepEqual(await run({ providers: { a: null, b: { urlPattern: ".*", rules: 5 }, all: RULES.providers.all } }), ["https://a.example/?x=2", false]);
+});
+
+test("aur-search, xkcd and translate: an answer of an unexpected shape is a failure, not a result", async () => {
+  for (const [name, command, args, says] of [["aur-search", "aur", { query: "a" }, /couldn't be asked/], ["xkcd", "xkcd", {}, /couldn't be loaded/]]) {
+    for (const body of ["null", "{}", "[]", '{"resultcount":3}']) {
+      const w = await world(name, {}, { fetch: answers({ "://": body }) });
+      assert.match((await w.command(command, args)).local[0] || "", says, name + " " + body);
+    }
+  }
+  for (const body of ["null", "{}", '[null,null,"en"]', "[[null]]"]) {
+    const w = await world("translate", {}, { fetch: answers({ "://": body }) });
+    await w.command("translate", { text: "a" });
+    assert.deepEqual(w.toasts(), ["/translate failed: Google Translate gave no translation"], body);
+  }
+});

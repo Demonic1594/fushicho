@@ -18,7 +18,11 @@ typeof fushicho === "object" && fushicho.plugins.register({
     function translate(text, to, from) {
       return d.fetchJson("https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=" + encodeURIComponent(from || "auto") + "&tl=" + encodeURIComponent(to), {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "q=" + encodeURIComponent(text),
-      }).then((r) => ({ text: r[0].map((part) => part[0] || "").join(""), from: r[2] || from }));
+      }).then((r) => {
+        const text = r && Array.isArray(r[0]) ? r[0].map((part) => (part && part[0]) || "").join("") : "";
+        if (!text) throw new Error("Google Translate gave no translation");
+        return { text: text, from: r[2] || from };
+      });
     }
     d.addMessageAction({
       label: (m) => (shown.has(m.id) ? "Show original" : "Translate message"), icon: "LanguageIcon", show: (m) => !!m.content,

@@ -12,21 +12,23 @@ typeof fushicho === "object" && fushicho.plugins.register({
     const d = api.discord;
     let rules = [];
     function pattern(source, whole) {
+      if (typeof source !== "string") return null;
       try {
         return new RegExp(whole ? "^(?:" + source + ")$" : source, whole ? "i" : "gi");
       } catch (_) {
         return null;
       }
     }
-    const patterns = (list, whole) => (list || []).map((s) => pattern(s, whole)).filter(Boolean);
+    const patterns = (list, whole) => (Array.isArray(list) ? list : []).map((s) => pattern(s, whole)).filter(Boolean);
     const matches = (re, text) => { re.lastIndex = 0; return re.test(text); };
     d.fetchJson("https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json", { limit: 2 * 1024 * 1024 }).then((data) => {
+      if (!data || !data.providers) throw new Error("the answer has no rules in it");
       rules = Object.keys(data.providers).map((name) => {
-        const p = data.providers[name];
+        const p = data.providers[name] || {};
         return { url: pattern(p.urlPattern), params: patterns(p.rules, true), raw: patterns(p.rawRules), except: patterns(p.exceptions) };
       }).filter((r) => r.url);
       api.log.info(rules.length + " rule sets loaded");
-    }, (e) => api.log.warn("the ClearURLs rules couldn't be loaded; links are sent as they are:", e.message));
+    }).then(undefined, (e) => api.log.warn("the ClearURLs rules couldn't be loaded; links are sent as they are:", e.message));
 
     function clean(url) {
       return rules.reduce((link, rule) => {
