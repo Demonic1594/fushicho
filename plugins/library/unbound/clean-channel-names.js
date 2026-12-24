@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-clean-channel-names",
   name: "Clean channel names",
   description: "Shows channel names as plain words, without emoji, lines and fancy letters.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Clean Channel Names", by: ["sapphire", "AutumnVN", "adrian", "Mara-Li"], differs: "One set of settings for all channels and servers." },
   settings: {
@@ -19,8 +19,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
     const SMALL = "ᴀaʙbᴄcᴅdᴇeꜰfɢgʜhɪiᴊjᴋkʟlᴍmɴnᴏoᴘpǫqʀrꜱsᴛtᴜuᴠvᴡwʏyᴢz";
     const small = new Map();
     for (let i = 0; i < SMALL.length; i += 2) small.set(SMALL.charAt(i), SMALL.charAt(i + 1));
-    // Emoji, box lines, dots and other signs that only decorate.
-    const DECORATION = /[|·・¦©®°\u2000-\u2bff\u3000-\u303f\ufe00-\ufe0f\uff5c\u{1f000}-\u{1faff}\u{e0000}-\u{e007f}]+/gu;
+    // Emoji, box lines, dots and other signs that only decorate; not \u2018\u2019, currencies and \u3005-\u3007, which are part of words.
+    const DECORATION = /[|·・¦©®°\u2000-\u2017\u201a-\u209f\u20d0-\u2bff\u3000-\u3004\u3008-\u303f\ufe00-\ufe0f\uff5c\u{1f000}-\u{1faff}\u{e0000}-\u{e007f}]+/gu;
     const cache = new Map();
     function clean(name) {
       const get = api.settings.get;

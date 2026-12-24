@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-aussie-speech",
   name: "Aussie speech",
   description: "Turns your messages into Aussie English.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Aussie Speech", by: ["adrian"], differs: "Switched with /aussie or in the settings instead of with a button by the message box." },
   settings: { items: [{ type: "switch", key: "on", title: "Change my messages", default: true }] },
@@ -17,18 +17,21 @@ typeof fushicho === "object" && fushicho.plugins.register({
       "color": "colour", "colors": "colours", "favorite": "favourite", "favorites": "favourites", "center": "centre", "neighbor": "neighbour", "neighbors": "neighbours", "honor": "honour", "humor": "humour", "flavor": "flavour",
       "labor": "labour", "behavior": "behaviour", "gray": "grey", "mom": "mum", "organize": "organise", "realize": "realise", "recognize": "recognise", "apologize": "apologise", "traveling": "travelling", "liter": "litre", "theater": "theatre",
     };
+    const LIMIT = 2000; // a message that fits isn't made too long to send
     const KEEP = /(https?:\/\/\S+|<[^<>\s]{1,100}>|:\w{2,32}:)/;
-    const longest = Object.keys(WORDS).sort((a, b) => b.length - a.length).join("|").replace(/ /g, "\\s");
+    const longest = Object.keys(WORDS).sort((a, b) => b.length - a.length).join("|").replace(/ /g, "\\s").replace(/'/g, "['\u2019]");
     const FIND = new RegExp("\\b(?:" + longest + ")\\b", "gi");
-    function change(found) {
+    function change(found, at, text) {
       const word = found.replace(/[\u2019]/g, "'");
       const next = WORDS[word.toLowerCase().replace(/\s/g, " ")] || found;
       if (word.length > 1 && word === word.toUpperCase() && word !== word.toLowerCase()) return next.toUpperCase();
+      if (word.charAt(0) === "I" && /[^\s.!?]\s+$/.test(text.slice(0, at))) return next; // "I" has a capital in the middle of a sentence too
       return word.charAt(0) !== word.charAt(0).toLowerCase() ? next.charAt(0).toUpperCase() + next.slice(1) : next;
     }
     d.onSend((message) => {
       if (!api.settings.get("on")) return;
-      message.content = d.outsideCode(message.content, (text) => text.split(KEEP).map((part, i) => (i % 2 ? part : part.replace(FIND, change))).join(""));
+      const next = d.outsideCode(message.content, (text) => text.split(KEEP).map((part, i) => (i % 2 ? part : part.replace(FIND, change))).join(""));
+      if (next.length <= LIMIT || message.content.length > LIMIT) message.content = next;
     });
     d.addCommand({
       name: "aussie", description: "Aussie English on or off",

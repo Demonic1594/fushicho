@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-more-tags",
   name: "More tags",
   description: "Shows WEBHOOK, OWNER, ADMIN, STAFF and MOD next to names in the chat.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "MoreTags", by: ["Cloudburst"], differs: "In the chat only, without role names as tags." },
   settings: {
@@ -19,20 +19,22 @@ typeof fushicho === "object" && fushicho.plugins.register({
     const d = api.discord;
     // Discord's permission numbers.
     const KICK = 2, BAN = 4, ADMIN = 8, CHANNELS = 16, SERVER = 32, MESSAGES = 8192, ROLES = Math.pow(2, 28), TIMEOUT = Math.pow(2, 40);
-    const KINDS = [["ADMIN", "admin", [ADMIN]], ["STAFF", "staff", [SERVER, CHANNELS, ROLES]], ["MOD", "mod", [MESSAGES, KICK, BAN, TIMEOUT]]];
+    const KINDS = [["ADMIN", "admin", BigInt(ADMIN)], ["STAFF", "staff", BigInt(SERVER + CHANNELS + ROLES)], ["MOD", "mod", BigInt(MESSAGES + KICK + BAN + TIMEOUT)]];
+    const NONE = BigInt(0);
     function tagOf(message) {
       const get = api.settings.get;
       const channel = d.channel(message.channel_id) || {};
       const id = message.author.id;
-      if (message.webhookId) return get("webhook") ? ["WEBHOOK"] : null;
+      // A bot's answer to a command has a webhookId too; only real webhooks have the number 0000.
+      if (message.webhookId && (message.author.discriminator || "0000") === "0000") return get("webhook") ? ["WEBHOOK"] : null;
       const guild = channel.guild_id && d.guild(channel.guild_id);
       if ((guild ? guild.ownerId : channel.ownerId) === id) return get("owner") ? ["OWNER"] : null;
       const member = guild && d.member(guild.id, id);
       if (!member) return null;
       const roles = d.roles(guild.id);
       const held = member.roles.map((r) => roles[r]).filter(Boolean);
-      const has = (bit) => held.some((r) => r.permissions !== undefined && (BigInt(String(r.permissions)) & BigInt(bit)) !== BigInt(0));
-      const kind = KINDS.filter((k) => get(k[1]) && k[2].some(has))[0];
+      const allowed = held.reduce((all, r) => all | BigInt(r.permissions || 0), NONE);
+      const kind = KINDS.filter((k) => get(k[1]) && (allowed & k[2]) !== NONE)[0];
       if (!kind) return null;
       const color = held.filter((r) => r.color).sort((a, b) => b.position - a.position)[0];
       return [kind[0], get("colorize") && color ? "#" + ("00000" + color.color.toString(16)).slice(-6) : undefined];
