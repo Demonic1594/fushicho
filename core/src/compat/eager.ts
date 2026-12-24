@@ -292,6 +292,8 @@ export interface Eager {
   stats(): EagerStats;
   /** "12 finds, 10 from the cache, 1 full search, 3 modules initialised, 4.2 ms" for the work since `since`. */
   describe(since?: EagerStats): string;
+  /** True while a finder loads a module Discord hasn't needed yet. */
+  loading(): boolean;
   /** Writes pending cache changes now (tests). */
   flushCache(): void;
   /**
@@ -363,6 +365,9 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
   let first: any[] = []; // what a filter sees first: the ES default, or the module, or NOTHING
   let second: any[] = []; // what it sees next: the module (when `first` is its default), or NOTHING
   const failedIds = new Set<unknown>(); // kept across re-sorts: Metro never runs a factory twice
+  let passedOver: CacheId[] = []; // not broken, and never loaded early (passOverTwin)
+  let loadedSeen = false; // every module Discord loaded was looked at since the last sort
+  let loadingNow = 0; // > 0 while a module is loaded early
 
   const stats: EagerStats = { finds: 0, walks: 0, cacheHits: 0, cacheMisses: 0, initialised: 0, failed: 0, unforced: 0, tested: 0, ms: 0, initMs: 0 };
   let msExact = 0;
@@ -380,6 +385,8 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       sortedFor = ids.length;
       const n = sorted.length;
       position = new Map();
+      loadedSeen = false;
+      passedOver = [];
       state = new Array(n);
       seenExports = new Array(n);
       first = new Array(n);
@@ -403,6 +410,20 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     return on;
   }
 
+  /**
+   * The module at i is React's renderer. Discord's bundle has a second build
+   * of it next to it (one is for profiling, after the module that says which
+   * is used), and loading that too would take over the touch events: passed
+   * over, unless Discord loads it itself.
+   */
+  function passOverTwin(i: number): void {
+    const flags = i > 0 && defined.initialised(sorted[i - 1]) ? read(defined.exportsOf(sorted[i - 1]), "default") : undefined;
+    const twin = read(flags, "reactProfilingEnabled") !== undefined ? i + 1 : i - 1;
+    if (state[twin] !== UNSEEN || defined.initialised(sorted[twin])) return;
+    state[twin] = BROKEN;
+    passedOver.push(sorted[twin] as CacheId);
+  }
+
   function classify(i: number, exports: any): void {
     state[i] = SEEN;
     seenExports[i] = exports;
@@ -411,6 +432,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
       second[i] = NOTHING;
       return;
     }
+    if (typeof read(exports, "findHostInstance_DEPRECATED") === "function") passOverTwin(i);
     const def = defaultOf(exports);
     if (def === NOTHING) {
       first[i] = exports;
@@ -446,7 +468,13 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     }
     if (!force) return false;
     const t0 = clock();
-    const r = defined.load(id);
+    loadingNow++;
+    let r: { ok: boolean; exports: any };
+    try {
+      r = defined.load(id);
+    } finally {
+      loadingNow--;
+    }
     initMsExact += clock() - t0;
     if (!r.ok) {
       state[i] = BROKEN;
@@ -467,6 +495,11 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
    */
   function walk(filter: VdFilter, force: boolean, onHit: (i: number, value: any) => boolean, onlyUnseen?: boolean): void {
     const n = sorted.length;
+    // What Discord loaded is looked at before a search loads anything: it decides what must not be (passOverTwin).
+    if (force && !loadedSeen) {
+      loadedSeen = true;
+      for (let k = 0; k < n; k++) if (state[k] === UNSEEN && defined.initialised(sorted[k])) classify(k, defined.exportsOf(sorted[k]));
+    }
     let tested = 0;
     for (let i = 0; i < n; i++) {
       if (state[i] === SEEN) {
@@ -676,8 +709,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
    * remembered miss or list (without `known`'s ids) can't know.
    */
   function lateMatch(filter: VdFilter, known: CacheId[] | null): boolean {
-    const list = cache.broken;
-    if (!list) return false;
+    const list = (cache.broken || []).concat(passedOver);
     for (let k = 0; k < list.length; k++) {
       const i = position.get(list[k]);
       if (i === undefined || !defined.initialised(list[k]) || (known && known.indexOf(list[k]) !== -1)) continue;
@@ -1079,6 +1111,7 @@ export function createEager(defined: MetroDefined, log: Logger, discordVersion: 
     stats: snapshot,
     describe: describe,
     flushCache: flush,
+    loading: function () { return loadingNow > 0; },
     loadAsset: loadAsset,
   };
 }

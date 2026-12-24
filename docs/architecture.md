@@ -548,9 +548,12 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   otherwise the walk runs again and the entry is corrected. A `none` entry answers a miss with
   no walk while the module count is unchanged. Above 1500 entries a save keeps only those used
   this start. Filters without a key (`find(fn)` with the plugin's own function) can't be cached:
-  two closures with the same source can match different modules, so they always walk. The
-  research names no module that must never be forced, so there is no deny list beyond the
-  failed-module list. Catch-all exports (React Native's bridgeless NativeModules proxy, which
+  two closures with the same source can match different modules, so they always walk. Beyond the
+  failed-module list one module is never forced: the second build of React's renderer next to the one
+  Discord loaded (`passOverTwin`; it would take over touch events). `earlyLoad.ts` contains two more side
+  effects of loading early: moment's language files don't change the language of times
+  (`defineLocale`, only while a finder loads), and a native view registered twice keeps its first entry
+  instead of failing the second module. Catch-all exports (React Native's bridgeless NativeModules proxy, which
   claims every property) are skipped like in Fushicho's own finders.
 - **Vendetta finders: speed.** Ids are sorted once per module count (not at all when Metro
   defined them in order). For each position `eager.ts` keeps what a filter sees there: the ES
@@ -657,7 +660,11 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   (`ActionSheetTitleHeader`, `ActionSheetCloseButton`, `ActionSheetContentContainer`) returns a
   cached view of Discord's module with `ActionSheetRow`/`BottomSheetTitleHeader`, adding the old
   names (close button and content container are Fushicho's own when Discord has none);
-  `KeyboardAwareScrollView` prefers the module that also has `listenToKeyboardEvents`.
+  `KeyboardAwareScrollView` prefers the module that also has `listenToKeyboardEvents`. `findByName("create")`
+  without a second argument prefers a default export of that name (the store library plugins mean).
+  `findInReactTree` (`utils.ts`) gives a search for a list that starts with a `ButtonRow`, when it finds
+  nothing, the first list of `ActionSheetRow`s: the message menu on 357.17 has no `ButtonRow`. Not for a tree in
+  which the plugin already found an `ActionSheetRowGroup`.
 - **Stores** (`eager.ts`): `filters.byStoreName(name)` needs `getName()` (no parameters) to give the
   name and `_dispatchToken` to be present (the Flux store shape). `eager.findStore(name)`, behind
   `findByStoreName`, `findByStoreNameLazy` and `common.ThemeStore`, falls back to `getName()` alone
