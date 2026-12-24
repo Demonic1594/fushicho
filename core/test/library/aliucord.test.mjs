@@ -252,7 +252,7 @@ test("quoter: a message goes into your input as a quote, with a mention if you l
 test("yoink: the loaded messages as text", async () => {
   const w = await world("yoink");
   w.message({ id: "500", content: "one\ntwo", timestamp: new Date("2024-03-05T14:07:09Z") });
-  w.message({ id: "501", author: "100", content: "", attachments: [{ url: "https://cdn.example/a.png" }], messageReference: { message_id: "500" } });
+  w.message({ id: "501", type: 19, author: "100", content: "", attachments: [{ url: "https://cdn.example/a.png" }], messageReference: { message_id: "500" } });
   assert.match((await w.command("yoink")).local[0], /2 messages/);
   const lines = w.D.copied.split("\n");
   assert.equal(lines.length, 3);
@@ -437,4 +437,15 @@ test("translate: an edited message shows its new text, not the old one's transla
   assert.equal(w.rowText(m), "Hello (translated: de \u2192 en)");
   m.content = "Hallo zusammen";
   assert.equal(w.rowText(m), "Hallo zusammen");
+});
+
+test("yoink: a forward has its text and isn't a reply; neither is a note about a pin", async () => {
+  const w = await world("yoink");
+  w.message({ id: "500", type: 0, content: "", messageReference: { type: 1, message_id: "400", channel_id: "11" }, messageSnapshots: [{ message: { content: "from afar", attachments: [{ url: "https://cdn.example/b.png" }] } }] });
+  w.message({ id: "501", type: 6, content: "", messageReference: { type: 0, message_id: "400" } });
+  w.message({ id: "502", type: 19, content: "yes", messageReference: { type: 0, message_id: "400" } });
+  await w.command("yoink");
+  const rows = w.D.copied.split("\n").slice(1).map((l) => l.split("\t"));
+  assert.deepEqual(rows.map((r) => r[2]), ["", "", "400"]);
+  assert.deepEqual(rows[0].slice(5), ["from afar", "https://cdn.example/b.png"]);
 });
