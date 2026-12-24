@@ -34,7 +34,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Don't round my timestamps](vencord/dont-round-my-timestamps.js) | 7.6 years ago shows as 7 years, not 8. | DontRoundMyTimestamps | Lexi |
 | [Friend invites](vencord/friend-invites.js) | /friendinvite makes a link that adds you as a friend, lists yours, or revokes them all.<br>*Different here:* One command with three choices instead of three commands. | FriendInvites | afn, Dziurwa |
 | [Hide media](vencord/hide-media.js) | Hides the pictures, videos and embeds of a message you pick.<br>*Different here:* A row in the long-press menu instead of a button on the message. It remembers the last 500 messages. | HideMedia | Ven, c0nnorgg |
-| [I love spam](vencord/i-love-spam.js) | Shows messages Discord hides because it takes the sender for a spammer. | iLoveSpam | botato, Nyako |
+| [I love spam](vencord/i-love-spam.js) | No question before you jump to a message Discord takes for spam, and no spam mark on members.<br>*Different here:* The original brings back messages that Discord hides in the chat. Discord on Android doesn't hide them there, so only the question and the mark are left to remove. | iLoveSpam | botato, Nyako |
 | [Image link](vencord/image-link.js) | Keeps the link visible when a message is only a link to a picture. | ImageLink | Kyuuhachi, Sqaaakoi |
 | [IRC colors](vencord/irc-colors.js) | Gives everyone a name colour of their own, always the same.<br>*Different here:* Colours names in the chat, not in the member list. | IrcColors | Grzesiek11, jamesbt365 |
 | [Keep current channel](vencord/keep-current-channel.js) | Opens Discord in the channel you were in last, also after switching accounts. | KeepCurrentChannel | Nuckyz |
@@ -115,7 +115,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Anti reaction delete](bluecord/anti-reaction-delete.js) | Reactions that others take away stay visible. | Anti Reaction Delete | Blue |
 | [Do not add](bluecord/do-not-add.js) | Leaves groups that others add you to.<br>*Different here:* It leaves without the note others get, and works while Discord runs. | Do Not Add | Blue |
 | [Exact timestamps](bluecord/exact-timestamps.js) | Shows the exact date and time on every message. | Exact Timestamps | Blue |
-| [High quality icons](bluecord/high-quality-icons.js) | Loads profile pictures in the chat in a higher quality.<br>*Different here:* Profile pictures in the chat, not server icons. It uses more data. | High Quality Icons | Blue |
+| [High quality icons](bluecord/high-quality-icons.js) | Loads profile pictures in the chat at up to 1024 pixels instead of Discord's 480.<br>*Different here:* Profile pictures in the chat, not server icons. The chat draws them small, so you will hardly see a difference, and it uses more data. | High Quality Icons | Blue |
 | [Media spoilers](bluecord/media-spoilers.js) | Pictures and videos you send are spoilers. | Media Spoilers | Blue |
 | [Message colors](bluecord/message-colors.js) | Your own colours for names and texts in the chat, yours and other people's.<br>*Different here:* One plugin for the two settings Bluecord has. | Text Color Mode and Custom Message Name Colors | Blue |
 | [Reject incoming calls](bluecord/reject-incoming-calls.js) | Rejects every call as soon as it comes in.<br>*Different here:* It works while Discord runs; a call that arrives as a notification while Discord is closed still shows. | Reject Incoming Calls | Blue |

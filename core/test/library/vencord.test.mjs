@@ -662,16 +662,16 @@ test("irc-colors: a word of your own deals the colours anew", async () => {
   assert.notEqual(await color("x"), await color());
 });
 
-test("i-love-spam and image-link: the open chat is drawn again when they are turned on or off", async () => {
+test("image-link: the open chat is drawn again when it is turned on or off; i-love-spam changes nothing there", async () => {
   const modules = [atPath(6021, "modules/messages/isSpam.tsx", "exports.isSpam = function () { return true; }; exports.isSpammer = function () { return true; }"), { id: 6020, code: "module.exports = { hasOnlySimpleEmbed: function () { return true; }, isSingleLinkContent: function () { return true; } };" }];
-  for (const name of ["i-love-spam", "image-link"]) {
+  for (const [name, change] of [["i-love-spam", 0], ["image-link", 1]]) {
     const w = await open(name, {}, [{}, {}], { modules });
     w.fushicho.plugins.setEnabled("vencord-" + name, false);
     await w.draw();
-    assert.equal(w.chat.changes.length, 1, name);
+    assert.equal(w.chat.changes.length, change, name);
     w.fushicho.plugins.setEnabled("vencord-" + name, true);
     await w.draw();
-    assert.equal(w.chat.changes.length, 2, name);
+    assert.equal(w.chat.changes.length, 2 * change, name);
   }
 });
 
@@ -792,10 +792,11 @@ test("unindent: also the code blocks you read", async () => {
 });
 
 test("user-messages-pronouns: not for bots; they appear in the open chat once a profile has loaded", async () => {
-  const w = await open("user-messages-pronouns", {}, [{ author: "200" }, { author: "300" }]);
+  const w = await open("user-messages-pronouns", {}, [{ author: "200" }, { author: "300" }, { author: "100" }]);
   w.D.profiles = { 200: { pronouns: "she/her" }, 300: { pronouns: "it/its" } };
-  await w.dispatch({ type: "USER_PROFILE_FETCH_SUCCESS" });
+  await w.dispatch({ type: "USER_PROFILE_FETCH_SUCCESS", userId: "200", userProfile: { user_profile: { pronouns: "she/her" } } });
   await w.draw();
+  assert.deepEqual(plain(w.chat.changes), [[[2, "500"]]], "only that person's messages are drawn again");
   assert.equal(w.shown("500").timestamp, "Today at 12:00 · she/her");
   assert.equal(w.shown("501").timestamp, "Today at 12:00");
 });
