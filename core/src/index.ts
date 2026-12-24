@@ -40,6 +40,8 @@ import { createDiscordHelpers } from "./discord";
 import { createLibrary } from "./library";
 import { builtInPlugins } from "./library/builtins";
 import { createLibraryScreens, joinExtensions } from "./library/screens";
+import { createThemes } from "./themes";
+import { createThemeScreens } from "./themes/screens";
 import { buildDiagnostics } from "./diagnostics";
 import { checkParts } from "./parts";
 import { createToast } from "./ui/toast";
@@ -49,6 +51,8 @@ declare const __FUSHICHO_VERSION__: string;
 
 const VERSION = typeof __FUSHICHO_VERSION__ === "string" ? __FUSHICHO_VERSION__ : "0.0.0-dev";
 const BOOT_OK_DELAY_MS = 10000;
+/** A theme made for another Discord version is made again this long after the start, when things are calm. */
+const THEME_CHECK_DELAY_MS = 3000;
 /** How much longer boot.ok waits for Vendetta plugins that are still starting. */
 const BOOT_OK_EXTRA_WAIT_MS = 20000;
 /** native.safeModeReason when the loader could not read config.json (contract section 5). */
@@ -246,6 +250,23 @@ function main(): void {
     }
     return createScope(owner, patcherCore.create(owner), metro, log, metroInternals.isModuleExports);
   }
+
+  // ---------------------------------------------------------------- themes
+  // Before Discord's code runs: its colours have to be there before anything reads them.
+  const colorTable = metro.filters.byProps("SemanticColor", "RawColor");
+  const themes = createThemes({
+    config: config,
+    bridge: bridge,
+    waitFor: function (callback) { metro.waitFor(colorTable, callback); },
+    find: function () { return metro.find(colorTable); },
+    text: typeof G.__fushicho_theme === "string" ? G.__fushicho_theme : null,
+    build: native.discord.versionCode + "/" + native.discord.bundleKey,
+    safeMode: function () { return safeMode; },
+    log: createLogger("themes"),
+    fetchText: makeFetchText(),
+  });
+  themes.start();
+  onReady(function () { later(themes.afterStart, THEME_CHECK_DELAY_MS); });
 
   // ---------------------------------------------------------------- tweaks
   const discordVersion = native.discord.versionName
@@ -548,6 +569,7 @@ function main(): void {
         bridgeProblem: bridgeInternals.problem(),
         moduleCount: metro.moduleCount,
         pathCount: metro.pathCount,
+        theme: themes.describe() && themes.describe() + "; Android: " + (native.nativeTheme || "nothing reported"),
         tweaks: tweaks.api.list(),
         tweakSummary: summary,
         plugins: inUse(plugins.api.list()).map(function (p) { return Object.assign({}, p, { times: p.running ? plugins.api.speed(p.id) : [] }); }),
@@ -619,6 +641,14 @@ function main(): void {
     log: createLogger("library"),
   });
 
+  const themeScreens = createThemeScreens({
+    themes: themes,
+    safeMode: function () { return safeMode; },
+    restart: function () { restart(); },
+    toast: function (t) { toast(t); },
+    log: createLogger("themes"),
+  });
+
   const settingsScope = makeScope("settings");
   const settings = createSettingsUi({
     metro: metro,
@@ -656,7 +686,7 @@ function main(): void {
     crashes: crashHistory.list,
     clearCrashes: crashHistory.clear,
     toast: toast,
-    extensions: joinExtensions([library, compat.screens]),
+    extensions: joinExtensions([themeScreens, library, compat.screens]),
     hiddenRoutes: compat.routes,
   });
   kitFrom = settings;

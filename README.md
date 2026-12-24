@@ -13,7 +13,7 @@
 
 **A lightweight client mod for the official Discord Android app: small speed tweaks, a plugin API, and a safe mode that keeps Discord usable.**
 
-[Install](docs/install.md) · [Plugins](plugins/library/README.md) · [Write a plugin](docs/plugins.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
+[Install](docs/install.md) · [Plugins](plugins/library/README.md) · [Themes](docs/themes.md) · [Write a plugin](docs/plugins.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -81,6 +81,10 @@ Discord would otherwise do.
   Each was run inside the real code of Discord 357.17 on a PC; not all of them
   were tried on a phone yet.
   See the [list](plugins/library/README.md).
+- **Themes.** Fushicho reads the colour themes made for Vendetta, Bunny, Revenge, Kettu
+  and Unbound: paste a link in Settings > Fushicho > Themes, look at it, use it.
+  Themes written for Discord's older colour names are translated, so they reach most
+  of today's Discord. Not yet confirmed on a phone. See [Themes](docs/themes.md).
 - **Vendetta plugins.** Plugins made for Vendetta, Bunny, Revenge and Kettu
   can be added in Settings > Fushicho > Plugins, from their URL or from a public
   list you can search there. Fushicho shows

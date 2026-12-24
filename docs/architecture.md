@@ -118,8 +118,10 @@ globalThis.__fushicho_native = {
   startedAt: 1765000000123,             // System.currentTimeMillis() when the loader started in this process
   syscolors: {                          // Android 12+ only; left out otherwise
     neutral1: ["#ffffff", "#fcfcfc", ...13 entries], neutral2: [...], accent1: [...], accent2: [...], accent3: [...]
-  }
+  },
+  nativeTheme: "512 colours"            // only while a theme is on (section 8); left out otherwise
 };
+globalThis.__fushicho_theme = "...";    // only while a theme is on: the text of home/themes/active.json
 ```
 
 `nativeTweaks` is keyed by tweak id (don't rely on key order). Every entry has exactly
@@ -175,9 +177,13 @@ the loader has read the file again.
   "safeMode": false,
   "devCore": false,
   "tweaks": { "<tweakId>": true },
-  "plugins": { "disabled": [], "enabled": [], "settings": { "<pluginId>": {} } }
+  "plugins": { "disabled": [], "enabled": [], "settings": { "<pluginId>": {} } },
+  "themes": { "on": "<key>", "list": [{ "key": "<key>", "name": "Harbor", "source": "https://…" }] }
 }
 ```
+
+`themes` is there once a theme was added (section 8). `on` is the key of the theme that shows,
+`""` for Discord's own look; `source` is `""` for a theme that was pasted.
 
 A tweak missing from `tweaks` uses its own default.
 
@@ -895,3 +901,44 @@ tweak id: `{ "state": "active" | "partial" | "not found" | "off" | "error", "fou
 and bad ids are dropped; names and notes are capped) and shows those states. A missing field or a
 missing id means `unknown`; a switch changed since the start means `restartNeeded`. An optional
 `startedAt` (`Date.now()` when the loader started in Discord's process) feeds `startupTimings`.
+
+## 8. Themes
+
+Settings > Fushicho > Themes; for users: [themes.md](themes.md). `core/src/themes/colors.ts` reads a
+theme and works out its colours, `index.ts` stores and applies them, `screens.ts` draws the pages.
+`NativeTheme.kt` and `logic/ThemeColors.kt` are the loader's side.
+
+**Work once, use often.** A theme is turned into colours when it is picked, from the colour table of
+the Discord that runs. A start only reads the result. Files in `home/themes/`:
+
+| File | Holds |
+|---|---|
+| `<key>.json` | A kept theme as `colors.ts` read it. The key is a short name plus 6 digits of a hash of its link (or of its text), so the same link replaces the theme from before. |
+| `active.json` | `{ v: 1, key, build, colors: [hex…], names: { TOKEN: [i, i, i, i] }, raw: { NAME: hex } }`. Each colour is in it once. A name has its place in `colors` for the looks dark, darker, midnight and light, or -1 for Discord's own. |
+| `native.json` | `{ v: 1, key, names: { resource: hex }, raw: { dark: { resource: hex }, … } }`, by the names of Android's resources: `border_subtle_dark` for a see-through colour, `neutral_86` for a solid one, which the four looks can use for different things. |
+
+`build` is Discord's version plus `BUILDER` in `index.ts`. When it isn't the one that runs, the start
+still uses the file, and the theme is built again afterwards for the next one. Raise `BUILDER` when
+`colors.ts` makes other colours of the same theme. A missing or broken file is built again too; the
+Themes page then asks for a restart. `config.json` is written after both files, and when anything
+fails the files from before are put back.
+
+**Discord's JavaScript.** Its colours are one table: `SemanticColor` (a name to a raw colour and an
+opacity per look) and `RawColor`. The core writes the theme into that table as soon as the module
+exists and before anything has read it (`metro.waitFor`), so nothing is wrapped and reading a colour
+costs what it did. That is too early for the bridge, whose answers come later, so the loader hands
+over `active.json` as `__fushicho_theme`. The core checks the colours again (only `#rrggbb` and
+`#rrggbbaa`) and looks only Discord's own names up in the file. New raw colours get names that start
+with `FUSHICHO_` and aren't enumerable, so lists of Discord's raw colours stay as they were.
+`gradient` is removed from the names a theme colours: Nitro's gradients would show in some places
+only. It is all or nothing: a table that has another shape or can't be written is put back as it was.
+
+**Android's side** draws the chat among other things, and reads its colours from resources. The loader
+hooks `Resources.getColor(int, Theme)` and `Resources.getColorStateList(int, Theme)`, which every
+native colour goes through, and `com.discord.theme.ThemeModule.updateTheme(String)` for the look
+Discord shows. An id's name is looked up once per look. Colours read through a `TypedArray` are left
+alone: that is a hot path in Android, with little to gain. Nothing is hooked until a theme is on.
+
+**When it stays off.** In safe mode neither side gets the theme. After starts that died before
+Discord's bundle loaded, the loader doesn't hook, like the other native tweaks (section 5).
+Diagnostics have one line, `Theme: Harbor (harbor-0153c3), 286 of 454 colours; Android: 512 colours`.

@@ -1,5 +1,3 @@
-// DRAFT, not run yet: tests for src/themes/index.ts, which is not written. Move to
-// test/themes.test.mjs (and fix the two import paths) together with that file.
 // Themes in Discord: kept, built, written into Discord's colour table before
 // its first use (src/themes/index.ts).
 import assert from "node:assert/strict";
@@ -7,9 +5,9 @@ import { test } from "node:test";
 import { definitions, discordRaw } from "./helpers/colors.mjs";
 import { loadSrc, memLog } from "./helpers/unit.mjs";
 
-const { createThemes, readSaved } = await loadSrc("src/themes/index.ts");
+const { createThemes, readSaved, savedColor } = await loadSrc("src/themes/index.ts");
 
-export const HARBOR = {
+const HARBOR = {
   name: "Harbor", spec: 2, authors: [{ name: "Someone", id: "1" }],
   semanticColors: { BACKGROUND_PRIMARY: ["#10202a", "#e8f1f2"], BACKGROUND_TERTIARY: ["#081016", "#cfdfe2"], HEADER_PRIMARY: ["#f2fbff", "#06141b"], TEXT_NORMAL: ["#cfe4ee", "#12303f"], TEXT_MUTED: ["#7fa0b0", "#4a6b7a"] },
   rawColors: { BRAND_500: "#2fb8a0", RED_400: "#ff6b6b" },
@@ -129,7 +127,7 @@ test("after a Discord update the theme goes on as it was built, and is built aga
   await next.themes.afterStart();
   const saved = readSaved(next.files["themes/active.json"]);
   assert.equal(saved.build.includes("358001"), true);
-  assert.equal(saved.names.darker.NEW_TEXT, "#cfe4ee");
+  assert.equal(savedColor(saved, "NEW_TEXT", "darker"), "#cfe4ee");
   assert.equal(next.themes.restartNeeded(), false, "nothing to ask the user for");
   const files = { ...next.files };
   const same = next.again({ build: "358001" });
@@ -162,9 +160,16 @@ test("what was lost or half-written is put right: a missing, broken or other the
 });
 
 test("colours in a saved file are checked again: only #rrggbb and #rrggbbaa ever reach Discord", () => {
-  const s = readSaved(JSON.stringify({ v: 1, key: "a-000000", build: "b", names: { darker: { TEXT_DEFAULT: "red", TEXT_MUTED: "#12345678", bad: "#123456", TEXT_LINK: 5 }, nope: { A: "#000000" } }, raw: { RED_400: "#ff0000", RED_500: "url(x)" } }));
-  assert.deepEqual(s.names, { dark: {}, darker: { TEXT_MUTED: "#12345678" }, midnight: {}, light: {} });
+  const text = JSON.stringify({ v: 1, key: "a-000000", build: "b", colors: ["#111111", "red", "#12345678", 5, "url(x)"],
+    names: { TEXT_DEFAULT: [0, 1, 2, 3], TEXT_MUTED: [4, 9, -1, "length"], TEXT_LINK: "0", TEXT_STRONG: null, NOT_DISCORDS: [0, 0, 0, 0] }, raw: { RED_400: "#ff0000", RED_430: "url(x)" } });
+  const s = readSaved(text);
+  assert.deepEqual(["dark", "darker", "midnight", "light"].map((b) => savedColor(s, "TEXT_DEFAULT", b)), ["#111111", undefined, "#12345678", undefined]);
   assert.deepEqual(s.raw, { RED_400: "#ff0000" });
+  const w = world({ text, config: { data: { themes: { on: "a-000000", list: [{ key: "a-000000", name: "A", source: "" }] } }, saves: 0 } });
+  w.load();
+  const own = discord();
+  assert.deepEqual(["dark", "darker", "midnight", "light"].map((b) => w.D.resolve(b, "TEXT_DEFAULT")), ["#111111", own.resolve("darker", "TEXT_DEFAULT"), "#12345678", own.resolve("light", "TEXT_DEFAULT")]);
+  for (const n of ["TEXT_MUTED", "TEXT_LINK", "TEXT_STRONG"]) for (const b of ["dark", "light"]) assert.equal(w.D.resolve(b, n), own.resolve(b, n), n);
   for (const no of [null, "", "null", "{", JSON.stringify({ v: 2, key: "a-000000" }), JSON.stringify({ v: 1 })]) assert.equal(readSaved(no), null, String(no));
 });
 
@@ -188,7 +193,7 @@ test("the same theme again replaces itself; removing the one that is on goes bac
   web[URL] = JSON.stringify({ ...HARBOR, name: "Harbor 2", semanticColors: { ...HARBOR.semanticColors, TEXT_NORMAL: ["#ffffff", "#000000"] } });
   assert.equal(await add(w), key);
   assert.deepEqual(w.themes.list().map((t) => t.name), ["Harbor 2"]);
-  assert.equal(readSaved(w.files["themes/active.json"]).names.darker.TEXT_DEFAULT, "#ffffff", "the one that is on is built again");
+  assert.equal(savedColor(readSaved(w.files["themes/active.json"]), "TEXT_DEFAULT", "darker"), "#ffffff", "the one that is on is built again");
   await w.themes.remove(key);
   assert.deepEqual([w.themes.list(), w.files], [[], {}]);
   assert.equal(w.config.data.themes.on, "");
@@ -211,9 +216,49 @@ test("a theme that can't be used is refused with the reason, and what was on sta
   assert.equal(full.themes.list()[0].on, false);
   const none = world({ web, missing: true });
   await assert.rejects(none.themes.use(await add(none)), /Discord's colours/);
-  const unsaved = world({ web, flush: false });
-  await assert.rejects(unsaved.themes.use(await add(unsaved)), /saved/);
+  const opts = { web };
+  const unsaved = world(opts);
+  const u = await add(unsaved);
+  opts.flush = false;
+  await assert.rejects(unsaved.themes.use(u), /saved/);
   assert.equal(unsaved.themes.list()[0].on, false);
+  assert.deepEqual(Object.keys(unsaved.files), ["themes/" + u + ".json"], "no colours left for the next start");
+});
+
+test("a theme for dark looks only: the light look keeps every colour of Discord's, also those of raw colours the theme changes", async () => {
+  const dark = { spec: 3, main: { type: "dark", semantic: { TEXT_DEFAULT: "#cfe4ee", CHANNEL_BACKGROUND_DEFAULT: "#10202a" }, raw: { RED_400: "#ff6b6b", RED_430: "#ff0000" } }, display: { name: "Dusk", authors: [{ name: "Ada" }, { name: "Bo" }] } };
+  const web = { [URL]: JSON.stringify(dark) };
+  const w = world({ web });
+  const c = await w.themes.check(URL);
+  assert.deepEqual([c.name, c.by, c.dark, c.light], ["Dusk", "Ada, Bo", true, false]);
+  await w.themes.use(await w.themes.add(c));
+  const next = w.again();
+  next.load();
+  const own = discord();
+  for (const name of Object.keys(own.SemanticColor)) assert.equal(next.D.resolve("light", name), own.resolve("light", name), name);
+  assert.equal(next.D.resolve("darker", "STATUS_DANGER"), "#ff6b6b");
+  assert.deepEqual(JSON.parse(next.files["themes/native.json"]).raw.light, {});
+});
+
+test("a preview shows what the theme will look like, from Discord's own colours, whichever theme is on", async () => {
+  const w = world();
+  const c = await w.themes.check(URL);
+  const p = w.themes.preview(c.theme, "darker");
+  assert.deepEqual([p.background, p.text, p.muted], ["#10202a", "#cfe4ee", "#7fa0b0"]);
+  await w.themes.use(await w.themes.add(c));
+  const next = w.again();
+  next.load();
+  assert.deepEqual(next.themes.preview(c.theme, "darker"), p);
+  assert.equal(world({ missing: true }).themes.preview(c.theme, "darker"), null);
+});
+
+test("two quick taps: the last one wins, and the files belong to it", async () => {
+  const web = { [URL]: JSON.stringify(HARBOR), "https://example.com/moss.json": JSON.stringify({ ...HARBOR, name: "Moss" }) };
+  const w = world({ web });
+  const [a, b] = [await add(w), await add(w, "https://example.com/moss.json")];
+  await Promise.all([w.themes.use(a), w.themes.use(b), w.themes.use(a), w.themes.use(b)]);
+  assert.equal(w.themes.list().filter((t) => t.on)[0].key, b);
+  assert.deepEqual(["active", "native"].map((f) => JSON.parse(w.files["themes/" + f + ".json"]).key), [b, b]);
 });
 
 test("a table that can't be written is left as it is, with a line in the log", async () => {

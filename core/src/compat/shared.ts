@@ -105,7 +105,7 @@ export function makeIdentity(version: string, sysColors: any): any {
 /**
  * Sets the globals Vendetta-family loaders provide, each only when nothing
  * else set it: `__vendetta_loader`, `__vendetta_syscolors` (only with the
- * loader's colours) and `__vendetta_theme` (null: Fushicho has no themes).
+ * loader's colours) and `__vendetta_theme` (null: no theme of Vendetta's own).
  * Called when the first Vendetta plugin starts, never at boot.
  */
 export function installLoaderGlobals(identity: any, sysColors: any, log: Logger): void {

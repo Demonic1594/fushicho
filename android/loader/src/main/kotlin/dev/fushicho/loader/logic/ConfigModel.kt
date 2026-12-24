@@ -13,6 +13,8 @@ object ConfigModel {
     const val PLUGINS = "plugins"
     const val DISABLED = "disabled"
     const val SETTINGS = "settings"
+    const val THEMES = "themes"
+    private val THEME_KEY = Regex("[a-z0-9][a-z0-9-]{0,60}")
 
     fun defaults(): MutableMap<String, Any?> = normalize(null).config
 
@@ -59,6 +61,10 @@ object ConfigModel {
     fun isSafeMode(config: Map<String, Any?>): Boolean = config[SAFE_MODE] == true
 
     fun isDevCore(config: Map<String, Any?>): Boolean = config[DEV_CORE] == true
+
+    /** The theme that is on (a file name without its ending), or null. The core keeps the list (core/src/themes). */
+    fun activeTheme(config: Map<String, Any?>): String? =
+        ((config[THEMES] as? Map<*, *>)?.get("on") as? String)?.takeIf(THEME_KEY::matches)
 
     /** A tweak missing from `tweaks` (or with a non-boolean value) uses its own default. */
     fun isTweakEnabled(config: Map<String, Any?>, id: String, default: Boolean): Boolean =

@@ -50,6 +50,7 @@ class Fushicho(
     private val pluginsDir = File(home, "plugins")
     private val nativeFile = File(home, "native.js")
     private val devCoreFile = File(home, "dev/fushicho.js")
+    private val themesDir = File(home, "themes")
 
     private val configStore = ConfigStore(File(home, "config.json"))
     private val fastCore = FastCoreFiles(home, modulePath?.let(::File))
@@ -63,6 +64,12 @@ class Fushicho(
 
     /** Starts that applied native tweaks and then died before Discord's bundle loaded (see [NativeTweakGuard]). */
     private val nativeGuard = NativeStartGuard(CounterFile(File(home, "native-pending")), ExitReasons)
+
+    /** The theme that is on, in what Discord draws natively. */
+    private val nativeTheme = NativeTheme(themesDir)
+
+    /** Discord's class loader once this start may hook for a theme, see [applyNativeTweaks]. */
+    private var themeHooks: ClassLoader? = null
 
     /** What the native tweaks did at start; refreshed (not replaced) each time native.js is built. */
     @Volatile
@@ -121,6 +128,21 @@ class Fushicho(
         nativeOutcomes = TweakRunner.applyAll(NativeTweaks.all, config, classLoader, skip)
         nativeOutcomes.forEach { loggedDetails[it.id] = TweakReport.detail(it) }
         logNativeSummary(nativeOutcomes)
+        // Its hooks are native changes too: not after starts that failed, nor in safe mode.
+        if (skip == null) themeHooks = classLoader
+        if (!ConfigModel.isSafeMode(config)) nativeTheme.use(ConfigModel.activeTheme(config), themeHooks)
+    }
+
+    /** The colours of the theme that is on for the core, and the same theme natively; none in safe mode. */
+    private fun themeForCore(config: Map<String, Any?>, safeMode: Boolean): String? = try {
+        val key = if (safeMode) null else ConfigModel.activeTheme(config)
+        // Again here: a reload of Discord's JavaScript may start with another theme than the app did.
+        nativeTheme.use(key, themeHooks)
+        val file = File(themesDir, "active.json")
+        if (key != null && file.isFile && file.length() <= MAX_THEME_BYTES) file.readText(Charsets.UTF_8) else null
+    } catch (t: Throwable) {
+        Logger.e("Could not read the theme; Discord's own colours are used", t)
+        null
     }
 
     /**
@@ -257,6 +279,7 @@ class Fushicho(
 
         val versions = DiscordInfo.versions(packageName)
         Logger.i("Discord ${versions?.first ?: "?"} (${versions?.second ?: "?"}), safe mode: ${decision.reason ?: "off"}")
+        val theme = themeForCore(config, decision.safeMode)
         val payload = PayloadBuilder.build(
             loaderVersion = LoaderInfo.VERSION,
             bridgeVersion = LoaderInfo.BRIDGE_VERSION,
@@ -270,6 +293,8 @@ class Fushicho(
             nativeTweaks = nativeTweaksPayload(),
             startedAt = startedAt,
             syscolors = SystemColorsReader.get(),
+            theme = theme,
+            nativeTheme = nativeTheme.note,
         )
         AtomicFiles.writeText(nativeFile, payload, sync = false)
 
@@ -321,5 +346,9 @@ class Fushicho(
         } catch (t: Throwable) {
             Logger.e("Startup step '$name' failed and was skipped", t)
         }
+    }
+
+    private companion object {
+        const val MAX_THEME_BYTES = 2 * 1024 * 1024L
     }
 }

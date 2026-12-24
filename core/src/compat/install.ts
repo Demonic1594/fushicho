@@ -67,11 +67,14 @@ function fail(message: string): never {
   throw new Error(message);
 }
 
-/** Checks and normalises a plugin URL to its folder form (ending in "/"). Throws an Error a user can read. */
-export function normalizeSource(input: unknown): string {
-  if (typeof input !== "string") fail("Enter the plugin's URL.");
+/**
+ * Checks a link that someone typed or pasted. Throws an Error a user can read.
+ * `what` is "plugin" or "theme"; `trim` may change the link before its path is checked.
+ */
+export function httpsUrl(input: unknown, what: string, trim?: (url: string) => string): string {
+  if (typeof input !== "string") fail("Enter the " + what + "'s URL.");
   let url = (input as string).trim();
-  if (!url) fail("Enter the plugin's URL.");
+  if (!url) fail("Enter the " + what + "'s URL.");
   if (url.length > LIMITS.url) fail("That URL is too long.");
   if (/[\s\u0000-\u001f\u007f]/.test(url)) fail("The URL can't contain spaces or control characters.");
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(url);
@@ -82,21 +85,29 @@ export function normalizeSource(input: unknown): string {
   // A URL parser turns "\\" into "/" and "%2e%2e" into "..": the folder fetched
   // must be the folder shown.
   if (/\\|%(?:2e|2f|5c)/i.test(url)) fail("That URL's path doesn't look right.");
-  url = url.replace(/(?:manifest\.json|index\.js)$/i, "");
-  if (url.charAt(url.length - 1) !== "/") url += "/";
+  if (trim) url = trim(url);
   const rest = url.slice("https://".length);
-  const slash = rest.indexOf("/");
+  const slash = (rest + "/").indexOf("/");
   const host = rest.slice(0, slash);
   if (host.indexOf("@") !== -1) fail("The URL can't contain a user name or password.");
   if (!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d{1,5})?$/.test(host)) fail("That URL's host doesn't look right.");
   // A named host: an address like 192.168.1.2 isn't one (no top-level domain is all digits).
-  if (/\.\d+(:\d{1,5})?$/.test(host)) fail("Use the plugin's web address, not an IP address.");
+  if (/\.\d+(:\d{1,5})?$/.test(host)) fail("Use the " + what + "'s web address, not an IP address.");
   const path = rest.slice(slash + 1);
-  const segments = path.split("/").slice(0, -1);
+  const segments = path.split("/");
   for (let i = 0; i < segments.length; i++) {
-    if (segments[i] === "" || segments[i] === "." || segments[i] === "..") fail("That URL's path doesn't look right.");
+    const last = i === segments.length - 1;
+    if ((segments[i] === "" && !last) || segments[i] === "." || segments[i] === "..") fail("That URL's path doesn't look right.");
   }
   return "https://" + host.toLowerCase() + "/" + path;
+}
+
+/** Checks and normalises a plugin URL to its folder form (ending in "/"). Throws an Error a user can read. */
+export function normalizeSource(input: unknown): string {
+  return httpsUrl(input, "plugin", function (url) {
+    url = url.replace(/(?:manifest\.json|index\.js)$/i, "");
+    return url.charAt(url.length - 1) === "/" ? url : url + "/";
+  });
 }
 
 /** A file-name-safe, stable name for a source: its last folder name and a short hash of the whole URL. */

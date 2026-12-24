@@ -76,6 +76,8 @@ export interface ScreenDeps {
 export interface ScreenExtensions {
   pageTitle(name: string): string | null;
   page(name: string, k: Kit, nav: Nav): any[];
+  /** Groups on the first page, below "Plugins". */
+  mainPage?(k: Kit, nav: Nav): any[];
   /** Groups above and below the lists on the Plugins page. */
   pluginsTop?(k: Kit, nav: Nav): any[];
   pluginsPage?(k: Kit, nav: Nav): any[];
@@ -289,6 +291,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
             icon: k.icon(failed ? "CircleErrorIcon" : "PuzzlePieceIcon"), arrow: true, onPress: function () { nav.open("plugins"); },
           }),
         ]),
+        ...extra("the themes", deps.extensions && deps.extensions.mainPage ? function () { return deps.extensions!.mainPage!(k, nav); } : null),
         k.group("tweaks", "Tweaks", [
           k.switchRow({
             key: "safe", label: "Safe mode", subLabel: safeModeNote(s), icon: k.icon("ShieldIcon"), value: s.safeMode,

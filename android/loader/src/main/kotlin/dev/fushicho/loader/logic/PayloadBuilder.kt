@@ -3,6 +3,7 @@ package dev.fushicho.loader.logic
 /** Builds `home/native.js` (docs/architecture.md section 2). */
 object PayloadBuilder {
     const val GLOBAL = "__fushicho_native"
+    const val THEME_GLOBAL = "__fushicho_theme"
 
     fun build(
         loaderVersion: String,
@@ -21,6 +22,10 @@ object PayloadBuilder {
         startedAt: Long? = null,
         /** [SystemColors.read] output, or null to leave `syscolors` out (before Android 12, or it failed). */
         syscolors: Map<String, List<String>>? = null,
+        /** The text of `themes/active.json` when a theme is on: the core needs it before Discord's code runs. */
+        theme: String? = null,
+        /** [dev.fushicho.loader.NativeTheme.note]. */
+        nativeTheme: String? = null,
     ): String {
         val payload = linkedMapOf<String, Any?>(
             "loaderVersion" to loaderVersion,
@@ -33,12 +38,15 @@ object PayloadBuilder {
             "startedAt" to startedAt,
         )
         if (syscolors != null) payload["syscolors"] = syscolors
+        if (nativeTheme != null) payload["nativeTheme"] = nativeTheme
         // Parsed with JSON.parse rather than written as an object literal, so a stored "__proto__"
         // key stays an ordinary key. U+2028/U+2029 are escaped for engines older than ES2019.
         // The config is one level down here, so every config that could be stored still fits.
-        val json = org.json.JSONObject.quote(JsonValues.stringify(payload, wrapped = 1))
-            .replace("\u2028", "\\u2028")
-            .replace("\u2029", "\\u2029")
-        return "globalThis.$GLOBAL = JSON.parse($json);\n"
+        val payloadLine = "globalThis.$GLOBAL = JSON.parse(${literal(JsonValues.stringify(payload, wrapped = 1))});\n"
+        // Only text here: the core parses it when it needs it, and a broken file breaks nothing else.
+        return if (theme == null) payloadLine else payloadLine + "globalThis.$THEME_GLOBAL = ${literal(theme)};\n"
     }
+
+    private fun literal(text: String): String =
+        org.json.JSONObject.quote(text).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 }

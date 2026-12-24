@@ -20,6 +20,13 @@ on Android 17; the core runs inside Discord (its start notice shows).
   have a similar plugin, both are there. Each was also run inside the real code
   of Discord 357.17, on a PC without a server or a screen; not all of them on a
   phone yet.
+- **Themes** (Settings > Fushicho > Themes): colour themes made for Vendetta, Bunny,
+  Revenge, Kettu and Unbound. Paste a link or the theme itself, look at a sample in
+  its colours, then use it after a restart. Most published themes are written for
+  the colour names Discord had in 2023; those are translated, so such a theme
+  colours about 280 of Discord's 454 names instead of 59. Safe mode shows Discord's
+  own colours. Tried in the real code of Discord 357.17 on a PC; the colours of the
+  chat, which Android draws, are not confirmed on a phone yet. See docs/themes.md.
 - **Discord check** (Settings > Fushicho > Logs): which of the 61 Discord parts
   that plugins use are there in your Discord version, which changed, and what to
   open for the ones Discord loads later. A plugin's page says what that plugin

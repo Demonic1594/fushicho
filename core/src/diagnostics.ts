@@ -33,6 +33,8 @@ export interface DiagnosticsInput {
   bridgeProblem: string | null;
   moduleCount?: number;
   pathCount?: number;
+  /** The theme that is on, and how much of it Discord shows. */
+  theme?: string;
   tweaks: Array<{ id: string; enabled: boolean; state: string; stateText: string; status?: string }>;
   tweakSummary?: string;
   plugins: Array<{ id: string; name: string; version: string; kind?: string; enabled: boolean; running: boolean; error: string | null; hookErrors?: number; parts?: PluginParts; times?: HookTime[] }>;
@@ -97,6 +99,7 @@ export function buildDiagnostics(input: DiagnosticsInput, max?: number): string 
   head.push("Safe mode: " + (input.safeMode ? "on (" + v(input.safeModeReason) + ")" : "off"));
   head.push("Link to the loader: " + (input.bridgeProblem ? "not working: " + oneLine(input.bridgeProblem) : "ok"));
   head.push("Discord modules seen: " + v(input.moduleCount) + (input.pathCount ? " (" + input.pathCount + " with paths)" : ""));
+  if (input.theme) head.push("Theme: " + oneLine(input.theme));
   head.push("");
   head.push("== Tweaks");
   if (input.tweakSummary) head.push(input.tweakSummary);

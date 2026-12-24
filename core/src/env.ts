@@ -31,6 +31,8 @@ export interface NativePayload {
    * Invalid entries are left out (their state is then unknown).
    */
   nativeTweaks: Record<string, NativeTweakReport> | null;
+  /** What the loader made of the theme that is on, in words. */
+  nativeTheme: string | null;
   /** Date.now() when the loader started in Discord's process, if it said. */
   startedAt: number | null;
   /** True when `globalThis.__fushicho_native` was present at all. */
@@ -125,6 +127,7 @@ export function readNativePayload(): NativePayload {
     safeModeReason: str(n.safeModeReason),
     bridgeVersion: num(bridge.version),
     nativeTweaks: parseNativeTweaks(n.nativeTweaks),
+    nativeTheme: str(n.nativeTheme),
     startedAt: num(n.startedAt),
   };
 }
