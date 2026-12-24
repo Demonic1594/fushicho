@@ -2,8 +2,8 @@
 typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-translate",
   name: "Translate in place",
-  description: "Replaces a message with its translation, and /translate translates your own text.",
-  version: "1.0.2",
+  description: "Replaces a message with its translation, and /translate sends your own text translated.",
+  version: "1.1.0",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "Translate", by: ["Ty"] },
   settings: {
@@ -45,14 +45,14 @@ typeof fushicho === "object" && fushicho.plugins.register({
       d.addLabel(row, "translated: " + t.from + " → " + t.to);
     }, true); // first: other plugins add to the text
     d.addCommand({
-      name: "translate", description: "Translate a text",
+      name: "translate", description: "Send a text translated",
       options: [
         { name: "text", description: "The text", required: true },
         { name: "to", description: "Language code; the one in the settings if left out" },
         { name: "from", description: "Language code; found by itself if left out" },
-        { name: "send", description: "Send it instead of showing it only to you", type: "switch" },
+        { name: "send", description: "No: show it only to you", type: "switch" },
       ],
-      run: (args) => translate(args.text, args.to || api.settings.get("to"), args.from).then((t) => (args.send ? t.text : { local: t.text })),
+      run: (args) => translate(args.text, args.to || api.settings.get("to"), args.from).then((t) => (args.send === false ? { local: t.text } : t.text)),
     });
   },
 });

@@ -2,12 +2,13 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-unit-converter",
   name: "Unit converter",
   description: "Adds the other unit to lengths, weights, speeds and temperatures: 5 ft (≈ 1.52 m).",
-  version: "1.0.1",
+  version: "1.1.0",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Unit Converter", by: ["sadan", "adrian"] },
   settings: {
     items: [
-      { type: "select", key: "to", title: "Convert", default: "both", options: [
+      { type: "select", key: "to", title: "Convert", default: "auto", options: [
+        { label: "To your region's units", value: "auto", description: "ft, lb and °F in the USA, Liberia and Myanmar, m, kg and °C elsewhere" },
         { label: "To metric", value: "metric", description: "ft, lb and °F get m, kg and °C" }, { label: "To imperial", value: "imperial", description: "m, kg and °C get ft, lb and °F" }, { label: "Both ways", value: "both" },
       ] },
     ],
@@ -52,7 +53,18 @@ typeof fushicho === "object" && fushicho.plugins.register({
       if (system === "m") return size < 0.3 ? pick("in") : size > 1000 ? pick("mi") : pick("ft");
       return size < 0.3 ? pick("cm") : size > 1000 ? pick("km") : pick("m");
     }
-    const wants = (system) => { const to = api.settings.get("to"); return to === "both" || (to === "metric") === (system === "i"); };
+    let region = null; // by the phone's language: en-US
+    function own() {
+      if (region) return region;
+      const locale = typeof Intl === "object" ? Intl.DateTimeFormat().resolvedOptions().locale : "";
+      region = /[-_](?:US|LR|MM)\b/i.test(String(locale)) ? "imperial" : "metric";
+      return region;
+    }
+    function wants(system) {
+      const set = api.settings.get("to");
+      const to = set === "auto" ? own() : set;
+      return to === "both" || (to === "metric") === (system === "i");
+    }
     const convert = (text) => text.replace(MEASURE, (all, feet, inches, value, space, word) => {
       const unit = UNITS[feet ? "ft" : unitOf(word, space)];
       const n = feet ? Number(feet) + inches / 12 : number(value);

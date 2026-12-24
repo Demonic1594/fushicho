@@ -80,28 +80,28 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Channel locker](aliucord/channel-locker.js) | /lockchannel keeps you from sending messages in a channel by accident.<br>*Different here:* You can still type; sending is what is stopped. | ChannelLocker | Nyako |
 | [Clear URLs (full rules)](aliucord/clear-urls.js) | Removes tracking from links you send, by the ClearURLs project's rules for hundreds of sites.<br>*Different here:* Links in code stay as they are, and edits are cleaned too. | ClearURLs | Ushie |
 | [Delete embeds](aliucord/delete-embeds.js) | Removes the embeds of a message, or the files of your own.<br>*Different here:* It asks before it deletes files. | DeleteEmbeds | Cloudburst |
-| [First message](aliucord/first-message.js) | /firstmessage finds the first message in a channel or from a person. | FirstMessage | rushii |
+| [First message](aliucord/first-message.js) | /firstmessage finds the first message of a server, a channel or a person. | FirstMessage | rushii |
 | [Friends exporter](aliucord/friends-exporter.js) | /friendsexport copies your friends list as text.<br>*Different here:* The list goes to the clipboard instead of a file. | FriendsExporter | rushii |
 | [Gnuify](aliucord/gnuify.js) | /gnuify puts GNU/ before every word. | Gnuify | Xinto |
 | [Green text](aliucord/green-text.js) | Messages of >lines like this one turn green.<br>*Different here:* A message has one text colour here, so only messages in which every line starts with > turn green. | GreenText | Link |
 | [Hide messages](aliucord/hide-messages.js) | Takes a message off your screen until you restart Discord. | HideMessages | rushii |
 | [Highlight own messages](aliucord/highlight-own-messages.js) | Gives your own messages a background or a text colour.<br>*Different here:* Without moving your messages to the right side. | HighlightOwnMessages | Cloudburst |
-| [Message timestamps](aliucord/message-timestamps.js) | Writes the time of messages the way you want. | MessageTimestamps | LampDelivery |
+| [Message timestamps](aliucord/message-timestamps.js) | Writes the time of messages the way you want.<br>*Different here:* One format for all messages, without words of its own for today and yesterday. | MessageTimestamps | LampDelivery |
 | [More more slash commands](aliucord/more-more-slash-commands.js) | /fw, /flip, /morse, /unmorse, /bolder, /small and /smaller change the letters of your text. | MoreMoreSlashCommands | catsoft |
-| [More tags](aliucord/more-tags.js) | Shows WEBHOOK, OWNER, ADMIN, STAFF and MOD next to names in the chat.<br>*Different here:* In the chat only, without role names as tags. | MoreTags | Cloudburst |
+| [More tags](aliucord/more-tags.js) | Shows WEBHOOK, SYSTEM, OWNER, ADMIN, STAFF, MOD and VOICE MOD next to names in the chat.<br>*Different here:* In the chat only, not in the member list, on profiles and in calls. | MoreTags | Cloudburst |
 | [No reactions](aliucord/no-reactions.js) | Hides the reactions under messages. | NoReactions | HalalKing |
 | [No timestamps](aliucord/no-timestamps.js) | Hides the time next to names in the chat. | NoTimestamps | rushii |
 | [Normalize names](aliucord/normalize-names.js) | Shows names written in fancy letters with ordinary ones.<br>*Different here:* In the chat; the member list and profiles keep the fancy letters. | NormalizeNames | rushii |
 | [Quoter](aliucord/quoter.js) | Puts a message into your message box as a quote.<br>*Different here:* The quote goes in where the cursor is. | Quoter | Nyako |
 | [Reaction notifier](aliucord/reaction-notifier.js) | Tells you when someone reacts to a message of yours.<br>*Different here:* For messages Discord has loaded, and as a short note you can't tap. | ReactionNotifier | Nyako |
-| [Role members](aliucord/role-members.js) | /rolemembers lists who has a role.<br>*Different here:* Lists the members this phone has loaded; it doesn't ask Discord for the others. | RoleMembers | Nyako |
+| [Role members](aliucord/role-members.js) | /rolemembers lists who has a role.<br>*Different here:* An answer in the chat instead of a page of its own. | RoleMembers | Nyako |
 | [Slash nick](aliucord/slash-nick.js) | /nick changes your nickname in this server.<br>*Different here:* Only where Discord has no /nick of its own; Discord 357 has one. | SlashNick | rushii |
 | [Snowflake utilities](aliucord/snowflake-utilities.js) | /snowflake tells when the message, user or server with an ID was made. | SnowflakeUtilities | catsoft |
 | [Split messages](aliucord/split-messages.js) **Built in** | Sends a text that is too long for one message as several.<br>*Different here:* Cuts at the end of a line or word instead of in the middle. A text that needs more messages than you allow isn't sent at all instead of being cut off. | SplitMessages | rushii |
 | [Startup channel](aliucord/startup-channel.js) | /startupchannel makes Discord open in a channel you pick.<br>*Different here:* A slash command instead of a row in the channel's menu. | StartupChannel | Nyako |
 | [Texter](aliucord/texter.js) | /emojify, /clap, /reverse, /mock, /fullwidth, /flip, /small and /smaller write your text differently.<br>*Different here:* Each style is its own command, without a menu to preview them. | Texter | Ty |
-| [Translate in place](aliucord/translate.js) | Replaces a message with its translation, and /translate translates your own text. | Translate | Ty |
-| [Whois](aliucord/whois.js) | /whois looks up a user by mention or ID: when they signed up, their badges, and their roles here.<br>*Different here:* Text instead of a card, and without permissions or mutual servers. | Whois | catsoft |
+| [Translate in place](aliucord/translate.js) | Replaces a message with its translation, and /translate sends your own text translated. | Translate | Ty |
+| [Whois](aliucord/whois.js) | /whois looks up a user by mention or ID: when they signed up, their badges, the servers you share, and their roles and permissions here.<br>*Different here:* Badges as words instead of pictures, and also the user's roles. | Whois | catsoft |
 | [xkcd](aliucord/xkcd.js) | /xkcd shows a comic from xkcd.com. | xkcd | Nyako |
 | [Yoink](aliucord/yoink.js) | /yoink copies the loaded messages of a channel as a table.<br>*Different here:* A slash command that copies, instead of a row in the channel's menu that writes a file. | Yoink | RazerTexz |
 
@@ -133,23 +133,23 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Call join confirmation](unbound/call-join-confirmation.js) | Asks before you join a voice channel or call someone. | Call Join Confirmation | adrian |
 | [Channel stats](unbound/channel-stats.js) | /channelstats tells who writes most here and when, from the messages you have loaded. | Channel Stats | adrian |
 | [Clean channel names](unbound/clean-channel-names.js) | Shows channel names as plain words, without emoji, lines and fancy letters.<br>*Different here:* One set of settings for all channels and servers. | Clean Channel Names | sapphire, AutumnVN, adrian, Mara-Li |
-| [Client side block](unbound/client-side-block.js) | Hides the messages of people you pick, without blocking them on Discord. | Client Side Block | adrian |
-| [Cron explainer](unbound/cron-explainer.js) | /cron 30 9 * * MON-FRI says when that runs, and its next five runs.<br>*Different here:* Reads schedules in your phone's time zone only. | Cron Explainer | adrian |
+| [Client side block](unbound/client-side-block.js) | Hides the messages of people you pick, and those with words you pick, without blocking anyone on Discord. | Client Side Block | adrian |
+| [Cron explainer](unbound/cron-explainer.js) | /cron 30 9 * * MON-FRI says when that runs, and its next runs, also in another time zone. | Cron Explainer | adrian |
 | [Dice roller](unbound/dice-roller.js) | /roll 2d20kh1+5 rolls dice and shows every die and the total. | Dice Roller | adrian |
-| [Discord status](unbound/discord-status.js) | Tells you when Discord itself has an outage. | Discord Status | adrian |
+| [Discord status](unbound/discord-status.js) | Tells you when Discord itself has an outage.<br>*Different here:* The note has no button to the details; /discordstatus gives the link. | Discord Status | adrian |
 | [Find reply](unbound/find-reply.js) | Jumps from a message to the first answer to it. | Find Reply | newwares, adrian |
 | [Highlight replies](unbound/highlight-replies.js) | Marks answers to your messages like mentions, even without a ping.<br>*Different here:* In a colour you pick, and for answers to messages Discord has loaded. | Highlight Replies | mantikafasi, adrian |
 | [Kaomoji](unbound/kaomoji.js) | /happy, /smug, /crying and more send a kaomoji after your message, like /shrug. | Kaomoji | Jacob.Tm, adrian |
-| [Keyword notify](unbound/keyword-notify.js) | Tells you when someone writes one of your words, and keeps a list.<br>*Different here:* A short note and the list of /keywords, instead of an entry among your notifications. The channel you have open doesn't count. | Keyword Notify | camila314, x3rt, benjas333, adrian |
+| [Keyword notify](unbound/keyword-notify.js) | A message with one of your words counts as one that mentions you, and /keywords lists them.<br>*Different here:* A short note and the list of /keywords, instead of an entry among your notifications. The channel you have open counts for neither. | Keyword Notify | camila314, x3rt, benjas333, adrian |
 | [Link unshortener](unbound/link-unshortener.js) | Shows where a bit.ly or other short link leads before you open it.<br>*Different here:* A row in the message's menu instead of the link's, and the sites on the way are asked, so they see that someone looked. | Link Unshortener | adrian |
 | [Mention guard](unbound/mention-guard.js) | Asks before you send a message that pings many people. | Mention Guard | adrian |
-| [Message transcript](unbound/message-transcript.js) | /transcript copies the messages of a chat as readable text.<br>*Different here:* A slash command instead of a button, and it copies the text instead of saving a file. | Message Transcript | adrian |
+| [Message transcript](unbound/message-transcript.js) | Copies messages as readable text: from one to another with their menus, or a whole chat with /transcript.<br>*Different here:* You pick the two ends in the messages' menus instead of on a page of its own. | Message Transcript | adrian |
 | [Minesweeper](unbound/minesweeper.js) | /minesweeper sends a game made of spoilers: tap a tile to uncover it. | Minesweeper | adrian |
 | [Morse code](unbound/morse-code.js) | /morse sends Morse code, and a message in Morse can be read from its menu.<br>*Different here:* It doesn't play the code as sound or vibration. | Morse Code | adrian |
 | [Necro reply warning](unbound/necro-reply-warning.js) | Asks before you reply to an old message. | Necro Reply Warning | adrian |
 | [Role change alerts](unbound/role-change-alerts.js) | Tells you when you get or lose a role.<br>*Different here:* As a short note at the bottom of the screen. | Role Change Alerts | adrian |
 | [Sed corrections](unbound/sed-corrections.js) | Send s/typo/fix/ and your last message is corrected, like on IRC. | Sed Corrections | adrian |
-| [Sensitive paste guard](unbound/sensitive-paste-guard.js) | Stops passwords, keys and tokens before you send them. | Sensitive Paste Guard | adrian |
+| [Sensitive paste guard](unbound/sensitive-paste-guard.js) | Stops passwords, keys and tokens before you send them.<br>*Different here:* To send it all the same, send the same text again. | Sensitive Paste Guard | adrian |
 | [Slowmode queue](unbound/slowmode-queue.js) | Write on during slow mode; your message goes out when it ends.<br>*Different here:* A note and /unqueue instead of a countdown with a button. | Slowmode Queue | adrian |
 | [Spell with reactions](unbound/spell-with-reactions.js) | /spell puts a word on a message, letter by letter, as reactions.<br>*Different here:* Pick the message in its menu and type the word with /spell; there is no preview. Without a pick it takes the newest message. | Spell With Reactions | adrian |
 | [Status presets](unbound/status-presets.js) | /status keeps custom statuses to set again later.<br>*Different here:* A slash command instead of a list on Discord's "Set your status" screen. | Status Presets | i am me, adrian |

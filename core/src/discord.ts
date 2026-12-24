@@ -1193,7 +1193,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
             const at = { channelId: channel ? channel.id : lookups.channelId(), guildId: ctx && ctx.guild ? ctx.guild.id : undefined, channel: channel };
             return Promise.resolve(c.run(values, at)).then(function (out: any) {
               if (typeof out === "string") return out ? answer(at.channelId, out) : undefined;
-              if (out && typeof out.local === "string") sayLocally(at.channelId, out.local);
+              if (out && typeof out.local === "string") sayLocally(at.channelId, out.local, out.embeds);
               return undefined;
             });
           },
@@ -1352,8 +1352,20 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         return false;
       });
     }
-    /** Shows a message only the user sees, like Discord's own command answers. */
-    function sayLocally(channelId: string, content: string): boolean {
+    /**
+     * Shows a message only the user sees, like Discord's own command answers.
+     * `embeds`: cards in its place, in the shape of Discord's API. The text is
+     * for where cards can't be shown.
+     */
+    function sayLocally(channelId: string, content: string, embeds?: any[]): boolean {
+      const made = Array.isArray(embeds) && embeds.length ? props("createBotMessage") : undefined;
+      if (made) {
+        try {
+          return call("receiveMessage", [channelId, made.createBotMessage({ channelId: channelId, content: "", embeds: embeds })]);
+        } catch (e) {
+          log.warn("showing a card failed:", errorMessage(e));
+        }
+      }
       return call("sendBotMessage", [channelId, content]);
     }
 

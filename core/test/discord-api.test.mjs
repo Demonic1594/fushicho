@@ -306,6 +306,20 @@ test("send resolves once Discord took the message, so several can go out in orde
   assert.equal(await w.api.discord.send("10", "three"), false);
 });
 
+test("addCommand: { local, embeds } shows cards only you see; the text where cards can't be shown", async () => {
+  const embeds = [{ type: "rich", title: "A card" }];
+  const plugin = (api) => { api.discord.addCommand({ name: "card", description: "x", run: () => ({ local: "as text", embeds }) }); };
+  const w = await discordWorld({ plugin });
+  assert.deepEqual(await w.command("card"), { sent: [], local: [], cards: embeds });
+  const [, channelId, message] = plain(w.D.calls.find((c) => c[0] === "receiveMessage"));
+  assert.equal(channelId, "10");
+  assert.equal(message.content, "");
+  const old = await discordWorld({ plugin, without: [5042] });
+  assert.deepEqual(await old.command("card"), { sent: [], local: ["as text"] });
+  const none = await discordWorld({ plugin: (api) => { api.discord.addCommand({ name: "card", description: "x", run: () => ({ local: "as text", embeds: [] }) }); } });
+  assert.deepEqual(await none.command("card"), { sent: [], local: ["as text"] });
+});
+
 test("addCommand returns a function that takes the command away; roles by id", async () => {
   let gone;
   const w = await discordWorld({ plugin(api) { gone = api.discord.addCommand({ name: "x", description: "x", run() { return "hi"; } }); api.discord.addCommand({ name: "y", description: "y", run() {} }); } });
