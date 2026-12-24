@@ -522,3 +522,10 @@ test("find-reply and highlight-replies: forwards and notes about pins aren't ans
   for (const o of others) assert.equal(lit.row(lit.message({ id: "600", ...o })).backgroundHighlight, undefined);
   assert.ok(lit.row(lit.message({ id: "600", type: 19, messageReference: { type: 0, message_id: "500" } })).backgroundHighlight);
 });
+
+test("message-transcript: a forwarded message has its text", async () => {
+  const w = await world("message-transcript");
+  w.message({ id: "500", content: "", timestamp: new Date(2024, 2, 5, 14, 7), messageReference: { type: 1, message_id: "400" }, messageSnapshots: [{ message: { content: "from afar", attachments: [{ url: "https://cdn.example/b.png" }] } }] });
+  await w.command("transcript");
+  assert.equal(w.D.copied, "#general\n[2024-03-05 14:07] Countess: (forwarded) from afar\nhttps://cdn.example/b.png");
+});
