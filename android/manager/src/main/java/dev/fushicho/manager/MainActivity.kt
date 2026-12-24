@@ -576,6 +576,7 @@ class MainActivity : ScreenActivity() {
             }
             return true
         }
+        PackageOps.finish(this, intent)
         val uninstall = action == PackageOps.ACTION_UNINSTALL_RESULT
         val thenInstall = intent.getBooleanExtra(PackageOps.EXTRA_THEN_INSTALL, false)
         onPackageResult(uninstall, thenInstall, status, message)

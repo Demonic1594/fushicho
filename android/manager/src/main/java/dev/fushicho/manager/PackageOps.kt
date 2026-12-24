@@ -41,9 +41,6 @@ object PackageOps {
     private const val PREFS = "package_ops"
     private const val KEY_NONCES = "nonces"
 
-    /** Nonces of the most recent requests; older results (a superseded request) are ignored. */
-    private const val KEPT_NONCES = 4
-
     /**
      * Abandons this app's own PackageInstaller sessions left over from earlier attempts (a crash or
      * a killed process can leave one open, holding a copy of Discord's APKs). getMySessions() only
@@ -132,25 +129,30 @@ object PackageOps {
         val nonce = ResultGuard.newNonce()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         synchronized(this) {
-            val kept = prefs.getString(KEY_NONCES, null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
-            val updated = (kept + nonce).takeLast(KEPT_NONCES)
-            prefs.edit().putString(KEY_NONCES, updated.joinToString("\n")).commit()
+            prefs.edit().putString(KEY_NONCES, ResultGuard.withNonce(prefs.getString(KEY_NONCES, null), nonce)).commit()
         }
         return nonce
     }
 
+    /** Call with a final result (not "waiting for the user"): the same result isn't accepted again. */
+    fun finish(context: Context, result: Intent) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        synchronized(this) {
+            val left = ResultGuard.withoutNonce(prefs.getString(KEY_NONCES, null), result.getStringExtra(EXTRA_NONCE))
+            prefs.edit().putString(KEY_NONCES, left).commit()
+        }
+    }
+
     /**
      * True only for a PackageInstaller result of a request this manager made: it came in through
-     * the non-exported [RESULT_ALIAS] and carries one of the saved nonces.
+     * the non-exported [RESULT_ALIAS] and carries the nonce of a request that has no final result yet.
      */
     fun isOurResult(context: Context, intent: Intent): Boolean {
         if (intent.action != ACTION_INSTALL_RESULT && intent.action != ACTION_UNINSTALL_RESULT) return false
         val component = intent.component ?: return false
         if (component.packageName != context.packageName || component.className != RESULT_ALIAS) return false
-        val received = intent.getStringExtra(EXTRA_NONCE)
-        val kept = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NONCES, null)
-            ?.split('\n').orEmpty()
-        return kept.any { ResultGuard.nonceMatches(it, received) }
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NONCES, null)
+        return ResultGuard.isWaitingFor(saved, intent.getStringExtra(EXTRA_NONCE))
     }
 
     /** The system confirmation screen carried by a STATUS_PENDING_USER_ACTION result. */
