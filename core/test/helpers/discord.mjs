@@ -89,8 +89,8 @@ export const DISCORD_MODULES = [
       var text = data.renderContentOnly ? "" : m.content;
       var ref = m.messageReference && D.messages[m.messageReference.message_id];
       return { rowType: 1, message: {
-        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: "Today at 12:00", edited: m.editedTimestamp ? "(edited)" : undefined,
-        content: m.nodes || (text ? [{ type: "text", content: text }] : []), embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; return o; }), reactions: (m.reactions || []).slice(), avatarURL: "https://cdn.discordapp.com/avatars/1/a_b.webp?size=40", state: "SENT",
+        id: m.id, channelId: m.channel_id, authorId: m.author.id, username: m.nick || m.author.globalName || m.author.username, usernameColor: -1, roleColor: m.colorString ? -65536 : undefined, referencedMessage: ref ? { message: { username: ref.author.globalName, authorId: ref.author.id } } : undefined, timestamp: m.noTime ? undefined : "Today at 12:00", edited: m.editedTimestamp ? "(edited)" : undefined,
+        content: m.nodes || (text ? [{ type: "text", content: text }] : []), embeds: (m.embeds || []).slice(), attachments: (m.attachments || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; return o; }), reactions: (m.reactions || []).slice(), messageSnapshots: m.messageSnapshots && m.messageSnapshots.map(function (s) { return { message: { content: s.message.nodes || [{ type: "text", content: s.message.content }], attachments: (s.message.attachments || []).slice(), embeds: (s.message.embeds || []).slice() } }; }), avatarURL: "https://cdn.discordapp.com/avatars/1/a_b.webp?size=40", state: "SENT",
       } };
     };
     exports.default = RowManager;
@@ -133,17 +133,20 @@ export const libraryFile = (id) => join(repoRoot, "plugins", "library", id.slice
 /**
  * A booted world with Discord's chat parts. `plugin(api)` registers a plugin
  * with that start function as "probe"; `library` loads that library plugin
- * (with `settings` as its saved settings) and turns it on.
+ * (with `settings` as its saved settings) and turns it on. `also` turns on more
+ * library plugins next to it: { id: settings }.
  */
 export async function discordWorld(o = {}) {
   const id = o.library || "probe";
-  const native = { ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, plugins: { disabled: [], enabled: [id], settings: { [id]: o.settings || {} } } } };
+  const also = o.also || {};
+  const native = { ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, plugins: { disabled: [], enabled: [id, ...Object.keys(also)], settings: { [id]: o.settings || {}, ...also } } } };
   const w = createWorld({ native }).loadCore();
   if (o.library) {
     if (!w.fushicho.plugins.list().some((p) => p.id === id)) w.loadPlugin(libraryFile(id));
   } else {
     w.fushicho.plugins.register({ id: "probe", settings: o.page, start(api) { w.api = api; if (o.plugin) return o.plugin(api); } });
   }
+  for (const other of Object.keys(also)) if (!w.fushicho.plugins.list().some((p) => p.id === other)) w.loadPlugin(libraryFile(other));
   if (o.fetch) w.T.fetch = o.fetch;
   w.boot({ extraModules: [...DISCORD_MODULES, ...(o.modules || [])], mainExtra: (o.fetch ? "globalThis.fetch = __test.fetch;" : "") + (o.late ? "" : REQUIRES) + (o.modules || []).map((m) => `require(${m.id});`).join("") + (o.setup || "") });
   if (o.late) w.loadDiscord = () => w.run(REQUIRES.replace(/require/g, "__r"));

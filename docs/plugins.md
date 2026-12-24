@@ -191,7 +191,7 @@ start: function (api) {
 
 | Member | Description |
 |---|---|
-| `onRow(fn(rowMessage, message, row, data))` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. |
+| `onRow(fn(rowMessage, message, row, data), first?)` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. Pass `true` as `first` if you replace a part that other plugins add to, such as the time: your function then runs before theirs. |
 | `beforeRow(fn(data))` | Before it does. |
 | `addTag(rowMessage, text, background?, color?)`, `addText(rowMessage, text, first?)`, `colorName(rowMessage, "#rrggbb")` | A label next to the name, text after (or before) the message, the name's colour. |
 | `highlight(row, background, gutter)` | Colours the whole row; takes `row`, not `rowMessage`. |

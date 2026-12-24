@@ -206,3 +206,19 @@ test("aliucord-split-messages: a long message goes out in parts, cut at line end
   assert.equal(await few.send("x".repeat(4500)), null, "more parts than allowed: nothing is sent");
   assert.equal(few.D.inserted.at(-1)[1].length, 4500, "the text goes back into the input");
 });
+
+test("a silent message that is split stays silent in all its parts, whichever plugin started first", async () => {
+  const modules = [{ id: 6001, code: `module.exports = { getMaxMessageLength: function () { return 2000; } };` }];
+  for (const last of ["vencord-silent-message-toggle", "aliucord-split-messages"]) {
+    const w = await discordWorld({ library: "vencord-silent-message-toggle", also: { "aliucord-split-messages": {} }, modules });
+    w.fushicho.plugins.stop(last);
+    w.fushicho.plugins.start(last);
+    await w.command("silent");
+    await w.send("x".repeat(4500));
+    await w.settle(20);
+    const parts = Array.from(w.D.sent, (s) => s.content);
+    assert.ok(parts.length >= 3);
+    assert.deepEqual(parts.map((p) => p.slice(0, 9)), parts.map(() => "@silent x"), last + " started last");
+    assert.equal(await w.send("next"), "next");
+  }
+});

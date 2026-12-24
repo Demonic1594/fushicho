@@ -56,6 +56,8 @@ const MAX_SHEET_DEPTH = 12;
 const MAX_TREE_NODES = 4000;
 const FETCH_LIMIT = 512 * 1024;
 const FETCH_TIMEOUT_MS = 15000;
+// Discord sends a message that starts with this without a notification.
+const SILENT = "@silent ";
 const DISCORD_EPOCH = 1420070400000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -422,6 +424,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     let timers: Set<() => void> | null = null;
     /** Runs `fn` once after `ms` milliseconds, unless the plugin stops first. Returns a function that cancels it. */
     function runLater(ms: number, fn: () => void): () => void {
+      if (scope.disposed) return function () {}; // set by a slow answer after the plugin stopped
       if (!timers) {
         timers = new Set();
         scope.onDispose(function () { timers!.forEach(function (cancel) { cancel(); }); });
@@ -444,13 +447,20 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     // ------------------------------------------------------------ messages
-    /** Sends several messages in place of one, each after the one before; the first keeps the reply. */
+    /** Sends several messages in place of one, each after the one before; the first keeps the reply. All are silent if the first is. */
     function sendParts(parts: string[], args: any[], sendOne: (args: any[]) => any): Promise<any> {
       let sent = 0;
+      let silent = false;
       return parts.reduce(function (before: Promise<any>, content, i) {
         return before.then(function () {
-          return sendOne([args[0], Object.assign({}, args[1], { content: content }), args[2], i === 0 ? args[3] : {}]);
-        }).then(function (r) { sent++; return r; });
+          const message = Object.assign({}, args[1], { content: silent && content.indexOf(SILENT) !== 0 ? SILENT + content : content });
+          return Promise.resolve(sendOne([args[0], message, args[2], i === 0 ? args[3] : {}])).then(function (r) {
+            // Also when another plugin's hook made it silent on its way out.
+            if (i === 0) silent = String(message.content).indexOf(SILENT) === 0;
+            sent++;
+            return r;
+          });
+        });
       }, Promise.resolve()).then(undefined, function (e) {
         log.warn("only " + sent + " of " + parts.length + " messages were sent:", errorMessage(e));
         insertText(args[0], parts.slice(sent).join("\n"));
@@ -464,19 +474,18 @@ export function createDiscordHelpers(deps: DiscordDeps) {
      */
     function onSend(fn: (message: any, channelId: string, options: any) => any): void {
       scope.waitFor(messagesFilter, function (m) {
-        scope.patcher.instead(m, "sendMessage", function (this: any, args, original) {
-          const self = this;
+        scope.patcher.instead(m, "sendMessage", function (args, original) {
           const message = args[1];
-          if (direct || !message || typeof message.content !== "string") return original.apply(self, args);
+          if (direct || !message || typeof message.content !== "string") return original(args);
           const settle = function (v: Verdict): any {
-            if (Array.isArray(v)) return sendParts(v, args, function (a) { return original.apply(self, a); });
-            if (v !== false && v !== "taken") return original.apply(self, args);
+            if (Array.isArray(v)) return sendParts(v, args, original);
+            if (v !== false && v !== "taken") return original(args);
             if (v === false) insertText(args[0], message.content);
             return Promise.resolve();
           };
           const broken = function (e: unknown): any {
             log.error("changing a message before it is sent failed; it goes out as it is:", e);
-            return original.apply(self, args);
+            return original(args);
           };
           let verdict: any;
           try {
@@ -518,12 +527,11 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
     /** Asks `fn(args)` before one of Discord's functions runs: false, or a promise of false, stops it. A failing `fn` lets it run. */
     function hold(target: string[] | string, method: string, fn: (args: any[]) => any): void {
-      replace(target, method, function (this: any, args, original) {
-        const self = this;
-        const go = function (verdict: any): any { return verdict === false ? undefined : original.apply(self, args); };
+      replace(target, method, function (args, original) {
+        const go = function (verdict: any): any { return verdict === false ? undefined : original(args); };
         const broken = function (e: unknown): any {
           log.error("asking before " + method + " failed; Discord goes on:", e);
-          return original.apply(self, args);
+          return original(args);
         };
         let verdict: any;
         try {
@@ -556,11 +564,22 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         fn(R.prototype);
       });
     }
-    function onRow(fn: (rowMessage: any, message: any, row: any, data: any) => void): void {
+    /**
+     * After Discord built a message's row. `first`: before the functions of
+     * all plugins that don't ask for it, for one that replaces what the others
+     * add to, such as the time. Otherwise the order is that of starting.
+     */
+    function onRow(fn: (rowMessage: any, message: any, row: any, data: any) => void, first?: boolean): void {
+      const change = function (args: any[], row: any): void {
+        const data = args[0];
+        if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) fn(row.message, data.message, row, data);
+      };
       rowManager(function (proto) {
-        scope.patcher.after(proto, "generate", function (args, row) {
-          const data = args[0];
-          if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) fn(row.message, data.message, row, data);
+        if (!first) return void scope.patcher.after(proto, "generate", change);
+        scope.patcher.instead(proto, "generate", function (args, original) {
+          const row = original(args);
+          change(args, row);
+          return row;
         });
       });
     }

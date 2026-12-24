@@ -322,6 +322,43 @@ test("every goes on after its function failed", async () => {
   assert.equal(n, 3);
 });
 
+test("later and every: nothing starts for a plugin that has stopped, for example after a slow answer", async () => {
+  const seen = [];
+  for (const before of [false, true]) {
+    const w = await discordWorld({ plugin(api) { if (before) api.discord.later(1, () => {}); } });
+    const d = w.api.discord;
+    w.stop();
+    d.later(1000, () => seen.push("later"))();
+    d.later(1000, () => seen.push("later"));
+    d.every(1000, () => seen.push("every"));
+    await w.pass(3000);
+  }
+  assert.deepEqual(seen, []);
+});
+
+test("hold and onSend hand Discord's function the arguments it was called with, a list as the first one too", async () => {
+  const w = await discordWorld({
+    modules: [{ id: 6001, code: `module.exports = { addAll: function (list, where) { __test.discord.calls.push(["addAll", list, where]); }, dropAll: function () {} };` }],
+    plugin(api) {
+      api.discord.hold(["addAll", "dropAll"], "addAll", () => undefined);
+      api.discord.hold(["addAll", "dropAll"], "addAll", () => Promise.resolve());
+    },
+  });
+  await w.find("addAll").addAll(["a", "b"], "10");
+  assert.deepEqual(plainCalls(w, "addAll"), [["addAll", ["a", "b"], "10"]]);
+});
+
+test("onRow: a function that wants to be first sees the row before other plugins' functions, whatever order they started in", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onRow((row) => { row.username += " (friend)"; });
+    api.discord.onRow((row) => { row.username = "ada"; }, true);
+    api.discord.onRow(() => { throw new Error("broken"); }, true);
+  } });
+  assert.equal(w.row({ content: "x" }).message.username, "ada (friend)");
+  w.stop();
+  assert.equal(w.row({ content: "x" }).message.username, "Ada");
+});
+
 test("openChannel and finalUrl", async () => {
   const asked = [];
   const fetch = (url, o) => { asked.push([url, o.method]); return Promise.resolve({ status: 404, url: "https://long.example/x" }); };
