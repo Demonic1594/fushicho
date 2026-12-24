@@ -5,7 +5,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-clear-urls",
   name: "Clear URLs (full rules)",
   description: "Removes tracking from links you send, by the ClearURLs project's rules for hundreds of sites.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "ClearURLs", by: ["Ushie"], differs: "Links in code stay as they are, and edits are cleaned too." },
   start(api) {
@@ -31,20 +31,33 @@ typeof fushicho === "object" && fushicho.plugins.register({
     function clean(url) {
       return rules.reduce((link, rule) => {
         if (!matches(rule.url, link) || rule.except.some((re) => matches(re, link))) return link;
+        link = rule.raw.reduce((s, re) => s.replace(re, ""), link);
         const hash = link.indexOf("#");
         const end = hash === -1 ? link.length : hash;
         const start = link.indexOf("?");
-        let base = link.slice(0, start === -1 || start > end ? end : start);
+        const base = link.slice(0, start === -1 || start > end ? end : start);
         const kept = start === -1 || start > end ? [] : link.slice(start + 1, end).split("&").filter((part) => !rule.params.some((re) => re.test(part.split("=")[0])));
-        base = rule.raw.reduce((s, re) => s.replace(re, ""), base);
         return base + (kept.length ? "?" + kept.join("&") : "") + link.slice(end);
       }, url);
     }
+    // Whether a sign like ** in front of a link is still open. An _ inside a word is no sign.
+    const isOpen = (mark, before) => before.replace(/https?:\S+/g, " ").split(/(\*+|_+|~~|\|\|)/)
+      .filter((s, i, parts) => i % 2 && s === mark && (mark.charAt(0) !== "_" || !/\w$/.test(parts[i - 1]) || !/^\w/.test(parts[i + 1]))).length % 2 === 1;
+    // Where a link ends: before punctuation and a sign that closes here. Any other sign belongs to
+    // the link: tokens such as the one in YouTube's si= can end in _.
+    function linkEnd(link, before) {
+      let end = link.length;
+      for (;;) {
+        while (")]}.,;:!'\"".indexOf(link.charAt(end - 1)) !== -1) end--;
+        const mark = /(?:\*+|_+|~~|\|\|)$/.exec(link.slice(0, end));
+        if (!mark || !isOpen(mark[0], before)) return end;
+        end = mark.index;
+      }
+    }
     function cleanText(message) {
       if (!rules.length || message.content.indexOf("http") === -1) return;
-      message.content = d.outsideCode(message.content, (text) => text.replace(/https?:\/\/[^\s<>]+/g, (link) => {
-        let end = link.length;
-        while (")]}.,;:!'\"*_~|".indexOf(link.charAt(end - 1)) !== -1) end--;
+      message.content = d.outsideCode(message.content, (text) => text.replace(/https?:\/\/[^\s<>]+/g, (link, at) => {
+        const end = linkEnd(link, text.slice(0, at));
         return clean(link.slice(0, end)) + link.slice(end);
       }));
     }

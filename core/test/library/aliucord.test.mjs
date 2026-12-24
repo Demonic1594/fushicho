@@ -331,3 +331,22 @@ test("green-text: messages of >lines turn green", async () => {
   assert.equal(color(">be me\nordinary"), undefined);
   assert.equal(color(">"), undefined);
 });
+
+test("clear-urls: a removed parameter goes with its last sign, and rules for the whole link apply", async () => {
+  const rules = { providers: { ...RULES.providers, all: { ...RULES.providers.all, rules: ["utm_[a-z]*", "si"] }, lead: { urlPattern: "^https?:\\/\\/lead\\.example", rawRules: ["#lead.*"] } } };
+  const w = await world("clear-urls", {}, { fetch: answers({ "ClearURLs/Rules": rules }) });
+  await w.settle();
+  w.tick(1);
+  await w.settle();
+  // YouTube's share tokens can end in _ or -: what is left behind would name another video.
+  assert.equal(await w.send("https://youtu.example/abc?si=AbCd_"), "https://youtu.example/abc");
+  assert.equal(await w.send("my_file https://youtu.example/abc?si=AbCd_ ok"), "my_file https://youtu.example/abc ok");
+  assert.equal(await w.send("_so_ https://youtu.example/abc?si=AbCd_ https://youtu.example/abc?si=AbCd_"), "_so_ https://youtu.example/abc https://youtu.example/abc");
+  assert.equal(await w.send("https://a.example/x_?b=1_"), "https://a.example/x_?b=1_");
+  for (const mark of ["_", "*", "**", "~~", "||", "***"]) {
+    assert.equal(await w.send(mark + "see https://a.example/?utm_source=1" + mark), mark + "see https://a.example/" + mark);
+    assert.equal(await w.send(mark + "https://a.example/?utm_source=1" + mark), mark + "https://a.example/" + mark);
+  }
+  assert.equal(await w.send("[a](https://a.example/?utm_source=1) (https://a.example/?utm_source=1)."), "[a](https://a.example/) (https://a.example/).");
+  assert.equal(await w.send("https://lead.example/topic/1#lead_abc"), "https://lead.example/topic/1");
+});
