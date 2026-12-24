@@ -188,7 +188,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       log.warn("reading " + id + "'s settings failed:", errorMessage(e));
     }
     if (raw == null) return null;
-    const page = normalizePage(raw, info ? info.name : id);
+    const page = normalizePage(raw);
     if (page.errors.length && !warnedPages[id]) {
       warnedPages[id] = true;
       log.warn("plugin " + id + " has " + plural(page.errors.length, "problem") + " in its settings: " + page.errors.join("; "));
@@ -409,6 +409,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         })));
       }
       if (root && env && root.items.length) {
+        if (root.title && root.title !== info.name) parts.push(k.block("settings-title", [k.text(root.title, "title", "t")]));
         parts.push.apply(parts, renderPage(k, root, env));
       } else {
         parts.push(k.group("settings", "Settings", [k.row({ key: "none", label: "This plugin has no settings" })]));

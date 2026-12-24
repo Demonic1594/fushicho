@@ -362,7 +362,7 @@ function main(): void {
   // `api.settings`: the plugin's settings page and its values (ui/pages.ts).
   function currentPage(id: string) {
     const raw = plugins.settingsOf(id);
-    return raw == null ? null : normalizePage(raw, id);
+    return raw == null ? null : normalizePage(raw);
   }
   function makePluginSettings(id: string, scope: { onDispose(fn: () => void): void }, storage: ReturnType<typeof createStorage>, isAlive: () => boolean) {
     // The page this run defined last; put back to the static page when the run stops.
@@ -374,7 +374,7 @@ function main(): void {
       /** Replaces the plugin's settings page until it stops; returns the problems found (empty when fine). */
       define: function (page: unknown): string[] {
         if (page === null || typeof page !== "object") throw new TypeError("settings.define needs a page object like { title, items: [...] }");
-        const checked = normalizePage(page, id);
+        const checked = normalizePage(page);
         if (checked.errors.length) log.warn("plugin " + id + ": problems in its settings page: " + checked.errors.join("; "));
         // An api kept from a stopped run must not replace the page of the run after it.
         if (!isAlive()) {
