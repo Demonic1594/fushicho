@@ -78,7 +78,8 @@ Discord would otherwise do.
   Aliucord, Bluecord and Unbound, sorted by the client they come from. A dozen
   essentials are built in and off until you turn them on; the rest you browse
   in Settings > Fushicho > Plugins > Plugin library and get one at a time.
-  Tested against a stand-in for Discord, not on a phone yet.
+  Each was run inside the real code of Discord 357.17 on a PC; not all of them
+  were tried on a phone yet.
   See the [list](plugins/library/README.md).
 - **Vendetta plugins.** Plugins made for Vendetta, Bunny, Revenge and Kettu
   can be added in Settings > Fushicho > Plugins, from their URL or from a public

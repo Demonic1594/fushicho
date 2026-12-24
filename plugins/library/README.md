@@ -13,7 +13,8 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 **Built in** means it is part of the app already and only needs turning on.
 
 > [!WARNING]
-> They are tested against a stand-in for Discord, not on a phone yet. When a
+> Each was run inside the real code of Discord 357.17 on a PC, without a server
+> or a screen; not all of them were tried on a phone yet. When a
 > Discord version moved something a plugin needs, that plugin logs a warning
 > and does nothing.
 
