@@ -46,6 +46,12 @@ export interface DiscordDeps {
 
 type Fn = (...args: any[]) => any;
 type Verdict = undefined | false | "taken" | string[];
+/**
+ * A message on its way through the onSend hooks: its text before any of them
+ * changed it. `part`: one of several sent in place of one; when it isn't sent,
+ * `back` is the text to return, and whether nothing of it went out.
+ */
+interface Outgoing { typed: string; part: boolean; back: { text: string; whole: boolean } | null }
 
 const MESSAGE_ROW = 1;
 const SHEET_KEY = "MessageLongPressActionSheet";
@@ -56,6 +62,8 @@ const MAX_SHEET_DEPTH = 12;
 const MAX_TREE_NODES = 4000;
 const FETCH_LIMIT = 512 * 1024;
 const FETCH_TIMEOUT_MS = 15000;
+// Discord sends a message that starts with this without a notification.
+const SILENT = "@silent ";
 const DISCORD_EPOCH = 1420070400000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -122,18 +130,36 @@ function editNode(node: any, fn: (text: string) => string, depth: number): any {
 export function formatDate(date: any, pattern: string): string {
   const d = new Date(typeof date === "object" && date !== null ? +date : date);
   if (isNaN(+d)) return "";
-  const h = d.getHours();
-  const parts: Record<string, string> = {
-    YYYY: String(d.getFullYear()), YY: pad(d.getFullYear() % 100),
-    MMMM: MONTHS[d.getMonth()], MMM: MONTHS[d.getMonth()].slice(0, 3), MM: pad(d.getMonth() + 1), M: String(d.getMonth() + 1),
-    dddd: DAYS[d.getDay()], ddd: DAYS[d.getDay()].slice(0, 3), DD: pad(d.getDate()), D: String(d.getDate()),
-    HH: pad(h), H: String(h), hh: pad(h % 12 || 12), h: String(h % 12 || 12),
-    mm: pad(d.getMinutes()), m: String(d.getMinutes()), ss: pad(d.getSeconds()), s: String(d.getSeconds()),
-    SSS: (d.getMilliseconds() < 100 ? "0" : "") + pad(d.getMilliseconds()), A: h < 12 ? "AM" : "PM", a: h < 12 ? "am" : "pm",
-  };
-  return pattern.replace(/\[([^\][]*)\]|YYYY|YY|MMMM|MMM|MM|M|dddd|ddd|DD|D|HH|H|hh|h|mm|m|SSS|ss|s|A|a/g, function (token, literal) {
-    return literal !== undefined ? literal : parts[token];
-  });
+  return pattern.replace(DATE_PARTS, function (token, literal) { return literal !== undefined ? literal : datePart(d, token); });
+}
+
+const DATE_PARTS = /\[([^\][]*)\]|YYYY|YY|MMMM|MMM|MM|M|dddd|ddd|DD|D|HH|H|hh|h|mm|m|SSS|ss|s|A|a/g;
+
+/** Only what a pattern asks for: some plugins write a date on every row. */
+function datePart(d: Date, token: string): string {
+  switch (token) {
+    case "YYYY": return String(d.getFullYear());
+    case "YY": return pad(d.getFullYear() % 100);
+    case "MMMM": return MONTHS[d.getMonth()];
+    case "MMM": return MONTHS[d.getMonth()].slice(0, 3);
+    case "MM": return pad(d.getMonth() + 1);
+    case "M": return String(d.getMonth() + 1);
+    case "dddd": return DAYS[d.getDay()];
+    case "ddd": return DAYS[d.getDay()].slice(0, 3);
+    case "DD": return pad(d.getDate());
+    case "D": return String(d.getDate());
+    case "HH": return pad(d.getHours());
+    case "H": return String(d.getHours());
+    case "hh": return pad(d.getHours() % 12 || 12);
+    case "h": return String(d.getHours() % 12 || 12);
+    case "mm": return pad(d.getMinutes());
+    case "m": return String(d.getMinutes());
+    case "ss": return pad(d.getSeconds());
+    case "s": return String(d.getSeconds());
+    case "SSS": return (d.getMilliseconds() < 100 ? "0" : "") + pad(d.getMilliseconds());
+    case "A": return d.getHours() < 12 ? "AM" : "PM";
+    default: return d.getHours() < 12 ? "am" : "pm";
+  }
 }
 
 /** The ids in a settings field: "123, 456" as ["123", "456"]. */
@@ -182,6 +208,9 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       direct--;
     }
   }
+
+  // Shared by all plugins: one may hold back what another has changed already.
+  const outgoing = new WeakMap<object, Outgoing>();
 
   const messagesFilter = f.byProps("sendMessage", "receiveMessage");
   const fluxFilter = f.byProps("_interceptors", "dispatch", "subscribe");
@@ -422,6 +451,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     let timers: Set<() => void> | null = null;
     /** Runs `fn` once after `ms` milliseconds, unless the plugin stops first. Returns a function that cancels it. */
     function runLater(ms: number, fn: () => void): () => void {
+      if (scope.disposed) return function () {}; // set by a slow answer after the plugin stopped
       if (!timers) {
         timers = new Set();
         scope.onDispose(function () { timers!.forEach(function (cancel) { cancel(); }); });
@@ -444,48 +474,91 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     // ------------------------------------------------------------ messages
-    /** Sends several messages in place of one, each after the one before; the first keeps the reply. */
-    function sendParts(parts: string[], args: any[], sendOne: (args: any[]) => any): Promise<any> {
-      let sent = 0;
-      return parts.reduce(function (before: Promise<any>, content, i) {
-        return before.then(function () {
-          return sendOne([args[0], Object.assign({}, args[1], { content: content }), args[2], i === 0 ? args[3] : {}]);
-        }).then(function (r) { sent++; return r; });
-      }, Promise.resolve()).then(undefined, function (e) {
-        log.warn("only " + sent + " of " + parts.length + " messages were sent:", errorMessage(e));
-        insertText(args[0], parts.slice(sent).join("\n"));
-      });
+    /** A message that isn't sent: its text goes back into the input, or to the sendParts() it is a part of. */
+    function giveBack(channelId: string, message: any, origin: Outgoing, text: string, whole: boolean): void {
+      // A plugin may have made it silent for this one time: it stays that.
+      if (String(message.content).indexOf(SILENT) === 0 && text.indexOf(SILENT) !== 0) text = SILENT + text;
+      if (origin.part) origin.back = { text: text, whole: whole };
+      else insertText(channelId, text);
+    }
+    /**
+     * Sends several messages in place of one, each after the one before; the
+     * first keeps the reply. All are silent if the first is. When one isn't
+     * sent, it and the rest go back.
+     */
+    function sendParts(parts: string[], args: any[], origin: Outgoing, sendOne: (args: any[]) => any): Promise<any> {
+      let silent = false;
+      const sendFrom = function (i: number, last: any): any {
+        if (i >= parts.length) return last;
+        const content = silent && parts[i].indexOf(SILENT) !== 0 ? SILENT + parts[i] : parts[i];
+        const message = Object.assign({}, args[1], { content: content });
+        const own: Outgoing = { typed: content, part: true, back: null };
+        outgoing.set(message, own);
+        const stop = function (back: { text: string; whole: boolean }): void {
+          const whole = i === 0 && back.whole; // nothing went out: what the user typed
+          giveBack(args[0], message, origin, whole ? origin.typed : [back.text].concat(parts.slice(i + 1)).join("\n"), whole);
+        };
+        return Promise.resolve().then(function () {
+          return sendOne([args[0], message, args[2], i === 0 ? args[3] : {}]);
+        }).then(function (r: any) {
+          if (own.back) return stop(own.back);
+          // Also when another plugin's hook made it silent on its way out.
+          if (i === 0) silent = String(message.content).indexOf(SILENT) === 0;
+          return sendFrom(i + 1, r);
+        }, function (e: unknown) {
+          log.warn("only " + i + " of " + parts.length + " messages were sent:", errorMessage(e));
+          stop({ text: content, whole: true });
+        });
+      };
+      return Promise.resolve(sendFrom(0, undefined));
     }
     /**
      * Before a message is sent. `fn` may change `message.content`, or return
-     * false (not sent, the text goes back into the input), a list of texts
+     * false (not sent, the text goes back into the input as it was typed), a list of texts
      * (sent instead, in order), "taken" (the plugin deals with it), or a
      * promise of one of these.
      */
     function onSend(fn: (message: any, channelId: string, options: any) => any): void {
       scope.waitFor(messagesFilter, function (m) {
-        scope.patcher.instead(m, "sendMessage", function (this: any, args, original) {
-          const self = this;
+        scope.patcher.instead(m, "sendMessage", function (args, original) {
           const message = args[1];
-          if (direct || !message || typeof message.content !== "string") return original.apply(self, args);
+          if (direct || !message || typeof message.content !== "string") return original(args);
+          let origin = outgoing.get(message)!;
+          const first = !origin;
+          if (first) outgoing.set(message, origin = { typed: message.content, part: false, back: null });
+          const before = message.content;
           const settle = function (v: Verdict): any {
-            if (Array.isArray(v)) return sendParts(v, args, function (a) { return original.apply(self, a); });
-            if (v !== false && v !== "taken") return original.apply(self, args);
-            if (v === false) insertText(args[0], message.content);
+            if (Array.isArray(v)) return sendParts(v, args, origin, original);
+            if (v !== false && v !== "taken") return original(args);
+            if (v === false) giveBack(args[0], message, origin, origin.typed, true);
             return Promise.resolve();
           };
           const broken = function (e: unknown): any {
             log.error("changing a message before it is sent failed; it goes out as it is:", e);
-            return original.apply(self, args);
+            message.content = before;
+            return original(args);
           };
-          let verdict: any;
+          const ask = function (): any {
+            let verdict: any;
+            try {
+              verdict = fn(message, args[0], args[3]);
+            } catch (e) {
+              return broken(e);
+            }
+            return verdict && typeof verdict.then === "function" ? verdict.then(settle, broken) : settle(verdict);
+          };
+          if (!first) return ask();
+          const forget = function (): void { outgoing.delete(message); };
+          let result: any;
           try {
-            verdict = fn(message, args[0], args[3]);
+            result = ask();
           } catch (e) {
-            return broken(e);
+            forget();
+            throw e;
           }
-          if (verdict && typeof verdict.then === "function") return verdict.then(settle, broken);
-          return settle(verdict);
+          if (result && typeof result.then === "function") result.then(forget, forget);
+          else forget();
+          return result;
         });
       });
     }
@@ -518,12 +591,11 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
     /** Asks `fn(args)` before one of Discord's functions runs: false, or a promise of false, stops it. A failing `fn` lets it run. */
     function hold(target: string[] | string, method: string, fn: (args: any[]) => any): void {
-      replace(target, method, function (this: any, args, original) {
-        const self = this;
-        const go = function (verdict: any): any { return verdict === false ? undefined : original.apply(self, args); };
+      replace(target, method, function (args, original) {
+        const go = function (verdict: any): any { return verdict === false ? undefined : original(args); };
         const broken = function (e: unknown): any {
           log.error("asking before " + method + " failed; Discord goes on:", e);
-          return original.apply(self, args);
+          return original(args);
         };
         let verdict: any;
         try {
@@ -556,11 +628,22 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         fn(R.prototype);
       });
     }
-    function onRow(fn: (rowMessage: any, message: any, row: any, data: any) => void): void {
+    /**
+     * After Discord built a message's row. `first`: before the functions of
+     * all plugins that don't ask for it, for one that replaces what the others
+     * add to, such as the time. Otherwise the order is that of starting.
+     */
+    function onRow(fn: (rowMessage: any, message: any, row: any, data: any) => void, first?: boolean): void {
+      const change = function (args: any[], row: any): void {
+        const data = args[0];
+        if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) fn(row.message, data.message, row, data);
+      };
       rowManager(function (proto) {
-        scope.patcher.after(proto, "generate", function (args, row) {
-          const data = args[0];
-          if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) fn(row.message, data.message, row, data);
+        if (!first) return void scope.patcher.after(proto, "generate", change);
+        scope.patcher.instead(proto, "generate", function (args, original) {
+          const row = original(args);
+          change(args, row);
+          return row;
         });
       });
     }

@@ -6,9 +6,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-message-logger",
   name: "Message logger",
   description: "Keeps deleted messages in the chat, in red, and shows what edited ones said before.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
-  origin: { client: "vencord", plugin: "MessageLogger", by: ["rushii", "Ven", "AutumnVN", "Nickyux", "Kyuuhachi"], differs: "Only messages this phone had already loaded can be kept. Deleted ones get a red background instead of red text." },
+  origin: { client: "vencord", plugin: "MessageLogger", by: ["rushii", "Ven", "AutumnVN", "Nickyux", "Kyuuhachi"], differs: "Only messages this phone had already loaded can be kept. Deleted ones get a red background instead of red text. Only the last 20 texts of a message are kept." },
   settings: {
     items: [
       { type: "switch", key: "deletes", title: "Keep deleted messages", default: true },
@@ -23,6 +23,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   start(api) {
     const d = api.discord;
     const LIMIT = 2000;
+    const MOST_TEXTS = 20; // some bots edit one message for hours
     const deleted = new Map(); // message id -> channel id
     const earlier = new Map(); // message id -> texts before each edit
     function remember(map, id, value) {
@@ -56,7 +57,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
       const next = event.message;
       if (!next || !next.edited_timestamp || typeof next.content !== "string" || !api.settings.get("edits")) return true;
       const before = d.message(next.channel_id, next.id);
-      if (wanted(before) && before.content !== next.content) remember(earlier, next.id, (earlier.get(next.id) || []).concat(before.content));
+      if (wanted(before) && before.content !== next.content) remember(earlier, next.id, (earlier.get(next.id) || []).concat(before.content).slice(-MOST_TEXTS));
       return true;
     });
     d.onRow((row, message, whole) => {

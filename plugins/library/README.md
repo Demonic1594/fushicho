@@ -38,8 +38,8 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Image link](vencord/image-link.js) | Keeps the link visible when a message is only a link to a picture. | ImageLink | Kyuuhachi, Sqaaakoi |
 | [IRC colors](vencord/irc-colors.js) | Gives everyone a name colour of their own, always the same.<br>*Different here:* Colours names in the chat, not in the member list. | IrcColors | Grzesiek11, jamesbt365 |
 | [Keep current channel](vencord/keep-current-channel.js) | Opens Discord in the channel you were in last, also after switching accounts. | KeepCurrentChannel | Nuckyz |
-| [Message latency](vencord/message-latency.js) | Marks messages that took a while to reach Discord.<br>*Different here:* Text after the time instead of an icon, and it doesn't point out old Discord apps. | MessageLatency | arHSM |
-| [Message logger](vencord/message-logger.js) **Built in** | Keeps deleted messages in the chat, in red, and shows what edited ones said before.<br>*Different here:* Only messages this phone had already loaded can be kept. Deleted ones get a red background instead of red text. | MessageLogger | rushii, Ven, AutumnVN, Nickyux, Kyuuhachi |
+| [Message latency](vencord/message-latency.js) | Marks messages that took a while to reach Discord.<br>*Different here:* Text after the time instead of an icon. It doesn't point out old Discord apps or clocks that are ahead. | MessageLatency | arHSM |
+| [Message logger](vencord/message-logger.js) **Built in** | Keeps deleted messages in the chat, in red, and shows what edited ones said before.<br>*Different here:* Only messages this phone had already loaded can be kept. Deleted ones get a red background instead of red text. Only the last 20 texts of a message are kept. | MessageLogger | rushii, Ven, AutumnVN, Nickyux, Kyuuhachi |
 | [New server settings](vencord/new-guild-settings.js) | Mutes a server when you join it, the way you set here.<br>*Different here:* A slash command for servers you are in already, instead of a row in the server's menu. | NewGuildSettings | Glitch, Nuckyz, carince, Mopi, GabiRP |
 | [No blocked messages](vencord/no-blocked-messages.js) **Built in** | Messages of people you blocked are gone, without the "blocked messages" line.<br>*Different here:* The messages are left out as they load. After you unblock someone, theirs come back when the channel is loaded again. | NoBlockedMessages | rushii, Samu, jamesbt365 |
 | [No pending count](vencord/no-pending-count.js) | Removes the badges for friend requests and message requests.<br>*Different here:* Without the Nitro offers badge, which was not found on Android. | NoPendingCount | amia |
@@ -47,7 +47,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [No unblock to jump](vencord/no-unblock-to-jump.js) | Jump to messages of people you blocked without unblocking them first. | NoUnblockToJump | Rini |
 | [Preview message](vencord/preview-message.js) | /preview shows how a message will look before you send it.<br>*Different here:* A slash command instead of a button by the message box, and text only, without attachments. | PreviewMessage | Aria |
 | [Read all notifications](vencord/read-all-notifications.js) **Built in** | /readall marks every channel of all your servers as read.<br>*Different here:* A slash command instead of a button above the server list. Direct messages stay unread, as in the original. | ReadAllNotificationsButton | kemo |
-| [Relationship notifier](vencord/relationship-notifier.js) | Tells you when a friend removes you, or you are removed from a server or group. | RelationshipNotifier | nick |
+| [Relationship notifier](vencord/relationship-notifier.js) | Tells you when a friend removes you, or you are removed from a server or group.<br>*Different here:* Friend requests taken back while Discord was closed aren't noticed. | RelationshipNotifier | nick |
 | [Reply timestamp](vencord/reply-timestamp.js) | Shows when the message above a reply was sent. | ReplyTimestamp | Kyuuhachi |
 | [Reveal all spoilers](vencord/reveal-all-spoilers.js) | Uncovers every spoiler in a message at once, from its menu.<br>*Different here:* A row in the long-press menu instead of a click with Ctrl held. | RevealAllSpoilers | whqwert |
 | [Reverse image search](vencord/reverse-image-search.js) | Looks a picture in a message up on an image search site.<br>*Different here:* Takes the first picture of the message, and the site you chose in the settings. | ReverseImageSearch | Ven, Nuckyz |
@@ -111,7 +111,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | Plugin | What it does | Original | Made by |
 |---|---|---|---|
 | [Anti message delete](bluecord/anti-message-delete.js) | Deleted messages stay in the chat, in a colour you pick.<br>*Different here:* Deleted messages aren't saved to a file. | Anti Message Delete | Blue |
-| [Anti message edit](bluecord/anti-message-edit.js) | Shows what an edited message said before.<br>*Different here:* Earlier texts aren't saved to a file. | Anti Message Edit | Blue |
+| [Anti message edit](bluecord/anti-message-edit.js) | Shows what an edited message said before.<br>*Different here:* Earlier texts aren't saved to a file, and only the last 20 of a message are kept. | Anti Message Edit | Blue |
 | [Anti reaction delete](bluecord/anti-reaction-delete.js) | Reactions that others take away stay visible. | Anti Reaction Delete | Blue |
 | [Do not add](bluecord/do-not-add.js) | Leaves groups that others add you to.<br>*Different here:* It leaves without the note others get, and works while Discord runs. | Do Not Add | Blue |
 | [Exact timestamps](bluecord/exact-timestamps.js) | Shows the exact date and time on every message. | Exact Timestamps | Blue |

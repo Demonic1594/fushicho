@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "bluecord-show-edit-timestamp",
   name: "Show edit timestamp",
   description: "Shows when a message was last edited.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "bluecord", plugin: "Show Edit Timestamp", by: ["Blue"] },
   start(api) {
@@ -12,6 +12,6 @@ typeof fushicho === "object" && fushicho.plugins.register({
       if (!at) return;
       const today = new Date(+at).toDateString() === new Date().toDateString();
       row.edited = "(edited " + d.formatDate(at, today ? "HH:mm" : "YYYY-MM-DD HH:mm") + ")";
-    });
+    }, true); // first: a message logger writes "(deleted)" there
   },
 });

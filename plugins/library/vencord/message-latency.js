@@ -4,9 +4,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-message-latency",
   name: "Message latency",
   description: "Marks messages that took a while to reach Discord.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
-  origin: { client: "vencord", plugin: "MessageLatency", by: ["arHSM"], differs: "Text after the time instead of an icon, and it doesn't point out old Discord apps." },
+  origin: { client: "vencord", plugin: "MessageLatency", by: ["arHSM"], differs: "Text after the time instead of an icon. It doesn't point out old Discord apps or clocks that are ahead." },
   settings: {
     items: [
       { type: "number", key: "from", title: "From how many seconds", default: 2, min: 0, max: 600, step: 0.5 },
@@ -19,14 +19,14 @@ typeof fushicho === "object" && fushicho.plugins.register({
     const d = api.discord;
     const DAY = 24 * 3600 * 1000;
     d.onRow((row, message) => {
-      if (!/^\d{16,20}$/.test(message.nonce || "") || !message.id) return;
+      if (!/^\d{16,20}$/.test(message.nonce || "") || !message.id || message.author.bot) return;
       const me = d.me();
       if (me && message.author.id === me.id && !api.settings.get("self")) return;
       // The sender's phone makes the nonce, Discord the ID; both hold a time.
       const late = d.idTime(message.id) - d.idTime(message.nonce);
       if (late < api.settings.get("from") * 1000 || late > DAY) return;
       const seconds = late / 1000;
-      row.timestamp = row.timestamp + " · sent " + (api.settings.get("millis") ? String(Number(seconds.toFixed(3))) : Math.round(seconds) || seconds.toFixed(1)) + " s late";
+      row.timestamp = (row.timestamp ? row.timestamp + " · " : "") + "sent " + (api.settings.get("millis") ? String(Number(seconds.toFixed(3))) : Math.round(seconds) || seconds.toFixed(1)) + " s late";
     });
   },
 });

@@ -3,7 +3,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "bluecord-anti-message-delete",
   name: "Anti message delete",
   description: "Deleted messages stay in the chat, in a colour you pick.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "bluecord", plugin: "Anti Message Delete", by: ["Blue"], differs: "Deleted messages aren't saved to a file." },
   settings: {
@@ -17,7 +17,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
     const deleted = new Map(); // message id -> channel id
     function keep(channelId, id) {
       const m = d.message(channelId, id);
-      if (!m || (m.flags & 64)) return false; // 64: an answer only this user sees
+      // 64: an answer only this user sees. One that was never sent is thrown away, not deleted.
+      if (!m || (m.flags & 64) || (m.state && m.state !== "SENT")) return false;
       deleted.set(id, channelId);
       if (deleted.size > MOST) deleted.delete(deleted.keys().next().value);
       d.redraw(channelId, id);

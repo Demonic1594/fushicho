@@ -183,7 +183,7 @@ start: function (api) {
 
 | Member | Description |
 |---|---|
-| `onSend(fn(message, channelId, options))` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. |
+| `onSend(fn(message, channelId, options))` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input as the user typed it), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. |
 | `onEdit(fn(message, channelId, messageId))` | Before an edit is sent; change `message.content`. |
 | `onReply(fn(reply))` | Before the reply bar opens; `false` keeps it closed. |
 | `onUpload(fn(upload))` | Before a file is uploaded; change for example `upload.filename`. |
@@ -192,7 +192,7 @@ start: function (api) {
 
 | Member | Description |
 |---|---|
-| `onRow(fn(rowMessage, message, row, data))` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. |
+| `onRow(fn(rowMessage, message, row, data), first?)` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. Pass `true` as `first` if you replace a part that other plugins add to, such as the time: your function then runs before theirs. |
 | `beforeRow(fn(data))` | Before it does. |
 | `addTag(rowMessage, text, background?, color?)`, `addText(rowMessage, text, first?)`, `colorName(rowMessage, "#rrggbb")` | A label next to the name, text after (or before) the message, the name's colour. |
 | `highlight(row, background, gutter)` | Colours the whole row; takes `row`, not `rowMessage`. |

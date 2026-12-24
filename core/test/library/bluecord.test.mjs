@@ -103,3 +103,109 @@ test("do-not-add: leaves groups others add you to, not your own", async () => {
   await friends.pass(1000);
   assert.equal(friends.D.calls.filter((c) => c[0] === "http.del").length, 0);
 });
+
+test("anti-message-delete: a message that never went out can still be thrown away", async () => {
+  const w = await world("anti-message-delete");
+  for (const [id, state] of [["500", "SEND_FAILED"], ["501", "SENDING"]]) {
+    const m = w.message({ id, author: "100", state });
+    await w.dispatch({ type: "MESSAGE_DELETE", id, channelId: "10" });
+    assert.equal(w.D.dispatched.at(-1).id, id, state);
+    assert.equal(w.row(m).message.textColor, undefined);
+  }
+  w.message({ id: "502", state: "SENT" });
+  await w.dispatch({ type: "MESSAGE_DELETE", id: "502", channelId: "10" });
+  assert.equal(w.D.dispatched.some((e) => e.type === "MESSAGE_DELETE" && e.id === "502"), false);
+});
+
+test("anti-message-edit: a message that is edited all the time doesn't fill the screen or the memory", async () => {
+  const w = await world("anti-message-edit");
+  const m = w.message({ content: "tick 0" });
+  for (let i = 1; i <= 200; i++) {
+    await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "500", channel_id: "10", content: "tick " + i, edited_timestamp: "2024-03-05T15:00:00Z" } });
+    m.content = "tick " + i;
+  }
+  const lines = w.rowText(m).split("\n");
+  assert.ok(lines.length <= 30, lines.length + " lines");
+  assert.match(lines.at(-2), /tick 199 /, "the latest ones stay");
+});
+
+test("anti-reaction-delete: someone who takes a reaction away and adds it again counts once", async () => {
+  const w = await world("anti-reaction-delete");
+  const event = (what, userId, name = "👍", more = {}) => ({ type: "MESSAGE_REACTION_" + what, userId, messageId: "500", channelId: "10", emoji: { id: null, name }, ...more });
+  const count = () => w.D.dispatched.splice(0).length;
+  await w.dispatch(event("ADD", "200"));
+  assert.equal(count(), 1);
+  for (let i = 0; i < 3; i++) {
+    await w.dispatch(event("REMOVE", "200"));
+    await w.dispatch(event("ADD", "200"));
+  }
+  assert.equal(count(), 0, "Discord still counts the first one");
+  await w.dispatch(event("REMOVE", "200"));
+  await w.dispatch(event("ADD", "200", "🎉"));
+  await w.dispatch(event("ADD", "300"));
+  await w.dispatch(event("ADD", "200", "👍", { messageId: "501" }));
+  assert.equal(count(), 3, "another emoji, person or message is new");
+  for (const reset of [{ type: "MESSAGE_REACTION_REMOVE_ALL", messageId: "500" }, { type: "LOAD_MESSAGES_SUCCESS", channelId: "10", messages: [{ id: "500", author: { id: "200" } }] }]) {
+    await w.dispatch(event("REMOVE", "200"));
+    await w.dispatch(reset);
+    await w.dispatch(event("ADD", "200"));
+    assert.equal(count(), 2, "after " + reset.type + " Discord's count is the real one");
+  }
+});
+
+test("reject-incoming-calls: calling again straight away is rejected again", async () => {
+  const w = await world("reject-incoming-calls");
+  const stopped = () => w.D.calls.filter((c) => c[0] === "stopRinging").length;
+  const ring = async (type) => { await w.dispatch({ type, channelId: "20", ringing: ["100"], ongoingRings: {} }); await w.pass(1000); };
+  await ring("CALL_CREATE");
+  await ring("CALL_UPDATE");
+  assert.equal(stopped(), 1, "news about the same ring");
+  await ring("CALL_CREATE");
+  assert.equal(stopped(), 2, "a new call");
+  await w.dispatch({ type: "CALL_UPDATE", channelId: "20", ringing: [], ongoingRings: {} });
+  await ring("CALL_UPDATE");
+  assert.equal(stopped(), 3, "rung again in a call that goes on");
+});
+
+test("do-not-add: a group you join with an invite link is yours to stay in", async () => {
+  const left = (w) => plain(w.D.calls.filter((c) => c[0] === "http.del").map((c) => c[1].url));
+  const create = { type: "CHANNEL_CREATE", channel: { id: "42", type: 3, ownerId: "300" } };
+  const accept = (id) => ({ type: "INVITE_ACCEPT_SUCCESS", invite: { code: "x", channel: { id, type: 3 } } });
+  for (const events of [[accept("42"), create], [create, accept("42")]]) {
+    const w = await world("do-not-add");
+    for (const e of events) await w.dispatch(e);
+    await w.pass(3000);
+    assert.deepEqual(left(w), []);
+  }
+  const other = await world("do-not-add");
+  await other.dispatch(accept("50"));
+  await other.dispatch(create);
+  await other.pass(3000);
+  assert.deepEqual(left(other), ["/channels/42"], "joining something else changes nothing");
+});
+
+test("exact-timestamps and show-edit-timestamp leave what other plugins add, whichever started first", async () => {
+  const profiles = { setup: `__test.discord.profiles = { 200: { pronouns: "They/Them" } };` };
+  const w = await world("exact-timestamps", {}, { ...profiles, also: { "vencord-user-messages-pronouns": {} } });
+  const time = () => w.row(w.message({ timestamp: new Date(2024, 2, 5, 15, 30, 9) })).message.timestamp;
+  assert.equal(time(), "2024-03-05 15:30:09 · they/them");
+  w.fushicho.plugins.stop("bluecord-exact-timestamps");
+  w.fushicho.plugins.start("bluecord-exact-timestamps");
+  assert.equal(time(), "2024-03-05 15:30:09 · they/them");
+
+  const e = await world("show-edit-timestamp", {}, { also: { "vencord-message-logger": {} } });
+  e.fushicho.plugins.stop("bluecord-show-edit-timestamp");
+  e.fushicho.plugins.start("bluecord-show-edit-timestamp");
+  const m = e.message({ editedTimestamp: new Date(2024, 2, 5, 15, 30) });
+  assert.equal(e.row(m).message.edited, "(edited 2024-03-05 15:30)");
+  await e.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10" });
+  assert.equal(e.row(m).message.edited, "(deleted)");
+});
+
+test("message-colors: a deleted message keeps the colour that says so", async () => {
+  const w = await world("anti-message-delete", {}, { also: { "bluecord-message-colors": { otherText: "#00ff00" } } });
+  const m = w.message({});
+  assert.equal(w.row(m).message.textColor, -16711936);
+  await w.dispatch({ type: "MESSAGE_DELETE", id: "500", channelId: "10" });
+  assert.equal(w.row(m).message.textColor, w.run("(0xffe00404 | 0)"));
+});
