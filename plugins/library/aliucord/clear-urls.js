@@ -5,7 +5,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-clear-urls",
   name: "Clear URLs (full rules)",
   description: "Removes tracking from links you send, by the ClearURLs project's rules for hundreds of sites.",
-  version: "1.0.1",
+  version: "1.0.2",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "ClearURLs", by: ["Ushie"], differs: "Links in code stay as they are, and edits are cleaned too." },
   start(api) {
@@ -21,14 +21,26 @@ typeof fushicho === "object" && fushicho.plugins.register({
     }
     const patterns = (list, whole) => (Array.isArray(list) ? list : []).map((s) => pattern(s, whole)).filter(Boolean);
     const matches = (re, text) => { re.lastIndex = 0; return re.test(text); };
-    d.fetchJson("https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json", { limit: 2 * 1024 * 1024 }).then((data) => {
-      if (!data || !data.providers) throw new Error("the answer has no rules in it");
-      rules = Object.keys(data.providers).map((name) => {
-        const p = data.providers[name] || {};
-        return { url: pattern(p.urlPattern), params: patterns(p.rules, true), raw: patterns(p.rawRules), except: patterns(p.exceptions) };
-      }).filter((r) => r.url);
-      api.log.info(rules.length + " rule sets loaded");
-    }).then(undefined, (e) => api.log.warn("the ClearURLs rules couldn't be loaded; links are sent as they are:", e.message));
+    // Without a connection at the start they are asked for again later, but not all the time.
+    const AFTER_CONNECTING = 10000;
+    const AFTER_SENDING = 5 * 60000;
+    let loading = false;
+    let asked = 0;
+    function load(pause) {
+      if (rules.length || loading || Date.now() - asked < pause) return;
+      loading = true;
+      asked = Date.now();
+      d.fetchJson("https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json", { limit: 2 * 1024 * 1024 }).then((data) => {
+        if (!data || !data.providers) throw new Error("the answer has no rules in it");
+        rules = Object.keys(data.providers).map((name) => {
+          const p = data.providers[name] || {};
+          return { url: pattern(p.urlPattern), params: patterns(p.rules, true), raw: patterns(p.rawRules), except: patterns(p.exceptions) };
+        }).filter((r) => r.url);
+        api.log.info(rules.length + " rule sets loaded");
+      }).then(undefined, (e) => api.log.warn("the ClearURLs rules couldn't be loaded; links are sent as they are:", e.message)).then(() => { loading = false; });
+    }
+    load(0);
+    d.on("CONNECTION_OPEN", () => load(AFTER_CONNECTING));
 
     function clean(url) {
       return rules.reduce((link, rule) => {
@@ -57,7 +69,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
       }
     }
     function cleanText(message) {
-      if (!rules.length || message.content.indexOf("http") === -1) return;
+      if (message.content.indexOf("http") === -1) return;
+      load(AFTER_SENDING); // for the next message; this one isn't held back
+      if (!rules.length) return;
       message.content = d.outsideCode(message.content, (text) => text.replace(/https?:\/\/[^\s<>]+/g, (link, at) => {
         const end = linkEnd(link, text.slice(0, at));
         return clean(link.slice(0, end)) + link.slice(end);

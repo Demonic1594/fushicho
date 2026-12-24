@@ -127,3 +127,39 @@ test("redraw without Discord's message cache or chat list: falls back to an even
   assert.deepEqual(seen, ["500"], "the plugins' own hooks aren't asked about it");
   assert.equal(w.logs().filter((l) => /message cache/.test(l)).length, 1);
 });
+
+// Redraws run in timers, where an error nobody catches closes Discord.
+test("a Discord whose message cache or stores moved: a redraw is given up with a line in the log, nothing throws", async () => {
+  const w = await open(loud);
+  w.run(`(function () { var c = fushicho.metro.findByProps("getOrCreate", "commit"); c.get = function () { return { size: 1 }; }; })()`);
+  w.api.discord.redraw("10", "501");
+  w.tick(100);
+  assert.ok(w.hasLog(/drawing messages again failed/));
+  w.run(`fushicho.metro.findByStoreName("MessageStore").getMessages = function () { throw new Error("moved"); };`);
+  w.fushicho.plugins.setEnabled("probe", false);
+  w.tick(500);
+  assert.ok(w.hasLog(/drawing the chat again failed/));
+});
+
+test("a plugin that counts rows in its settings doesn't make the chat draw for ever", async () => {
+  let built = 0;
+  const w = await open({ plugin(api) { api.discord.onRow(() => { api.settings.set("seen", ++built); }); api.discord.beforeRow(() => { api.settings.set("before", built); }); } });
+  await draw(w);
+  const after = built;
+  await draw(w);
+  await draw(w);
+  assert.equal(built, after);
+  // From outside a row it is a setting like any other.
+  w.api.settings.set("seen", 0);
+  await draw(w);
+  assert.ok(built > after);
+});
+
+test("saving the setting that is there already draws nothing", async () => {
+  const w = await open(loud);
+  w.api.settings.set("mark", "?");
+  await draw(w);
+  w.api.settings.set("mark", "?");
+  await draw(w);
+  assert.equal(w.chat.changes.length, 1);
+});

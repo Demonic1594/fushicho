@@ -125,3 +125,19 @@ test("badValues: a message a plugin sends without options gets empty ones, so Di
   const alone = world({ plugin: false }).w.run("__r(403)");
   assert.throws(() => alone.sendMessage("1", { content: "a" }), /nonce/, "Discord alone isn't touched");
 });
+
+test("badValues: options are also there when a plugin's own hook passes a message on without any", () => {
+  const { w } = world();
+  const m = w.run("__r(403)");
+  const seen = [];
+  w.fushicho.patcher.instead(m, "sendMessage", (args, original) => { seen.push(args[3]); return original([args[0], args[1]]); });
+  assert.deepEqual(plain(m.sendMessage("1", { content: "a" })), ["a", null, {}, null]);
+  assert.deepEqual(plain(seen), [{}], "the hook got them too");
+});
+
+test("badValues: what else a call of sendMessage passes stays", () => {
+  const w = createWorld().loadCore();
+  w.fushicho.plugins.register({ id: "p", start() {} });
+  w.boot({ extraModules: [{ id: 404, code: "module.exports = { receiveMessage: function () {}, sendMessage: function () { return Array.prototype.slice.call(arguments); } };" }], mainExtra: "require(404);" });
+  assert.deepEqual(plain(w.run('__r(404).sendMessage("1", { content: "a" }, false, null, "more")')), ["1", { content: "a" }, false, {}, "more"]);
+});

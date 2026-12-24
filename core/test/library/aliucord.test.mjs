@@ -434,7 +434,8 @@ test("translate: an edited message shows its new text, not the old one's transla
   const m = w.message({ content: "Hallo" });
   await w.menu(m);
   await w.press("Translate message");
-  assert.equal(w.rowText(m), "Hello (translated: de \u2192 en)");
+  assert.equal(w.rowText(m), "Hello");
+  assert.equal(w.row(m).message.edited, "translated: de \u2192 en");
   m.content = "Hallo zusammen";
   assert.equal(w.rowText(m), "Hallo zusammen");
 });
@@ -480,4 +481,96 @@ test("aur-search, xkcd and translate: an answer of an unexpected shape is a fail
     await w.command("translate", { text: "a" });
     assert.deepEqual(w.toasts(), ["/translate failed: Google Translate gave no translation"], body);
   }
+});
+
+/** Lets the rows that are due be drawn again. */
+async function draw(w) {
+  for (let i = 0; i < 4; i++) { w.tick(100); await w.settle(); }
+}
+
+test("message-timestamps and no-timestamps: a message without a time gets none", async () => {
+  for (const name of ["message-timestamps", "no-timestamps"]) {
+    const w = await world(name);
+    assert.equal(w.row(w.message({ noTime: true })).message.timestamp, undefined, name);
+    assert.notEqual(w.row(w.message({})).message.timestamp, "Today at 12:00", name);
+  }
+});
+
+test("message-timestamps, highlight-own-messages, green-text and translate leave what other plugins add, whichever starts first", async () => {
+  // "probe" adds to the same parts of the row, once as the plugin before and once as the one after.
+  const add = { id: "probe", name: "Probe", version: "1.0.0", start(api) {
+    api.discord.onRow((row, m, whole) => { row.timestamp += " +"; row.textColor = 7; api.discord.addText(row, " +"); api.discord.highlight(whole, "#010203", "#010203"); });
+  } };
+  for (const before of [true, false]) {
+    const row = async (name, settings, m, prepare) => {
+      const w = await world(name, settings, { fetch: answers({ "tl=en": [[["Hello", "Hallo"]], null, "de"] }) });
+      if (before) w.fushicho.plugins.stop("aliucord-" + name);
+      w.fushicho.plugins.register(add);
+      if (before) w.fushicho.plugins.start("aliucord-" + name);
+      await w.settle();
+      const message = w.message({ author: "100", ...m });
+      if (prepare) await prepare(w, message);
+      return w.row(message);
+    };
+    const time = (await row("message-timestamps", { format: "[T]" })).message.timestamp;
+    assert.equal(time, "T +", "before: " + before);
+    assert.equal((await row("green-text", {}, { content: ">be me" })).message.textColor, 7);
+    const own = await row("highlight-own-messages", { background: "#112233", text: "#00ff00" });
+    assert.equal(own.message.textColor, 7);
+    assert.equal(own.backgroundHighlight.backgroundColor, 0xff010203 | 0);
+    const translated = await row("translate", { to: "en" }, { content: "Hallo" }, async (w, m) => { await w.menu(m); await w.press("Translate message"); });
+    assert.equal(textOf(translated.message.content), "Hello +");
+  }
+});
+
+test("translate: shows at once in the open chat, with a small label like (edited), and goes again", async () => {
+  const w = await world("translate", { to: "en" }, { fetch: answers({ "tl=en": [[["Hello", "Hallo"]], null, "de"] }) });
+  const m = w.message({ content: "Hallo", editedTimestamp: new Date() });
+  w.openChat();
+  await w.menu(m);
+  await w.press("Translate message");
+  await draw(w);
+  assert.equal(textOf(w.chat.rows["500"].message.content), "Hello");
+  assert.equal(w.chat.rows["500"].message.edited, "edited, translated: de \u2192 en");
+  w.fushicho.plugins.setEnabled("aliucord-translate", false);
+  await draw(w);
+  assert.equal(textOf(w.chat.rows["500"].message.content), "Hallo");
+});
+
+test("slash-nick: stays away where Discord has its own /nick", async () => {
+  const own = (names) => ({ without: [5023], modules: [{ id: 6023, code: `module.exports = { getBuiltInCommands: function () { return ${JSON.stringify(names)}.map(function (n) { return { name: n, type: 1 }; }); } };` }] });
+  assert.deepEqual((await world("slash-nick", {}, own(["shrug", "nick"]))).commands(), ["nick"]);
+  const w = await world("slash-nick", {}, own(["shrug"]));
+  assert.deepEqual(w.commands(), ["nick"]);
+  assert.deepEqual(w.commands(), ["nick"]);
+});
+
+test("clear-urls: without a connection at the start, the rules come later; a blocked site isn't asked every time", async () => {
+  const link = "https://a.example/?utm_source=1";
+  let asked = 0;
+  let online = false;
+  const fetch = (url) => { asked++; return online ? answers({ "ClearURLs/Rules": RULES })(url) : Promise.reject(new Error("no connection")); };
+  const start = async () => { online = false; asked = 0; const w = await world("clear-urls", {}, { fetch }); await w.settle(); assert.equal(asked, 1); return w; };
+  const wait = (w, ms) => { w.run("(function (ms) { var real = Date.now; Date.now = function () { return real() + ms; }; })")(ms); };
+
+  const connects = await start();
+  online = true;
+  wait(connects, 15000);
+  await connects.dispatch({ type: "CONNECTION_OPEN" });
+  await connects.settle();
+  assert.equal(await connects.send(link), "https://a.example/");
+  await connects.dispatch({ type: "CONNECTION_OPEN" });
+  assert.equal(asked, 2, "not again once they are there");
+
+  const sends = await start();
+  for (let i = 0; i < 5; i++) assert.equal(await sends.send(link), link, "goes out, not held back");
+  assert.equal(asked, 1, "not for every message");
+  wait(sends, 6 * 60000);
+  await sends.send("no link here");
+  assert.equal(asked, 1);
+  online = true;
+  assert.equal(await sends.send(link), link);
+  await sends.settle();
+  assert.equal(asked, 2);
+  assert.equal(await sends.send(link), "https://a.example/");
 });

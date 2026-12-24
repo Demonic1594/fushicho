@@ -340,7 +340,7 @@ function main(): void {
           waitForPath: scope.waitForPath,
           get moduleCount() { return metro.moduleCount; },
         }),
-        patcher: Object.freeze(scope.patcher),
+        patcher: Object.freeze(discordHelpers.watchPatches(id, scope.patcher, scope)),
         plugins: api.plugins,
         tweaks: api.tweaks,
         storage: Object.freeze(storage),
@@ -363,17 +363,19 @@ function main(): void {
   // `api.settings`: the plugin's settings page and its values (ui/pages.ts).
   function currentPage(id: string) {
     const raw = plugins.settingsOf(id);
-    return raw == null ? null : normalizePage(raw, id);
+    return raw == null ? null : normalizePage(raw);
   }
   function makePluginSettings(id: string, scope: { onDispose(fn: () => void): void }, storage: ReturnType<typeof createStorage>, isAlive: () => boolean) {
     // The page this run defined last; put back to the static page when the run stops.
     let defined: unknown;
     let disposerSet = false;
+    // The same values as `storage`; what is saved through it is a setting, not one of the plugin's own notes.
+    const values = createStorage(config, id, function () { discordHelpers.settingChanged(id); });
     return {
       /** Replaces the plugin's settings page until it stops; returns the problems found (empty when fine). */
       define: function (page: unknown): string[] {
         if (page === null || typeof page !== "object") throw new TypeError("settings.define needs a page object like { title, items: [...] }");
-        const checked = normalizePage(page, id);
+        const checked = normalizePage(page);
         if (checked.errors.length) log.warn("plugin " + id + ": problems in its settings page: " + checked.errors.join("; "));
         // An api kept from a stopped run must not replace the page of the run after it.
         if (!isAlive()) {
@@ -399,8 +401,7 @@ function main(): void {
       set: function (key: string, value: unknown): void {
         const problem = checkValue(currentPage(id), key, value);
         if (problem) throw new TypeError(problem);
-        storage.set(key, value);
-        discordHelpers.settingChanged(id);
+        values.set(key, value);
       },
       /** Opens this plugin's page in Settings > Fushicho, or one of its sub pages ("a/b"). */
       open: function (subPage?: string): boolean {
@@ -593,6 +594,7 @@ function main(): void {
     noteHookError: plugins.noteHookError,
     guardPatcher: patcherCore.create("vendetta guard"),
     routeAdded: function (route) { return kitFrom ? kitFrom.hasRoute(route) : false; },
+    settingChanged: function (id) { discordHelpers.settingChanged(id, true); },
   });
   compat.setSharedPatcher(patcherCore.create("vendetta"));
   Object.keys(compat.pluginApi).forEach(function (k) {

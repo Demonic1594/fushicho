@@ -58,6 +58,7 @@ export interface Item {
 }
 
 export interface Page {
+  /** "" for a plugin's first page that gives none (the plugin's name is above it already). */
   title: string;
   description: string;
   items: Item[];
@@ -87,7 +88,7 @@ function finite(v: unknown, fallback: number): number {
  * Checks a page definition. Never throws: problems are listed in `errors`
  * (of the root page, with the path of the item) and bad items are left out.
  */
-export function normalizePage(raw: unknown, fallbackTitle?: string): Page {
+export function normalizePage(raw: unknown): Page {
   if (raw !== null && typeof raw === "object") {
     const hit = cache.get(raw as object);
     if (hit) return hit;
@@ -97,10 +98,10 @@ export function normalizePage(raw: unknown, fallbackTitle?: string): Page {
   const seen: object[] = [];
   let page: Page;
   try {
-    page = readPage(raw, fallbackTitle || "", "", 0, errors, keys, seen);
+    page = readPage(raw, "", "", 0, errors, keys, seen);
   } catch (e) {
     // A getter in the definition threw: show that instead of the page.
-    page = { title: fallbackTitle || "", description: "", items: [], errors: [] };
+    page = { title: "", description: "", items: [], errors: [] };
     errors.push("reading the settings page failed: " + errorMessage(e));
   }
   page.errors = errors;

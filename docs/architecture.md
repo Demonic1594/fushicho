@@ -609,6 +609,16 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   to the same family's closest weight, else the first font. The real keys (first 40) are logged once
   per sheet and each substitution once (`vendetta: TextStyleSheet has no "…"; using "…"`).
   `common.constants` gets the same view.
+- **Rows drawn again** (`core/src/discord.ts`, `watchPatches`): every plugin's `api.patcher` reports patches on
+  what draws rows (`generate` of a class named `RowManager`, any `updateRows`, a function named
+  `createMessageContent`). The first one, and the plugin's stop, redraw the open chat after 150 ms; later ones and
+  changes to a Vendetta plugin's storage do so at most every 2 s (`compat/index.ts` `storageChanged` leaves out
+  changes made while the plugin's own callbacks run, except commands and alert buttons). While there are such
+  patches (or `onRow` plugins), an innermost `instead` hook on Flux `dispatch` asks for the row of every
+  `MESSAGE_UPDATE`; when no chat looked at its rows within 150 ms, the message gets a new object and the store
+  tells the chat. 50 messages in the Hermes 0.12 CLI with a stand-in for Discord's row builder: 0.5 ms for a
+  change that draws nothing (0.05 ms of it from the hooks), 0.9 ms for a whole redraw (46 KB of JSON), about
+  1 µs for any other event.
 - **Links** (`links.ts`, `common.url`): Discord's link handler is looked up as props
   `openURL`+`openDeeplink`, then `openDeeplink`, `openDeepLink`, `handleDeepLink`,
   `handleDeeplink`, `handleSupportedURL` alone, then a module at a `modules/` path naming linking

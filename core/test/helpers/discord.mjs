@@ -130,6 +130,10 @@ export const DISCORD_MODULES = [
     };
     exports.default = ChatManager;
     D.ChatManager = ChatManager;` },
+  // The phone's list: it gets the changed rows as JSON text, and some plugins change that.
+  { id: 5041, code: `${STATE}
+    module.exports = { getConstants: function () { return {}; }, updateRows: function (tag, rows) { if (D.shown) D.shown(JSON.parse(rows)); } };
+    D.nativeList = module.exports;` },
   { id: 5021, code: `${STATE}
     module.exports = { openLazy: function (p, key, props) { D.sheet = { promise: p, key: key, props: props }; }, hideActionSheet: function (key) { D.calls.push(["hideActionSheet", key]); } };` },
   { id: 5022, code: `
@@ -165,6 +169,7 @@ const requires = (without = []) => DISCORD_MODULES.map((m) => m.id).filter((id) 
 
 const CHAT_VIEW = `
   var list = new D.ChatManager(), builder = new D.RowManager();
+  D.shown = function (rows) { rows.forEach(function (r) { if (r.changeType === 3) delete chat.rows[r.message.id]; else chat.rows[r.message.id] = r; }); };
   function here() { return Object.keys(D.messages).map(function (k) { return D.messages[k]; }).filter(function (m) { return m.channel_id === channelId; }); }
   D.view = {
     update: function () {
@@ -176,7 +181,8 @@ const CHAT_VIEW = `
       var changed = list.createChangeset();
       if (!changed.length) return;
       chat.changes.push(changed.map(function (r) { return [r.changeType, r.message.id]; }));
-      changed.forEach(function (r) { if (r.changeType === 3) delete chat.rows[r.message.id]; else chat.rows[r.message.id] = r; });
+      if (D.nativeList) D.nativeList.updateRows(1, JSON.stringify(changed), false);
+      else D.shown(changed);
     },
     event: function (a) {
       var m = a.message;
@@ -196,6 +202,7 @@ export const libraryFile = (id) => join(repoRoot, "plugins", "library", id.slice
  * with that start function as "probe"; `library` loads that library plugin
  * (with `settings` as its saved settings) and turns it on. `also` turns on more
  * library plugins next to it: { id: settings }. `without`: modules left out, by number.
+ * `vendetta`: plugin files of Vendetta plugins (helpers/vendetta.mjs, installed()).
  */
 export async function discordWorld(o = {}) {
   const id = o.library || "probe";
@@ -208,6 +215,7 @@ export async function discordWorld(o = {}) {
     w.fushicho.plugins.register({ id: "probe", settings: o.page, start(api) { w.api = api; if (o.plugin) return o.plugin(api); } });
   }
   for (const other of Object.keys(also)) if (!w.fushicho.plugins.list().some((p) => p.id === other)) w.loadPlugin(libraryFile(other));
+  for (const v of o.vendetta || []) w.run(v.text, v.file);
   if (o.fetch) w.T.fetch = o.fetch;
   const REQUIRES = requires(o.without);
   w.boot({ extraModules: [...DISCORD_MODULES.filter((m) => !(o.without || []).includes(m.id)), ...(o.modules || [])], mainExtra: (o.fetch ? "globalThis.fetch = __test.fetch;" : "") + (o.late ? "" : REQUIRES) + (o.modules || []).map((m) => `require(${m.id});`).join("") + (o.setup || "") });

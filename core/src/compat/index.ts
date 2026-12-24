@@ -83,6 +83,8 @@ export interface CompatDeps {
   guardPatcher?: Patcher;
   /** True when Settings registered this route (ui/settings.ts: VendettaCustomPage). */
   routeAdded?(route: string): boolean;
+  /** The user changed something in a plugin's storage: what it does to messages may look different. */
+  settingChanged?(id: string): void;
 }
 
 interface Defined {
@@ -590,7 +592,7 @@ export function createCompat(deps: CompatDeps) {
           const self = this;
           const args = arguments;
           try {
-            return run.call(function () { return f.apply(self, args); });
+            return byUser(function () { return run.call(function () { return f.apply(self, args); }); });
           } catch (e) {
             run.failed(e, "alert button (" + name + ")", !logged);
             logged = true;
@@ -618,7 +620,7 @@ export function createCompat(deps: CompatDeps) {
             const self = this;
             const args = arguments;
             try {
-              return run.call(function () { return execute.apply(self, args); });
+              return byUser(function () { return run.call(function () { return execute.apply(self, args); }); });
             } catch (e) {
               run.failed(e, "command /" + String(command.name), !logged);
               logged = true;
@@ -771,6 +773,22 @@ export function createCompat(deps: CompatDeps) {
     }
   }
 
+  // A change made while the plugin handles an event, draws or starts is its own
+  // bookkeeping. One made outside its callbacks (its settings page), by one of
+  // its commands or by a button of its alerts is the user's.
+  let userActs = 0;
+  function byUser<T>(fn: () => T): T {
+    userActs++;
+    try {
+      return fn();
+    } finally {
+      userActs--;
+    }
+  }
+  function storageChanged(id: string): void {
+    if (deps.settingChanged && (userActs > 0 || !currentRun())) deps.settingChanged(id);
+  }
+
   // Plugins' code runs one at a time, each written down by the start guard first.
   let turn: Promise<unknown> = Promise.resolve();
 
@@ -813,7 +831,7 @@ export function createCompat(deps: CompatDeps) {
     const oldSaved = old ? old.flush().then(function () { old.close(); }) : Promise.resolve();
     return Promise.all([
       eager.ready(),
-      oldSaved.then(function () { return loadStorage(fileBackend(io, STORAGE_DIR + d.meta.slug + ".json", log), log, unsavedStorages); }),
+      oldSaved.then(function () { return loadStorage(fileBackend(io, STORAGE_DIR + d.meta.slug + ".json", log), log, unsavedStorages, function () { storageChanged(id); }); }),
       startGuard.load(),
     ]).then(function (results) {
       if (isStopped()) return undefined;

@@ -17,8 +17,9 @@ on Android 17; the core runs inside Discord (its start notice shows).
   original client in Settings > Fushicho > Plugins > Plugin library, or search
   all of them, and get only the ones you want: each is one small file. Each
   says who made the original and what works differently here. Where two clients
-  have a similar plugin, both are there. Tested against a stand-in for Discord
-  and in its JavaScript engine, not on a phone yet.
+  have a similar plugin, both are there. Each was also run inside the real code
+  of Discord 357.17, on a PC without a server or a screen; not all of them on a
+  phone yet.
 - **Discord check** (Settings > Fushicho > Logs): which of the 56 Discord parts
   that plugins use are there in your Discord version, which changed, and what to
   open for the ones Discord loads later. A plugin's page says what that plugin
@@ -31,6 +32,10 @@ on Android 17; the core runs inside Discord (its start notice shows).
   (messages, chat rows, the message menu, slash commands, events, lookups), and
   `origin` in a plugin's definition. See docs/plugins.md and
   docs/plugin-library.md.
+- For plugin authors: `api.discord.addLabel` puts a small muted word in brackets
+  after a message, like Discord's own "(edited)", `addSmallText` small lines
+  above it, and `onRow(fn, true)` runs before other plugins' functions, for a
+  plugin that replaces something others add to, such as the time.
 - **Many more Vendetta, Bunny, Revenge and Kettu plugins start.** Newer ones also
   use a global named `bunny`, which Fushicho didn't have; it now has the parts
   that published plugins use. Tried with every plugin in the public list at
@@ -292,6 +297,18 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Changed
 
+- **What plugins do to messages shows at once in the open chat.** Before, a
+  deleted message turned red, or a plugin's switch had an effect, only after
+  opening the channel again. Vendetta plugins that change messages too: turning
+  one on or off, changing its settings, and message loggers.
+- **Message logger looks like the original**: a deleted message turns red and
+  gets a small muted "(deleted)" at its end, where "(edited)" stands. A
+  background instead of red text is a setting. It and Anti message edit keep the
+  last 20 earlier texts of a message.
+- Exact timestamps and Show edit timestamp take about half the time per message
+  (77 µs before, 41 µs now, in Discord's engine on a PC).
+- For plugin authors: a settings item with `visible` is hidden unless it returns
+  something true, as documented.
 - **Fushicho adds less than half the time it did to Discord's start.** Each
   module Discord loads is now prepared once instead of once per waiting search,
   searches say up front what they need so most modules are skipped, and module
@@ -308,6 +325,106 @@ on Android 17; the core runs inside Discord (its start notice shows).
   name the functions they came from.
 
 ### Fixed
+
+**Plugins**
+
+- **Slash commands and other plugins that send a message do so again on Discord
+  357**, which no longer takes a message without its options.
+- Plugins that change the same part of a message (time, name, colours, spoilers)
+  no longer undo each other, whichever was turned on first.
+- A message a plugin holds back returns to the input as you typed it. If part of
+  a split message is held back, the rest isn't sent without it, and all parts of
+  a silent message are silent.
+- Relationship notifier no longer reports all friends and servers as lost when
+  you switch accounts, and tells about groups that went while Discord was closed.
+- Hide media, Reveal all spoilers, Reverse image search, Translate, View raw and
+  Unsuppress embeds work on forwarded messages.
+- Reject incoming calls also rejects someone who calls again straight away. Do
+  not add stays in groups you join with an invite link. New server settings also
+  covers servers that have to approve you first.
+- Anti reaction delete no longer counts a reaction twice when it comes back, and
+  Anti message delete lets you throw away messages that failed to send.
+- Clear URLs (Aliucord) no longer leaves a stray sign that broke some links, and
+  gets its rules later when there was no connection at the start.
+- Clear URLs, AUR search, xkcd, Translate and Discord status say so when an
+  answer can't be read, instead of "undefined" or that all is well.
+- Calculator, Unit converter and Cron explainer: whole numbers, 1,000, 0,500 kg,
+  sums that come to 0, and uneven steps such as `*/40` are right.
+- Sed corrections and Spell with reactions never touch an older message when you
+  are scrolled up; "s/he/they" is just a message.
+- Find reply, Highlight replies, Yoink and Message transcript no longer take
+  forwards and pin notes for answers, and include forwarded text.
+- Hide messages keeps a message hidden until Discord restarts. Client side block
+  clears the open chat at once, answers included. Startup channel no longer
+  jumps in the middle of a session.
+- More tags no longer calls bots' command answers WEBHOOK and takes much less
+  time per message. Better spoiler works in threads, Reaction notifier for people
+  Discord hasn't loaded, Keyword notify with every alphabet.
+- Message timestamps and No timestamps leave messages alone that show no time.
+  Translate (Aliucord) marks a translation with a small "(translated: de → en)".
+- Uwuifier and Aussie speech keep @everyone and @silent working and long messages
+  sendable. Clean channel names keeps apostrophes, currency signs and 々. Slash
+  nick stands back where Discord has a /nick of its own.
+- First message, Whois and Link unshortener answer right when Discord can't
+  search yet, a request fails, or a link is followed by a full stop.
+
+**Vendetta plugins**
+
+- Settings changed in the last two seconds are no longer lost by Reload Discord
+  or when Discord goes to the background, also for storages a plugin made itself.
+- The install preview names more ways to run downloaded code and to reach the
+  network, and gets the host right for links written to mislead
+  (`https://discord.com!x@evil.example`). It says when a plugin talks to Fushicho
+  itself. The question before an update lists what the new code uses.
+- A plugin with tens of thousands of comment lines at its start no longer freezes
+  the install check (15 s before, 44 ms now, in Discord's engine on a PC).
+- A download that never answers ends after 60 seconds instead of holding up every
+  other check.
+- Updating, uninstalling, reinstalling and turning on after a crash no longer
+  leave a plugin half there or need a second try.
+- An error in a plugin's alert button or its late cleanup stays with that plugin.
+
+**Fushicho itself**
+
+- Settings could be lost while a plugin saved all the time, or when leaving
+  Discord right after a change.
+- The Plugins list showed old switches after going back from a plugin's page.
+- After a start in safe mode, Fushicho said no plugins were installed. It now says
+  they aren't loaded and that a reload brings them back.
+- Share diagnostics could leave in IDs next to an underscore, and part of a token
+  cut off in a long error.
+- A plugin error repeating on every message no longer fills the log, and crashes
+  that keep coming are saved to the Crashes page before Discord closes.
+- Leaving safe mode no longer throws Discord back into it, and the safe mode
+  shortcut and "Turn off all plugins" can't be undone by a plugin saving a setting
+  just before the reload.
+- Reloading and closing Discord no longer adds up to crash-loop safe mode, and
+  notifications that start Discord in the background no longer cause tweaks to be
+  skipped (both Android 11 and newer).
+- If the precompiled core can't be loaded, the plain one runs in the same start. A
+  damaged config.json is kept, and a very deeply nested setting can no longer keep
+  Fushicho from starting. The loader no longer waits for the disk while Discord
+  starts.
+
+**Manager and scripts**
+
+- On Android 9 and 10, updating the loader and **Use APK files** no longer stop
+  with "Android couldn't read the signature".
+- Picked APK files with a split missing are refused before anything is patched or
+  uninstalled, and "Patched Discord is ready" is only offered for complete files
+  signed with the manager's current key.
+- Cancelling **Back up signing key** never deletes an older backup you had picked
+  to overwrite.
+- Patching asks for less free storage (about three times Discord's size plus
+  200 MB, was about four) and has Android clear caches to make room.
+- Swiping the manager away during Android's install dialog no longer leaves it on
+  "Working", and an old install result no longer counts again when you return.
+- The Plugins screen finds the right folder when the patched app is named
+  "fushicho" or "plugins".
+- The scripts patch an already patched Discord from its original, stop on damaged
+  input, and never overwrite the password of a missing keystore.
+
+**Earlier**
 
 - **Clean links** (sample plugin): a link followed by thousands of dots could hold
   Discord up while sending (192 ms on a PC). It no longer does.
