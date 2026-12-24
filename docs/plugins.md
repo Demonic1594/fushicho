@@ -182,7 +182,7 @@ start: function (api) {
 
 | Member | Description |
 |---|---|
-| `onSend(fn(message, channelId, options))` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. |
+| `onSend(fn(message, channelId, options))` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input as the user typed it), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. |
 | `onEdit(fn(message, channelId, messageId))` | Before an edit is sent; change `message.content`. |
 | `onReply(fn(reply))` | Before the reply bar opens; `false` keeps it closed. |
 | `onUpload(fn(upload))` | Before a file is uploaded; change for example `upload.filename`. |

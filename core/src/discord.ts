@@ -46,6 +46,12 @@ export interface DiscordDeps {
 
 type Fn = (...args: any[]) => any;
 type Verdict = undefined | false | "taken" | string[];
+/**
+ * A message on its way through the onSend hooks: its text before any of them
+ * changed it. `part`: one of several sent in place of one; when it isn't sent,
+ * `back` is the text to return, and whether nothing of it went out.
+ */
+interface Outgoing { typed: string; part: boolean; back: { text: string; whole: boolean } | null }
 
 const MESSAGE_ROW = 1;
 const SHEET_KEY = "MessageLongPressActionSheet";
@@ -202,6 +208,9 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       direct--;
     }
   }
+
+  // Shared by all plugins: one may hold back what another has changed already.
+  const outgoing = new WeakMap<object, Outgoing>();
 
   const messagesFilter = f.byProps("sendMessage", "receiveMessage");
   const fluxFilter = f.byProps("_interceptors", "dispatch", "subscribe");
@@ -465,28 +474,47 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     // ------------------------------------------------------------ messages
-    /** Sends several messages in place of one, each after the one before; the first keeps the reply. All are silent if the first is. */
-    function sendParts(parts: string[], args: any[], sendOne: (args: any[]) => any): Promise<any> {
-      let sent = 0;
+    /** A message that isn't sent: its text goes back into the input, or to the sendParts() it is a part of. */
+    function giveBack(channelId: string, message: any, origin: Outgoing, text: string, whole: boolean): void {
+      // A plugin may have made it silent for this one time: it stays that.
+      if (String(message.content).indexOf(SILENT) === 0 && text.indexOf(SILENT) !== 0) text = SILENT + text;
+      if (origin.part) origin.back = { text: text, whole: whole };
+      else insertText(channelId, text);
+    }
+    /**
+     * Sends several messages in place of one, each after the one before; the
+     * first keeps the reply. All are silent if the first is. When one isn't
+     * sent, it and the rest go back.
+     */
+    function sendParts(parts: string[], args: any[], origin: Outgoing, sendOne: (args: any[]) => any): Promise<any> {
       let silent = false;
-      return parts.reduce(function (before: Promise<any>, content, i) {
-        return before.then(function () {
-          const message = Object.assign({}, args[1], { content: silent && content.indexOf(SILENT) !== 0 ? SILENT + content : content });
-          return Promise.resolve(sendOne([args[0], message, args[2], i === 0 ? args[3] : {}])).then(function (r) {
-            // Also when another plugin's hook made it silent on its way out.
-            if (i === 0) silent = String(message.content).indexOf(SILENT) === 0;
-            sent++;
-            return r;
-          });
+      const sendFrom = function (i: number, last: any): any {
+        if (i >= parts.length) return last;
+        const content = silent && parts[i].indexOf(SILENT) !== 0 ? SILENT + parts[i] : parts[i];
+        const message = Object.assign({}, args[1], { content: content });
+        const own: Outgoing = { typed: content, part: true, back: null };
+        outgoing.set(message, own);
+        const stop = function (back: { text: string; whole: boolean }): void {
+          const whole = i === 0 && back.whole; // nothing went out: what the user typed
+          giveBack(args[0], message, origin, whole ? origin.typed : [back.text].concat(parts.slice(i + 1)).join("\n"), whole);
+        };
+        return Promise.resolve().then(function () {
+          return sendOne([args[0], message, args[2], i === 0 ? args[3] : {}]);
+        }).then(function (r: any) {
+          if (own.back) return stop(own.back);
+          // Also when another plugin's hook made it silent on its way out.
+          if (i === 0) silent = String(message.content).indexOf(SILENT) === 0;
+          return sendFrom(i + 1, r);
+        }, function (e: unknown) {
+          log.warn("only " + i + " of " + parts.length + " messages were sent:", errorMessage(e));
+          stop({ text: content, whole: true });
         });
-      }, Promise.resolve()).then(undefined, function (e) {
-        log.warn("only " + sent + " of " + parts.length + " messages were sent:", errorMessage(e));
-        insertText(args[0], parts.slice(sent).join("\n"));
-      });
+      };
+      return Promise.resolve(sendFrom(0, undefined));
     }
     /**
      * Before a message is sent. `fn` may change `message.content`, or return
-     * false (not sent, the text goes back into the input), a list of texts
+     * false (not sent, the text goes back into the input as it was typed), a list of texts
      * (sent instead, in order), "taken" (the plugin deals with it), or a
      * promise of one of these.
      */
@@ -495,24 +523,42 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         scope.patcher.instead(m, "sendMessage", function (args, original) {
           const message = args[1];
           if (direct || !message || typeof message.content !== "string") return original(args);
+          let origin = outgoing.get(message)!;
+          const first = !origin;
+          if (first) outgoing.set(message, origin = { typed: message.content, part: false, back: null });
+          const before = message.content;
           const settle = function (v: Verdict): any {
-            if (Array.isArray(v)) return sendParts(v, args, original);
+            if (Array.isArray(v)) return sendParts(v, args, origin, original);
             if (v !== false && v !== "taken") return original(args);
-            if (v === false) insertText(args[0], message.content);
+            if (v === false) giveBack(args[0], message, origin, origin.typed, true);
             return Promise.resolve();
           };
           const broken = function (e: unknown): any {
             log.error("changing a message before it is sent failed; it goes out as it is:", e);
+            message.content = before;
             return original(args);
           };
-          let verdict: any;
+          const ask = function (): any {
+            let verdict: any;
+            try {
+              verdict = fn(message, args[0], args[3]);
+            } catch (e) {
+              return broken(e);
+            }
+            return verdict && typeof verdict.then === "function" ? verdict.then(settle, broken) : settle(verdict);
+          };
+          if (!first) return ask();
+          const forget = function (): void { outgoing.delete(message); };
+          let result: any;
           try {
-            verdict = fn(message, args[0], args[3]);
+            result = ask();
           } catch (e) {
-            return broken(e);
+            forget();
+            throw e;
           }
-          if (verdict && typeof verdict.then === "function") return verdict.then(settle, broken);
-          return settle(verdict);
+          if (result && typeof result.then === "function") result.then(forget, forget);
+          else forget();
+          return result;
         });
       });
     }
