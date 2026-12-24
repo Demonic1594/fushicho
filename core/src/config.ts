@@ -27,6 +27,8 @@ export interface ConfigData {
 }
 
 const SAVE_DELAY_MS = 300;
+/** A plugin that saves all the time would keep pushing the write back: it waits no longer than this. */
+const SAVE_MAX_WAIT_MS = 2000;
 const LARGE_CONFIG_BYTES = 512 * 1024;
 
 export function normalizeConfig(raw: unknown, log: Logger): ConfigData {
@@ -91,13 +93,15 @@ function setListed(list: string[], id: string, on: boolean): boolean {
   return true;
 }
 
-export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Logger, persist?: boolean): ConfigStore {
+/** @param onChange called after each change, before it is written (index.ts: watches for Discord going to the background). */
+export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Logger, persist?: boolean, onChange?: () => void): ConfigStore {
   const data = normalizeConfig(raw, log);
   const canPersist = persist !== false;
   let warnedNoPersist = false;
   let version = 0; // bumped on every change
   let savedVersion = 0;
   let timer: Cancel | null = null;
+  let limitTimer: Cancel | null = null; // the same, not pushed back by later changes
   let writing: Promise<boolean> | null = null;
   let lastError = "";
 
@@ -145,13 +149,19 @@ export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Lo
     return writing;
   }
 
+  function writeNow(): Promise<boolean> {
+    if (timer) timer();
+    if (limitTimer) limitTimer();
+    timer = limitTimer = null;
+    return write();
+  }
+
   function save(): void {
     version++;
     if (timer) timer();
-    timer = later(function () {
-      timer = null;
-      write();
-    }, SAVE_DELAY_MS);
+    timer = later(writeNow, SAVE_DELAY_MS);
+    if (!limitTimer) limitTimer = later(writeNow, SAVE_MAX_WAIT_MS);
+    if (onChange) onChange();
   }
 
   return {
@@ -194,12 +204,6 @@ export function createConfigStore(raw: unknown, bridge: BridgeInternals, log: Lo
       save();
     },
     save: save,
-    flush: function () {
-      if (timer) {
-        timer();
-        timer = null;
-      }
-      return write();
-    },
+    flush: writeNow,
   };
 }

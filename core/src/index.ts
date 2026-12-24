@@ -162,7 +162,7 @@ function main(): void {
   // writing them back would replace the user's config (the loader refuses
   // config.set then too). Safe mode for this boot, nothing persisted.
   const configUnreadable = native.safeModeReason === CONFIG_UNREADABLE;
-  const config = createConfigStore(native.config, bridgeInternals, log, !configUnreadable);
+  const config = createConfigStore(native.config, bridgeInternals, log, !configUnreadable, function () { watchBackground(); });
   startLogFile(bridgeInternals.api, native.discord.versionName);
   const crashHistory = createCrashHistory(bridgeInternals.api, log);
 
@@ -190,6 +190,25 @@ function main(): void {
       fn();
     } catch (e) {
       log.error("onReady callback failed:", e);
+    }
+  }
+
+  // Timers stop while Discord is in the background, and it may be closed from there: what was
+  // changed just before is then written at once. Listened for from the first change on, not at boot.
+  let backgroundWatched = false;
+  function watchBackground(): void {
+    if (backgroundWatched || !ready) return;
+    try {
+      const RN = metro.find(metro.filters.byProps("View", "Text", "ScrollView", "Switch"));
+      const AppState = RN && RN.AppState;
+      if (!AppState || typeof AppState.addEventListener !== "function") return;
+      backgroundWatched = true;
+      AppState.addEventListener("change", function (state: unknown) {
+        if (state === "background" || state === "inactive") config.flush();
+      });
+    } catch (e) {
+      backgroundWatched = true;
+      log.warn("settings can't be saved early when Discord goes to the background:", e);
     }
   }
 

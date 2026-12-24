@@ -53,6 +53,8 @@ export function createStorage(config: ConfigStore, namespace: string): Storage {
       }
       const copy = jsonClone(value, "value for storage key \"" + key + "\"");
       const bag = config.settingsFor(namespace);
+      // The same text, number or switch again: nothing to write.
+      if (hasOwn(bag, key) && bag[key] === copy) return;
       setOwn(bag, key, copy);
       config.save();
     },
