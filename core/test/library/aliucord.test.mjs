@@ -369,3 +369,23 @@ test("hide-messages: a hidden message stays away when the channel loads again", 
   await w.dispatch({ type: "LOAD_MESSAGES_SUCCESS", channelId: "10", messages: [{ id: "500", channel_id: "10", author }, { id: "501", channel_id: "10", author }] });
   assert.deepEqual(plain(w.D.dispatched.at(-1).messages.map((m) => m.id)), ["501"]);
 });
+
+test("more-tags: each permission alone, also from two roles, as Discord keeps them", async () => {
+  const w = await world("more-tags");
+  const roles = w.D.guilds["1"].roles;
+  w.D.guilds["1"].ownerId = "9";
+  roles["78"] = { id: "78", name: "Other", color: 0, position: 1 }; // no permissions known
+  w.D.members["1:200"].roles = ["78", "77"];
+  const tag = (bit) => { roles["77"].permissions = BigInt(1024) | (BigInt(1) << BigInt(bit)); return w.row(w.message({})).message.tagText; };
+  for (const [want, bits] of [["ADMIN", [3]], ["STAFF", [4, 5, 28]], ["MOD", [1, 2, 13, 40]], [undefined, [0, 11, 26, 41]]]) for (const bit of bits) assert.equal(tag(bit), want, "bit " + bit);
+  roles["78"].permissions = String(1 << 5);
+  assert.equal(tag(13), "STAFF");
+});
+
+test("more-tags: a bot's answer to a command isn't a webhook", async () => {
+  const w = await world("more-tags");
+  const tag = (author) => w.row(w.message({ author, webhookId: "900" })).message.tagText;
+  assert.equal(tag({ id: "300", username: "bob", discriminator: "1234", bot: true }), undefined);
+  assert.equal(tag({ id: "900", username: "hook", discriminator: "0000", bot: true }), "WEBHOOK");
+  assert.equal(tag({ id: "900", username: "hook", bot: true }), "WEBHOOK");
+});
