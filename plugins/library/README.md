@@ -132,7 +132,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Call join confirmation](unbound/call-join-confirmation.js) | Asks before you join a voice channel or call someone. | Call Join Confirmation | adrian |
 | [Channel stats](unbound/channel-stats.js) | /channelstats tells who writes most here and when, from the messages you have loaded. | Channel Stats | adrian |
 | [Clean channel names](unbound/clean-channel-names.js) | Shows channel names as plain words, without emoji, lines and fancy letters.<br>*Different here:* One set of settings for all channels and servers. | Clean Channel Names | sapphire, AutumnVN, adrian, Mara-Li |
-| [Client side block](unbound/client-side-block.js) | Hides everything from people you pick, without blocking them on Discord.<br>*Different here:* Messages that are loaded already go when you hide somebody or open the channel again. | Client Side Block | adrian |
+| [Client side block](unbound/client-side-block.js) | Hides the messages of people you pick, without blocking them on Discord.<br>*Different here:* Messages that are loaded already go when you hide somebody or open the channel again. | Client Side Block | adrian |
 | [Cron explainer](unbound/cron-explainer.js) | /cron 30 9 * * MON-FRI says when that runs, and its next five runs.<br>*Different here:* Reads schedules in your phone's time zone only. | Cron Explainer | adrian |
 | [Dice roller](unbound/dice-roller.js) | /roll 2d20kh1+5 rolls dice and shows every die and the total. | Dice Roller | adrian |
 | [Discord status](unbound/discord-status.js) | Tells you when Discord itself has an outage. | Discord Status | adrian |

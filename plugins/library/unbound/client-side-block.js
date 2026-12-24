@@ -1,8 +1,8 @@
 typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-client-side-block",
   name: "Client side block",
-  description: "Hides everything from people you pick, without blocking them on Discord.",
-  version: "1.0.0",
+  description: "Hides the messages of people you pick, without blocking them on Discord.",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Client Side Block", by: ["adrian"], differs: "Messages that are loaded already go when you hide somebody or open the channel again." },
   settings: {
