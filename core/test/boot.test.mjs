@@ -404,3 +404,16 @@ test("loader.log: more lines than the loader takes at once go in several calls, 
   const seen = [...calls.join("\n").matchAll(/line (\d+):/g)].map((m) => Number(m[1]));
   assert.deepEqual(seen, Array.from({ length: 100 }, (_, i) => i), "every line once");
 });
+
+test("leaving safe mode after a start in safe mode says that installed plugins need a reload", () => {
+  const native = (config) => ({ ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, ...config } });
+  // The loader runs no plugin file in such a start, so there is nothing the core could start.
+  const w = createWorld({ native: native({ safeMode: true }) }).loadCore().boot();
+  w.fushicho.app.setSafeMode(false);
+  assert.match(w.T.toasts.at(-1), /safe mode off: tweaks are on\. Reload Discord to load your plugins\./);
+  // Switched on and off within a normal start, the plugins are there and start again.
+  const ok = createWorld().loadCore().boot();
+  ok.fushicho.app.setSafeMode(true);
+  ok.fushicho.app.setSafeMode(false);
+  assert.match(ok.T.toasts.at(-1), /safe mode off: plugins and tweaks are on\./);
+});

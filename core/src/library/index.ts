@@ -63,7 +63,8 @@ export interface LibraryDeps {
   /** Stops a plugin and drops it with its settings. */
   removePlugin(id: string): boolean;
   setEnabled(id: string, on: boolean): void;
-  isSafeMode(): boolean;
+  /** Discord started in safe mode: no plugin file ran, so an installed plugin isn't in `plugins()`. */
+  pluginFilesSkipped: boolean;
   log: Logger;
 }
 
@@ -142,8 +143,8 @@ export function createLibrary(deps: LibraryDeps) {
     const p = plugin(e.id);
     if (p && p.builtIn) return "built-in";
     const r = record(e.id);
-    // Without its plugin the file is gone, except in safe mode, where no plugin file runs.
-    if (p || (r && deps.isSafeMode())) return r && r.sha !== e.sha256 && e.api <= LIBRARY_API ? "update" : "installed";
+    // Without its plugin the file is gone, except after a start in safe mode, where no plugin file ran.
+    if (p || (r && deps.pluginFilesSkipped)) return r && r.sha !== e.sha256 && e.api <= LIBRARY_API ? "update" : "installed";
     return e.api > LIBRARY_API ? "newer" : "none";
   }
 

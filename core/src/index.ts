@@ -192,6 +192,10 @@ function main(): void {
   let safeMode = native.safeModeReason != null || config.data.safeMode === true;
   let safeModeReason: string | null = native.safeModeReason || (config.data.safeMode ? "user" : null);
 
+  // In a start in safe mode the loader runs no plugin file (contract section 1): turning safe
+  // mode off brings the tweaks and built-in plugins on, the installed ones only come with a reload.
+  const pluginFilesSkipped = safeMode;
+
   function onReady(fn: () => void): void {
     if (typeof fn !== "function") throw new TypeError("onReady needs a function");
     if (!ready) {
@@ -427,7 +431,9 @@ function main(): void {
       safeModeReason = null;
       tweaks.applyEnabled();
       if (ready) plugins.startAll();
-      toast("Fushicho safe mode off: plugins and tweaks are on.");
+      toast(pluginFilesSkipped
+        ? "Fushicho safe mode off: tweaks are on. Reload Discord to load your plugins."
+        : "Fushicho safe mode off: plugins and tweaks are on.");
     }
   }
 
@@ -590,7 +596,7 @@ function main(): void {
       plugins: plugins.api.list,
       removePlugin: plugins.remove,
       setEnabled: function (id, on) { plugins.api.setEnabled(id, on); },
-      isSafeMode: function () { return safeMode; },
+      pluginFilesSkipped: pluginFilesSkipped,
       log: createLogger("library"),
     }),
     reload: function () { reload(); },
@@ -612,6 +618,7 @@ function main(): void {
         safeModeReason: safeModeReason,
         bridgeProblem: bridgeInternals.problem(),
         pluginsPath: native.paths.plugins,
+        pluginFilesSkipped: pluginFilesSkipped,
         plugins: plugins.api.list(),
         tweaks: tweaks.api.list(),
         moduleCount: metro.moduleCount,

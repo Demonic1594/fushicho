@@ -29,6 +29,8 @@ export interface SettingsSnapshot {
   safeModeReason: string | null;
   bridgeProblem: string | null;
   pluginsPath: string | null;
+  /** Discord started in safe mode, so the loader ran no plugin file: installed plugins aren't in `plugins`. */
+  pluginFilesSkipped?: boolean;
   plugins: PluginInfo[];
   tweaks: TweakInfo[];
   moduleCount?: number;
@@ -83,6 +85,7 @@ const TWEAK_PAGE_RE = /^tweak:([A-Za-z][A-Za-z0-9_]{0,63})$/;
 const COMPAT_PAGE_RE = /^compat:([a-z][a-z0-9-]{0,40})$/;
 const FIXED_PAGES = ["main", "plugins", "tweaks", "logs", "crashes", "about"];
 const RECENT_LINES = 80;
+const SKIPPED_WHY = "Discord started in safe mode";
 
 export interface PageRef {
   kind: string;
@@ -278,7 +281,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         backRow(nav),
         k.group("plugins", "Plugins", [
           k.row({
-            key: "plugins", label: "Plugins", subLabel: inUse(s.plugins).length ? pluginSummary(s.plugins) : "None installed yet",
+            key: "plugins", label: "Plugins", subLabel: inUse(s.plugins).length ? pluginSummary(s.plugins) : s.pluginFilesSkipped ? "Not loaded: " + SKIPPED_WHY : "None installed yet",
             icon: k.icon(failed ? "CircleErrorIcon" : "PuzzlePieceIcon"), arrow: true, onPress: function () { nav.open("plugins"); },
           }),
         ]),
@@ -338,7 +341,10 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       if (installed.length) {
         parts.push(k.group("list", "Installed", rows.length ? rows : [k.row({ key: "none", label: "No plugin matches \"" + query.trim() + "\"" })]));
       } else {
-        parts.push(k.group("list", "Installed", [k.row({
+        parts.push(k.group("list", "Installed", [s.pluginFilesSkipped ? k.row({
+          key: "skipped", label: "Your plugins aren't loaded",
+          subLabel: SKIPPED_WHY + ", so installed plugins aren't listed. " + (s.safeMode ? "Turn safe mode off, then reload Discord." : "Reload Discord to load them."),
+        }) : k.row({
           key: "none", label: "No plugins yet",
           subLabel: "Put .js files in " + (s.pluginsPath || "Discord's files/fushicho/plugins folder") + " and reload Discord.",
         })]));
@@ -682,6 +688,26 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
         }
         setStack(state.stack.concat([id]));
       };
+
+      // Discord keeps the pages below the open one drawn as they were: what was changed on the
+      // page above (a plugin turned off, a crash list cleared) shows once this one is back.
+      React.useEffect(function () {
+        if (!navigation || typeof navigation.addListener !== "function") return undefined;
+        let left = false;
+        const stops: any[] = [];
+        try {
+          stops.push(navigation.addListener("blur", function () { left = true; }));
+          stops.push(navigation.addListener("focus", function () {
+            if (left) rerender();
+            left = false;
+          }));
+        } catch (_) {
+          /* the page still redraws when something on it is tapped */
+        }
+        return function () {
+          stops.forEach(function (stop) { if (typeof stop === "function") stop(); });
+        };
+      }, [navigation]);
 
       React.useEffect(function () {
         if (!navigation || typeof navigation.setOptions !== "function") return;
