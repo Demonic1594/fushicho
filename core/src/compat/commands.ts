@@ -133,7 +133,8 @@ export function createCommands(eager: Pick<Eager, "find" | "filters">, patcher: 
           return;
         }
         log.info(tag + "command " + name + " finished; sending its message (" + msg.content.length + " characters)");
-        m.sendMessage(channelId, msg);
+        // Discord reads its options (the fourth argument) without a look at whether there are any (357.17).
+        return m.sendMessage(channelId, msg, undefined, {});
       }).then(undefined, function (e: unknown) {
         log.error(tag + "command " + name + " failed:", e);
         tell(name + " failed: " + errorMessage(e));
