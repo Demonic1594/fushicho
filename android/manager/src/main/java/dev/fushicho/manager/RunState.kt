@@ -13,6 +13,7 @@ import dev.fushicho.manager.core.InstallPlans
 import dev.fushicho.manager.core.KnownSigners
 import dev.fushicho.manager.core.LoaderBuild
 import dev.fushicho.manager.core.LogEnvironment
+import dev.fushicho.manager.core.ReadyApks
 import dev.fushicho.manager.core.RunOutcome
 import dev.fushicho.manager.core.RunSteps
 import dev.fushicho.manager.core.StatusText
@@ -39,6 +40,9 @@ object State {
     /** The steps of the current (or last) run, shown as a list. */
     @Volatile var steps: RunSteps? = null
 
+    /** Android's install dialog was opened for the current run and hasn't answered yet. */
+    @Volatile var installDialogOpen = false
+
     /** The package the last successful install went to (the home screen's "Open Discord"). */
     @Volatile var installedPackage: String? = null
 
@@ -57,6 +61,7 @@ object State {
 
     fun begin() {
         busy = true
+        installDialogOpen = false
         percent = -1
         outcome = null
         status = "Working…"
@@ -71,6 +76,7 @@ object State {
 
     fun end(message: String, result: RunOutcome? = null) {
         busy = false
+        installDialogOpen = false
         status = message
         percent = -1
         outcome = result
@@ -326,17 +332,19 @@ data class Pending(
             // may be killed, and the "tap to install" notification needs this record.
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("package", result.packageName)
-                .putString("outputs", result.outputs.joinToString("\n") { it.path })
+                .putString("outputs", ReadyApks.describe(result.outputs))
+                .putString("keySha256", result.keySha256)
                 .putBoolean("signerConfirmed", result.signerConfirmed)
                 .putBoolean("keepApks", result.keepApks)
                 .commit()
         }
 
+        /** Null when nothing waits, or when it can't be installed any more (see [ReadyApks]). */
         fun load(context: Context): Pending? {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val pkg = prefs.getString("package", null) ?: return null
-            val files = prefs.getString("outputs", null)?.split("\n")?.filter { it.isNotEmpty() }?.map(::File).orEmpty()
-            if (files.isEmpty() || files.any { !it.isFile }) return null
+            val files = ReadyApks.unchanged(prefs.getString("outputs", null)) ?: return null
+            if (!ReadyApks.sameKey(prefs.getString("keySha256", null), PatchJob.existingKeySha(Workspace(context)))) return null
             return Pending(pkg, files, prefs.getBoolean("signerConfirmed", false), prefs.getBoolean("keepApks", false))
         }
 

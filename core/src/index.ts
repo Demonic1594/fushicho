@@ -96,6 +96,8 @@ function startLogFile(bridge: { call(method: string, ...args: unknown[]): Promis
 }
 
 const LOADER_LOG_DELAY_MS = 300;
+/** The loader takes 64 000 characters per log.write and drops the rest. */
+const LOADER_LOG_MAX = 60000;
 
 /**
  * Copies the core's log lines (not debug) into the loader's log, logs/loader.log,
@@ -121,9 +123,19 @@ function startLoaderLog(bridge: { call(method: string, ...args: unknown[]): Prom
       scheduled = true;
       return;
     }
-    const lines = logLinesAfter(sent);
+    let lines = logLinesAfter(sent);
     if (!lines.length) return;
     sent = logLineCount();
+    let size = 0;
+    for (let i = 0; i < lines.length; i++) {
+      size += lines[i].length + 1;
+      if (size <= LOADER_LOG_MAX || !i) continue;
+      // The rest goes in the next call.
+      sent -= lines.length - i;
+      lines = lines.slice(0, i);
+      scheduled = true;
+      later(flush, 0);
+    }
     bridge.call("log.write", lines.join("\n")).then(undefined, function (e: unknown) {
       if (stopped) return;
       stopped = true;
@@ -163,12 +175,13 @@ function main(): void {
   // writing them back would replace the user's config (the loader refuses
   // config.set then too). Safe mode for this boot, nothing persisted.
   const configUnreadable = native.safeModeReason === CONFIG_UNREADABLE;
-  const config = createConfigStore(native.config, bridgeInternals, log, !configUnreadable);
+  const config = createConfigStore(native.config, bridgeInternals, log, !configUnreadable, function () { watchBackground(); });
   startLogFile(bridgeInternals.api, native.discord.versionName);
   const crashHistory = createCrashHistory(bridgeInternals.api, log);
 
   // ---------------------------------------------------------------- state
   let ready = false;
+  let starting = true; // until the plugins that are on were started
   let readyAt: number | null = null;
   let readyScheduled = false;
   const readyCallbacks: Array<() => void> = [];
@@ -181,6 +194,10 @@ function main(): void {
   let safeMode = native.safeModeReason != null || config.data.safeMode === true;
   let safeModeReason: string | null = native.safeModeReason || (config.data.safeMode ? "user" : null);
 
+  // In a start in safe mode the loader runs no plugin file (contract section 1): turning safe
+  // mode off brings the tweaks and built-in plugins on, the installed ones only come with a reload.
+  const pluginFilesSkipped = safeMode;
+
   function onReady(fn: () => void): void {
     if (typeof fn !== "function") throw new TypeError("onReady needs a function");
     if (!ready) {
@@ -191,6 +208,25 @@ function main(): void {
       fn();
     } catch (e) {
       log.error("onReady callback failed:", e);
+    }
+  }
+
+  // Timers stop while Discord is in the background, and it may be closed from there: what was
+  // changed just before is then written at once. Listened for from the first change on, not at boot.
+  let backgroundWatched = false;
+  function watchBackground(): void {
+    if (backgroundWatched || !ready) return;
+    try {
+      const RN = metro.find(metro.filters.byProps("View", "Text", "ScrollView", "Switch"));
+      const AppState = RN && RN.AppState;
+      if (!AppState || typeof AppState.addEventListener !== "function") return;
+      backgroundWatched = true;
+      AppState.addEventListener("change", function (state: unknown) {
+        if (state === "background" || state === "inactive") config.flush();
+      });
+    } catch (e) {
+      backgroundWatched = true;
+      log.warn("settings can't be saved early when Discord goes to the background:", e);
     }
   }
 
@@ -268,7 +304,7 @@ function main(): void {
   // Settings UI, created further down: the kit is only needed once a plugin draws something.
   let kitFrom: ReturnType<typeof createSettingsUi> | null = null;
   const getKit = function () { return kitFrom ? kitFrom.getKit() : null; };
-  const discordFor = createDiscordHelpers({ metro: metro, toast: function (t) { toast(t); }, getKit: getKit });
+  const discordHelpers = createDiscordHelpers({ metro: metro, scope: makeScope("api.discord"), log: createLogger("discord"), isStarting: function () { return starting; }, toast: function (t) { toast(t); }, getKit: getKit });
 
   const plugins = createPlugins({
     config: config,
@@ -289,7 +325,7 @@ function main(): void {
         onReady: function (fn: () => void) { onReady(function () { if (alive) fn(); }); },
         onStop: scope.onDispose,
         log: logger,
-        get discord() { return discord || (discord = discordFor(id, scope, logger)); },
+        get discord() { return discord || (discord = discordHelpers.forPlugin(id, scope, logger)); },
         metro: Object.freeze({
           filters: metro.filters,
           find: metro.find,
@@ -364,6 +400,7 @@ function main(): void {
         const problem = checkValue(currentPage(id), key, value);
         if (problem) throw new TypeError(problem);
         storage.set(key, value);
+        discordHelpers.settingChanged(id);
       },
       /** Opens this plugin's page in Settings > Fushicho, or one of its sub pages ("a/b"). */
       open: function (subPage?: string): boolean {
@@ -397,7 +434,9 @@ function main(): void {
       safeModeReason = null;
       tweaks.applyEnabled();
       if (ready) plugins.startAll();
-      toast("Fushicho safe mode off: plugins and tweaks are on.");
+      toast(pluginFilesSkipped
+        ? "Fushicho safe mode off: tweaks are on. Reload Discord to load your plugins."
+        : "Fushicho safe mode off: plugins and tweaks are on.");
     }
   }
 
@@ -408,7 +447,10 @@ function main(): void {
   let bootOkSent = false;
   const appActions = createAppActions({
     bridge: bridge, metro: metro, log: createLogger("app"), toast: function (t) { toast(t); },
-    flush: function () { return config.flush(); },
+    flush: function () {
+      compat.flushStorage(); // first: the bridge then does these writes before the reload
+      return config.flush();
+    },
     beforeReload: function () {
       if (bootOkSent || !ready) return Promise.resolve();
       return bridge.call("boot.ok").then(function () {
@@ -566,7 +608,7 @@ function main(): void {
       plugins: plugins.api.list,
       removePlugin: plugins.remove,
       setEnabled: function (id, on) { plugins.api.setEnabled(id, on); },
-      isSafeMode: function () { return safeMode; },
+      pluginFilesSkipped: pluginFilesSkipped,
       log: createLogger("library"),
     }),
     reload: function () { reload(); },
@@ -588,6 +630,7 @@ function main(): void {
         safeModeReason: safeModeReason,
         bridgeProblem: bridgeInternals.problem(),
         pluginsPath: native.paths.plugins,
+        pluginFilesSkipped: pluginFilesSkipped,
         plugins: plugins.api.list(),
         tweaks: tweaks.api.list(),
         moduleCount: metro.moduleCount,
@@ -604,7 +647,7 @@ function main(): void {
     shareDiagnostics: shareDiagnostics,
     discordCheck: discordCheck,
     pluginSettings: plugins.settingsOf,
-    pluginStorage: function (id) { return createStorage(config, id); },
+    pluginStorage: function (id) { return createStorage(config, id, function () { discordHelpers.settingChanged(id); }); },
     restartPlugin: plugins.restart,
     recentLog: recentLog,
     crashes: crashHistory.list,
@@ -706,6 +749,7 @@ function main(): void {
     } else {
       plugins.startAll();
     }
+    starting = false;
     const callbacks = readyCallbacks.splice(0);
     for (let i = 0; i < callbacks.length; i++) {
       try {

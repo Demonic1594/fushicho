@@ -359,4 +359,39 @@ class FilesTest {
         assertFalse(CoreExtractor.fromStream({ null }, File(tmp.root, "other.js")))
         assertNull(File(tmp.root, "other.js").takeIf { it.exists() })
     }
+
+    // --- Leftovers of writes that were cut short ---
+
+    @Test fun halfWrittenFilesOfAKilledProcessAreRemoved() {
+        val home = tmp.newFolder("sweep")
+        val start = 1_765_000_000_000
+        fun file(path: String, age: Long) = File(home, path).apply { parentFile!!.mkdirs(); writeText("x"); setLastModified(start - age) }
+        val old = listOf(file(".config.json.1234567.tmp", 60_000), file("plugins/.vd-a.js.99.tmp", 60_000), file("vendetta/files/.b.7.tmp", 60_000))
+        val kept = listOf(
+            file("config.json", 60_000), file("plugins/a.js", 60_000), file("plugins/.hidden.js", 60_000), file("vendetta/files/note.tmp", 60_000),
+            file("vendetta/files/.mine.tmp", 60_000), // not one of the loader's names
+            file(".native.js.42.tmp", -10), // being written by this process
+        )
+        val outside = file("../elsewhere/.x.1.tmp", 60_000)
+        java.nio.file.Files.createSymbolicLink(File(home, "link").toPath(), outside.parentFile!!.toPath())
+
+        assertEquals(3, AtomicFiles.sweep(home, before = start))
+        old.forEach { assertFalse(it.name, it.exists()) }
+        (kept + outside).forEach { assertTrue(it.path, it.exists()) }
+        assertEquals("nothing left to do", 0, AtomicFiles.sweep(home, before = start))
+        assertEquals(0, AtomicFiles.sweep(File(home, "missing"), before = start))
+    }
+
+    @Test fun aCorruptedConfigIsKeptByteForByte() {
+        val s = store()
+        s.file.parentFile!!.mkdirs()
+        val damaged = "{\"custom\": \"".toByteArray() + byteArrayOf(0xFF.toByte(), 0xC3.toByte(), 0x28, 0x80.toByte())
+        s.file.writeBytes(damaged)
+        s.load()
+        org.junit.Assert.assertArrayEquals(damaged, s.corruptFile.readBytes())
+        // A second one replaces the first copy.
+        s.file.writeText("[2]")
+        s.load()
+        assertEquals("[2]", s.corruptFile.readText())
+    }
 }

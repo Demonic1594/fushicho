@@ -4,7 +4,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-translate",
   name: "Translate",
   description: "Shows a message's translation under it, and can translate what you send.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "Translate", by: ["Ven", "AshtonMemer", "koish1"], differs: "Google only, no DeepL or Kagi. Translating what you send is a setting instead of a button by the message box." },
   settings: {
@@ -19,16 +19,18 @@ typeof fushicho === "object" && fushicho.plugins.register({
     const d = api.discord;
     const LANGUAGES = { ar: "Arabic", cs: "Czech", da: "Danish", de: "German", el: "Greek", en: "English", es: "Spanish", fi: "Finnish", fr: "French", he: "Hebrew", hi: "Hindi", hu: "Hungarian", id: "Indonesian", it: "Italian", iw: "Hebrew", ja: "Japanese", ko: "Korean", nl: "Dutch", no: "Norwegian", pl: "Polish", pt: "Portuguese", ro: "Romanian", ru: "Russian", sv: "Swedish", th: "Thai", tr: "Turkish", uk: "Ukrainian", vi: "Vietnamese", "zh-CN": "Chinese", "zh-TW": "Chinese" };
     const shown = new Map(); // message id -> { text, from }
+    // A forwarded message's text is in a snapshot of the original.
+    const textOf = (m) => m.content || (((m.messageSnapshots || [])[0] || {}).message || {}).content || "";
     function translate(text, to) {
       return d.fetchJson("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl=" + encodeURIComponent(to || "en"), {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "q=" + encodeURIComponent(text),
       }).then((r) => ({ text: r[0].map((part) => part[0] || "").join(""), from: LANGUAGES[r[2]] || r[2] || "unknown" }));
     }
     d.addMessageAction({
-      label: (m) => (shown.has(m.id) ? "Hide translation" : "Translate"), icon: "LanguageIcon", show: (m) => !!m.content,
+      label: (m) => (shown.has(m.id) ? "Hide translation" : "Translate"), icon: "LanguageIcon", show: (m) => !!textOf(m),
       run(m) {
         if (shown.delete(m.id)) return d.redraw(m.channel_id, m.id);
-        return translate(m.content, api.settings.get("to")).then((t) => {
+        return translate(textOf(m), api.settings.get("to")).then((t) => {
           shown.set(m.id, t);
           d.redraw(m.channel_id, m.id);
         });
@@ -40,7 +42,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
     });
     d.onSend((message) => {
       if (!api.settings.get("mine") || !message.content.trim()) return undefined;
-      return translate(message.content, api.settings.get("sendTo")).then((t) => { message.content = t.text; }, (e) => {
+      const silent = /^@silent /.test(message.content) ? "@silent " : ""; // for Discord, not a word to translate
+      return translate(message.content.slice(silent.length), api.settings.get("sendTo")).then((t) => { message.content = silent + t.text; }, (e) => {
         api.ui.toast("Not sent, translating failed: " + e.message);
         return false;
       });

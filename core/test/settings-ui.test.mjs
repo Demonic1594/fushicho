@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { IDS } from "./helpers/bundle.mjs";
-import { byKey, collectElements, createWorld, labelsOf, mount, repoRoot } from "./helpers/harness.mjs";
+import { byKey, collectElements, createWorld, DEFAULT_NATIVE, labelsOf, mount, repoRoot } from "./helpers/harness.mjs";
 
 const ROUTE = "FUSHICHO_SETTINGS";
 const PAGE_ROUTE = "FUSHICHO_SETTINGS_PAGE";
@@ -560,4 +560,87 @@ test("crashes page: empty list says so; the logs page links to it", () => {
   const w = createWorld().loadCore().boot();
   assert.ok(labelsOf(openPage(w, "crashes").tree).includes("No crashes recorded"));
   assert.ok(labelsOf(openPage(w, "logs").tree).includes("Crashes"));
+});
+
+test("a page that comes back from below another one shows what was changed there", () => {
+  const w = createWorld().loadCore();
+  w.fushicho.plugins.register({ id: "p", name: "P", start() {} });
+  w.boot();
+  const listeners = { focus: [], blur: [] };
+  let removed = 0;
+  w.T.navigation.addListener = (ev, fn) => { listeners[ev].push(fn); return () => { removed++; }; };
+  const m = openPage(w, "plugins");
+  const sw = () => byKey(m.tree, "p:p", "TableRow").props.trailing.props.value;
+  assert.equal(sw(), true);
+  const updates = () => w.T.stateUpdates || 0;
+  let before = updates();
+  listeners.focus[0]();
+  assert.equal(updates(), before, "its first focus, as it opens, doesn't draw it twice");
+  // The plugin's own page opens above it, and the plugin is turned off there.
+  listeners.blur[0]();
+  w.fushicho.plugins.setEnabled("p", false);
+  before = updates();
+  listeners.focus[0]();
+  assert.equal(updates(), before + 1, "asks to be drawn again");
+  m.rerender();
+  assert.equal(sw(), false);
+  assert.equal(listeners.focus.length, 1, "listens once, however often it is drawn");
+});
+
+test("number setting: plus and minus keep the value's own decimals", () => {
+  const w = createWorld().loadCore();
+  let api;
+  w.fushicho.plugins.register({ id: "p", settings: { items: [
+    { type: "number", key: "half", title: "Half", min: 0.5, max: 9.5, default: 0.5 },
+    { type: "number", key: "tenth", title: "Tenth", step: 0.1, default: 0.2 },
+    { type: "number", key: "tiny", title: "Tiny", step: 1e-7, default: 0 },
+  ] }, start(a) { api = a; } });
+  w.boot();
+  const m = openPage(w, "plugin:p");
+  const press = (row, which) => { byKey(byKey(m.tree, row, "TableRow").props.trailing, which).props.onPress(); m.rerender(); };
+  press("i0:half", "inc");
+  assert.equal(api.settings.get("half"), 1.5);
+  press("i0:half", "inc");
+  press("i0:half", "dec");
+  press("i0:half", "dec");
+  assert.equal(api.settings.get("half"), 0.5);
+  press("i1:tenth", "inc");
+  assert.equal(api.settings.get("tenth"), 0.3);
+  press("i2:tiny", "inc");
+  assert.equal(api.settings.get("tiny"), 1e-7);
+});
+
+test("settings items: visible hides an item unless it says yes; a page may have any allowed id", () => {
+  const w = createWorld().loadCore();
+  let api;
+  w.fushicho.plugins.register({ id: "p", settings: { items: [
+    { type: "text", key: "name", title: "Name" },
+    { type: "switch", key: "s", title: "Only with a name", visible: (get) => get("name") },
+    { type: "switch", key: "u", title: "Nothing returned", visible: () => {} },
+    { type: "page", id: "constructor", title: "Builder", items: [] },
+  ] }, start(a) { api = a; } });
+  w.boot();
+  const m = openPage(w, "plugin:p");
+  assert.ok(!labelsOf(m.tree).includes("Only with a name"));
+  assert.ok(!labelsOf(m.tree).includes("Nothing returned"));
+  assert.ok(labelsOf(m.tree).includes("Builder"), labelsOf(m.tree).join("|"));
+  api.settings.set("name", "x");
+  m.rerender();
+  assert.ok(labelsOf(m.tree).includes("Only with a name"));
+});
+
+test("after a start in safe mode the pages say plugins aren't loaded, not that there are none", () => {
+  const native = { ...DEFAULT_NATIVE, safeModeReason: "crash-loop" };
+  const w = createWorld({ native }).loadCore().boot();
+  assert.equal(byKey(openPage(w).tree, "plugins", "TableRow").props.subLabel, "Not loaded: Discord started in safe mode");
+  let row = byKey(openPage(w, "plugins").tree, "skipped", "TableRow");
+  assert.equal(row.props.label, "Your plugins aren't loaded");
+  assert.match(row.props.subLabel, /Turn safe mode off, then reload Discord/);
+  w.fushicho.app.setSafeMode(false);
+  row = byKey(openPage(w, "plugins").tree, "skipped", "TableRow");
+  assert.match(row.props.subLabel, /Reload Discord to load them/);
+  // With an unreadable config file safe mode can't be turned off: only a restart helps.
+  const unreadable = createWorld({ native: { ...DEFAULT_NATIVE, safeModeReason: "config-unreadable" } }).loadCore().boot();
+  row = byKey(openPage(unreadable, "plugins").tree, "skipped", "TableRow");
+  assert.match(row.props.subLabel, /Restart Discord to try again/);
 });

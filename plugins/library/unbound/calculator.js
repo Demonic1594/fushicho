@@ -2,13 +2,17 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-calculator",
   name: "Calculator",
   description: "/calc works out a sum, only for you or sent.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Calculator", by: ["adrian"], differs: "A slash command instead of a button that appears by the message box." },
   start(api) {
+    // sin(pi) is 0; JavaScript's pi is a little off, so it says 0.0000000000000001.
+    const exact = (fn) => (x) => { const v = fn(x); return Math.abs(v) < 4e-16 * Math.abs(x) ? 0 : v; };
+    const sin = exact(Math.sin);
+    const cos = exact(Math.cos);
     const FUNCTIONS = {
       sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, round: Math.round, floor: Math.floor, ceil: Math.ceil, min: Math.min, max: Math.max,
-      log: Math.log10, ln: Math.log, exp: Math.exp, sin: Math.sin, cos: Math.cos, tan: Math.tan,
+      log: Math.log10, ln: Math.log, exp: Math.exp, sin: sin, cos: cos, tan: (x) => sin(x) / cos(x),
     };
     const has = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
 
@@ -21,12 +25,14 @@ typeof fushicho === "object" && fushicho.plugins.register({
       const skip = () => { while (/\s/.test(text.charAt(at))) at++; return text.charAt(at); };
       const take = (c) => (skip() === c ? !!++at : false);
       const wrong = () => { throw new Error("not a sum"); };
+      // 0.1 + 0.2 - 0.3 is 0: what is left of two equal numbers is only how they are stored.
+      const add = (a, b) => (Math.abs(a + b) < 1e-14 * Math.abs(b) ? 0 : a + b);
       function sum() {
         if (++depth > 50) wrong();
         let v = product();
         for (;;) {
-          if (take("+")) v += product();
-          else if (take("-")) v -= product();
+          if (take("+")) v = add(v, product());
+          else if (take("-")) v = add(v, -product());
           else break;
         }
         depth--;
@@ -62,6 +68,11 @@ typeof fushicho === "object" && fushicho.plugins.register({
           return take(")") ? v : wrong();
         }
         const rest = text.slice(at, at + 60);
+        const thousands = calls ? null : /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?(?![\d.,])/.exec(rest); // 1,000 is a thousand, 1,5 is one and a half
+        if (thousands) {
+          at += thousands[0].length;
+          return Number(thousands[0].replace(/,/g, ""));
+        }
         const number = (calls ? /^(\d+(\.\d+)?|\.\d+)/ : /^(\d+([.,]\d+)?|\.\d+)/).exec(rest);
         if (number) {
           at += number[0].length;
@@ -76,12 +87,14 @@ typeof fushicho === "object" && fushicho.plugins.register({
         const args = [sum()];
         while (take(",")) args.push(sum());
         calls--;
+        if (args.length > 1 && word !== "min" && word !== "max") return wrong();
         return take(")") ? FUNCTIONS[word].apply(null, args) : wrong();
       }
       const v = sum();
       if (skip() || !isFinite(v)) wrong();
-      const rounded = Math.abs(v) < 1e15 ? Math.round(v * 1e10) / 1e10 : v;
-      return String(rounded === 0 ? (v === 0 ? 0 : Number(v.toPrecision(10))) : rounded);
+      if (Number.isInteger(v)) return String(v);
+      // Ten digits after the point, but no more than the 15 a number holds.
+      return String(Number(v.toPrecision(Math.abs(v) < 1 ? 10 : Math.min(15, Math.floor(Math.log10(Math.abs(v))) + 11))));
     }
     api.discord.addCommand({
       name: "calc", description: "Work out a sum",

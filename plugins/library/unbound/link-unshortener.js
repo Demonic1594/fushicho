@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-link-unshortener",
   name: "Link unshortener",
   description: "Shows where a bit.ly or other short link leads before you open it.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Link Unshortener", by: ["adrian"], differs: "A row in the message's menu instead of the link's, and the sites on the way are asked, so they see that someone looked." },
   start(api) {
@@ -11,7 +11,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
     const SHORT = new Set(("bit.ly bitly.com t.co tinyurl.com goo.gl ow.ly is.gd v.gd buff.ly rebrand.ly cutt.ly shorturl.at rb.gy t.ly tiny.cc lnkd.in dlvr.it s.id shorte.st adf.ly " +
       "trib.al amzn.to a.co spoti.fi qr.ae clck.ru surl.li youtu.be redd.it").split(" "));
     function shortLinks(text) {
-      const links = (text || "").match(/https?:\/\/[^\s<>)\]]+/g) || [];
+      const links = ((text || "").match(/https?:\/\/[^\s<>)\]]+/g) || []).map((l) => l.replace(/[.,:;"'!?*~|]+$/, "")); // without the full stop after it
       return Array.from(new Set(links)).filter((l) => SHORT.has(l.split("/")[2].toLowerCase().replace(/^www\./, ""))).slice(0, MOST);
     }
     d.addMessageAction({

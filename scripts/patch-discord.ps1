@@ -173,12 +173,33 @@ function Set-OwnerOnly([string]$Path) {
     }
 }
 
+# The absolute path of a file that may not exist yet ("patch.keystore" alone has no parent folder to create).
+function Get-FullPath([string]$Path) { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
+
+# Where the LSPatch download is kept. LOCALAPPDATA only exists on Windows.
+function Get-CacheDir {
+    if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA "fushicho") }
+    return (Join-Path $HOME ".cache/fushicho")
+}
+
+# Stops with adb's own reason when it can't reach one phone (none, several, or not allowed yet).
+function Assert-Phone {
+    $state = (Invoke-Native { adb get-state }) -join "`n"
+    if ($LASTEXITCODE -eq 0 -and $state.Trim().EndsWith("device")) { return }
+    throw "adb can't reach the phone: $state`nConnect one phone with USB debugging on, unlock it and allow this computer (see: adb devices)."
+}
+
 function New-SigningKeystore([string]$Path) {
     $pwFile = "$Path.password"
     if ((Test-Path -LiteralPath $Path) -and (Test-Path -LiteralPath $pwFile)) { return }
     if (Test-Path -LiteralPath $Path) { throw "$Path exists but $pwFile is missing; move it away or pass -Keystore." }
+    # A new key would overwrite the password of the missing one, which then couldn't be opened if it turns up.
+    if ((Test-Path -LiteralPath $pwFile) -and (Get-Item -LiteralPath $pwFile).Length -gt 0) {
+        throw ("$pwFile exists but the keystore $Path is missing. Put the keystore back; if you have no copy of it, " +
+            "delete $pwFile to start over with a new key.")
+    }
     if (-not (Get-Command keytool -ErrorAction SilentlyContinue)) { throw "keytool not found (it comes with the Java JDK)." }
-    $dir = Split-Path -Parent $Path
+    $dir = Split-Path -Parent (Get-FullPath $Path)
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         Set-OwnerOnly $dir
@@ -253,7 +274,28 @@ function Invoke-SelfTest {
             Remove-Item -LiteralPath "$ks.password"
             $refused = $false; try { New-SigningKeystore $ks } catch { $refused = $true }
             Check "keystore without password refused" ($refused -and -not (Test-Path -LiteralPath "$ks.password"))
+            $lost = Join-Path $tmp "lost.keystore"; [System.IO.File]::WriteAllText("$lost.password", "old")
+            $refused = $false; try { New-SigningKeystore $lost | Out-Null } catch { $refused = $true }
+            Check "password without keystore refused" ($refused -and -not (Test-Path -LiteralPath $lost))
+            Check "password of the missing keystore kept" ((Get-Content -LiteralPath "$lost.password" -Raw) -eq "old")
+            Push-Location $tmp
+            try { New-SigningKeystore "plain.keystore" | Out-Null } catch { Write-Host $_ } finally { Pop-Location }
+            Check "keystore without a folder in its name" (Test-Path -LiteralPath (Join-Path $tmp "plain.keystore"))
         }
+        $savedAppData = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = $null
+            $cacheDir = try { Get-CacheDir } catch { "" }
+            Check "cache folder without LOCALAPPDATA" ($cacheDir -eq (Join-Path $HOME ".cache/fushicho"))
+            $env:LOCALAPPDATA = $tmp
+            Check "cache folder on Windows" ((Get-CacheDir) -eq (Join-Path $tmp "fushicho"))
+        } finally { $env:LOCALAPPDATA = $savedAppData }
+        function adb { $global:LASTEXITCODE = 1; "error: device unauthorized." }
+        $reason = ""; try { Assert-Phone } catch { $reason = "$_" }
+        Check "adb's reason is shown" ($reason -match "device unauthorized")
+        function adb { $global:LASTEXITCODE = 0; "device" }
+        $reached = $true; try { Assert-Phone } catch { $reached = $false }
+        Check "reachable phone accepted" $reached
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -278,6 +320,7 @@ try {
     $inputs = @($Apk)
     if ($FromDevice) {
         if (-not (Get-Command adb -ErrorAction SilentlyContinue)) { throw "adb not found (Android platform-tools)." }
+        Assert-Phone
         if (-not $Package) {
             foreach ($p in $DiscordPackages) {
                 if ((Invoke-Native { adb shell pm path $p }) -match '^package:') { $Package = $p; break }
@@ -314,9 +357,7 @@ try {
     foreach ($f in $inputs) { if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "File not found: $f" } }
 
     $staged = Copy-StagedInputs (Join-Path $work "staged") $inputs
-    $cache = Join-Path $env:LOCALAPPDATA "fushicho"
-    if (-not $env:LOCALAPPDATA) { $cache = Join-Path $HOME ".cache/fushicho" }
-    $jar = Join-Path $cache "lspatch-$LspatchVersion.jar"
+    $jar = Join-Path (Get-CacheDir) "lspatch-$LspatchVersion.jar"
     Get-VerifiedFile $LspatchUrl $LspatchSha256 $jar
     New-SigningKeystore $Keystore
     $pw = (Get-Content -LiteralPath "$Keystore.password" -Raw).Trim()

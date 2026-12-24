@@ -32,6 +32,61 @@ test("onSend: false holds the message back and puts its text into the input agai
   assert.equal(await w.send("late boom"), "late boom");
 });
 
+test("onSend: a message held back returns as the user typed it, whichever hook ran first, also between plugins and after promises", async () => {
+  const late = (fn) => (m) => Promise.resolve().then(() => fn(m));
+  const grow = (m) => { m.content = m.content.replace("omw", "omw omw"); };
+  const hold = () => false;
+  for (const [a, b] of [[grow, hold], [hold, grow], [late(grow), late(hold)], [late(hold), late(grow)], [late(grow), hold], [hold, late(grow)]]) {
+    for (const together of [true, false]) {
+      const w = await discordWorld({ plugin(api) { api.discord.onSend(a); if (together) api.discord.onSend(b); } });
+      if (!together) w.fushicho.plugins.register({ id: "second", start(api) { api.discord.onSend(b); } });
+      w.fushicho.plugins.start("second");
+      assert.equal(await w.send("omw"), null);
+      assert.deepEqual(plain(w.D.inserted), [["10", "omw"]]);
+    }
+  }
+});
+
+test("onSend: a message another plugin made silent comes back as a silent one; a used message object isn't remembered", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onSend((m) => (/hold/.test(m.content) ? false : undefined));
+    api.discord.onSend((m) => { if (/quiet/.test(m.content)) m.content = "@silent " + m.content; });
+  } });
+  await w.send("hold quiet");
+  assert.equal(w.D.inserted.at(-1)[1], "@silent hold quiet");
+  const m = { content: "one" };
+  await w.find("sendMessage").sendMessage("10", m);
+  m.content = "hold two";
+  await w.find("sendMessage").sendMessage("10", m);
+  assert.equal(w.D.inserted.at(-1)[1], "hold two");
+});
+
+test("onSend: a hook that fails halfway leaves the message as it was before that hook", async () => {
+  for (const late of [false, true]) {
+    const w = await discordWorld({ plugin(api) {
+      api.discord.onSend((m) => { m.content = "half"; if (late) return Promise.reject(new Error("broken")); throw new Error("broken"); });
+      api.discord.onSend((m) => { m.content += "!"; });
+    } });
+    assert.equal(await w.send("hi"), "hi!");
+  }
+});
+
+test("onSend: when one of several parts is held back, it and those after it return, and none after it is sent", async () => {
+  const run = async (held, text = "a|b|c") => {
+    const w = await discordWorld({ plugin(api) {
+      api.discord.onSend((m) => (m.content.includes(held) ? false : undefined));
+      api.discord.onSend((m) => (m.content.includes("|") ? m.content.split("|") : undefined));
+      api.discord.onSend((m) => { m.content = m.content.replace("omw", "omw omw"); });
+    } });
+    await w.send(text);
+    await w.settle(20);
+    return [Array.from(w.D.sent, (s) => s.content), plain(w.D.inserted).map((i) => i[1])];
+  };
+  assert.deepEqual(await run("b"), [["a"], ["b\nc"]]);
+  assert.deepEqual(await run("a"), [[], ["a|b|c"]], "nothing went out: what was typed");
+  assert.deepEqual(await run("a", "a omw|b"), [[], ["a omw|b"]]);
+});
+
 test("onSend: \"taken\" means the plugin deals with the message itself", async () => {
   const w = await discordWorld({ plugin(api) { api.discord.onSend((m, c) => { api.discord.send(c, "a"); return "taken"; }); } });
   // send() from a plugin goes to Discord directly, not through the hooks again.
@@ -173,14 +228,14 @@ test("parts Discord loads later are still found; nothing is patched for a plugin
   assert.equal(await w.api.discord.send("10", "x"), false, "nothing to send with yet");
   w.loadDiscord();
   w.D = w.T.discord;
-  await w.find("sendMessage").sendMessage("10", { content: "hi" });
+  await w.find("sendMessage").sendMessage("10", { content: "hi" }, undefined, {});
   assert.equal(w.D.sent[0].content, "hi?");
 
   const s = await discordWorld({ late: true, plugin(api) { api.discord.onSend((m) => { m.content += "?"; }); api.discord.addMessageAction({ label: "L", run() {} }); api.discord.addCommand({ name: "c", description: "d", run() {} }); } });
   s.stop();
   s.loadDiscord();
   s.D = s.T.discord;
-  await s.find("sendMessage").sendMessage("10", { content: "hi" });
+  await s.find("sendMessage").sendMessage("10", { content: "hi" }, undefined, {});
   assert.equal(s.D.sent[0].content, "hi");
   assert.equal(s.find("getBuiltInCommands").getBuiltInCommands(1).length, 1);
 });
@@ -240,22 +295,6 @@ test("row helpers: tags, highlight, added text", async () => {
   const bot = { tagText: "APP" };
   w.api.discord.addTag(bot, "Mod");
   assert.equal(bot.tagText, "APP · Mod");
-});
-
-test("redraw: the row is drawn again through an update of the message, which the plugins' own hooks don't see", async () => {
-  const seen = [];
-  const w = await discordWorld({ plugin(api) { api.discord.intercept(["MESSAGE_UPDATE"], (e) => { seen.push(e.message.id); return false; }); } });
-  w.message({ id: "500", content: "hi" });
-  await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "500", channel_id: "10", content: "x" } });
-  assert.deepEqual(seen, ["500"]);
-  w.api.discord.redraw("10", "500");
-  w.api.discord.redraw("10", "500", { content: "changed here" });
-  w.api.discord.redraw("10", "404");
-  w.tick(1);
-  await w.settle();
-  const sent = w.D.dispatched.filter((e) => e.type === "MESSAGE_UPDATE").map((e) => e.message);
-  assert.deepEqual(plain(sent.map((m) => [m.id, m.channel_id, m.content, m.author.id])), [["500", "10", "hi", "200"], ["500", "10", "changed here", "200"]]);
-  assert.deepEqual(seen, ["500"], "not asked about our own update");
 });
 
 test("send resolves once Discord took the message, so several can go out in order", async () => {
@@ -320,6 +359,43 @@ test("every goes on after its function failed", async () => {
   const w = await discordWorld({ plugin(api) { api.discord.every(1000, () => { n++; throw new Error("no"); }); } });
   await w.pass(3000);
   assert.equal(n, 3);
+});
+
+test("later and every: nothing starts for a plugin that has stopped, for example after a slow answer", async () => {
+  const seen = [];
+  for (const before of [false, true]) {
+    const w = await discordWorld({ plugin(api) { if (before) api.discord.later(1, () => {}); } });
+    const d = w.api.discord;
+    w.stop();
+    d.later(1000, () => seen.push("later"))();
+    d.later(1000, () => seen.push("later"));
+    d.every(1000, () => seen.push("every"));
+    await w.pass(3000);
+  }
+  assert.deepEqual(seen, []);
+});
+
+test("hold and onSend hand Discord's function the arguments it was called with, a list as the first one too", async () => {
+  const w = await discordWorld({
+    modules: [{ id: 6001, code: `module.exports = { addAll: function (list, where) { __test.discord.calls.push(["addAll", list, where]); }, dropAll: function () {} };` }],
+    plugin(api) {
+      api.discord.hold(["addAll", "dropAll"], "addAll", () => undefined);
+      api.discord.hold(["addAll", "dropAll"], "addAll", () => Promise.resolve());
+    },
+  });
+  await w.find("addAll").addAll(["a", "b"], "10");
+  assert.deepEqual(plainCalls(w, "addAll"), [["addAll", ["a", "b"], "10"]]);
+});
+
+test("onRow: a function that wants to be first sees the row before other plugins' functions, whatever order they started in", async () => {
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onRow((row) => { row.username += " (friend)"; });
+    api.discord.onRow((row) => { row.username = "ada"; }, true);
+    api.discord.onRow(() => { throw new Error("broken"); }, true);
+  } });
+  assert.equal(w.row({ content: "x" }).message.username, "ada (friend)");
+  w.stop();
+  assert.equal(w.row({ content: "x" }).message.username, "Ada");
 });
 
 test("openChannel and finalUrl", async () => {

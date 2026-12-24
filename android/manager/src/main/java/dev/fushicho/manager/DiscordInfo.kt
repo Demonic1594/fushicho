@@ -115,7 +115,8 @@ object DiscordInfo {
 
     /**
      * Lower-case SHA-256 of the signing certificates of an APK file (current and, with key rotation,
-     * past ones), as Android's own package parser reports them. Empty if Android can't read them.
+     * past ones), as Android's own package parser reports them. Empty if Android can't read them, and
+     * always on Android 9 and 10 (see [dev.fushicho.manager.core.ApkSignatures.baseSigners]).
      */
     @Suppress("DEPRECATION")
     fun archiveSigners(pm: PackageManager, apk: File): Set<String> {

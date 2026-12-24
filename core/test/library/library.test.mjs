@@ -289,3 +289,15 @@ test("library: the index in the repository matches the plugin files", async () =
   assert.equal(readFileSync(join(LIB, "index.json"), "utf8"), buildIndex().json, "run: node core/scripts/library.mjs");
   assert.equal(readFileSync(join(LIB, "README.md"), "utf8"), buildIndex().readme, "run: node core/scripts/library.mjs");
 });
+
+test("library: after a start in safe mode an installed plugin still counts as installed, also once safe mode is off", async () => {
+  const id = "vencord-row-count";
+  const e = entry(id);
+  const w = await world({ [BASE + "index.json"]: index(e) }, {
+    native: { safeModeReason: "crash-loop" },
+    plugins: { settings: { _library: { installed: { [id]: { version: e.version, sha: e.sha256 } } } } },
+  });
+  w.fushicho.app.setSafeMode(false);
+  const m = await show(w, "compat:library-vencord");
+  assert.match(byKey(m.tree, "lib:" + id).props.subLabel, /\nInstalled$/);
+});

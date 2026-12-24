@@ -66,6 +66,13 @@ function count(n: number, one: string, many: string): string {
   return n + " " + (n === 1 ? one : many);
 }
 
+/** What a search of the code found, for a question's text; "" when it found nothing. */
+export function usesText(heading: string, uses: string[]): string {
+  // Every line but the last is a finding; the last says how they were found.
+  const found = (uses || []).slice(0, -1);
+  return found.length ? heading + ":\n" + found.map(function (l) { return "• " + l; }).join("\n") + "\n\n" : "";
+}
+
 export function kib(bytes: number): string {
   return (Math.round(bytes / 102.4) / 10) + " KiB";
 }
@@ -318,7 +325,7 @@ export function createVdScreens(deps: VdScreenDeps): ScreenExtensions {
         subLabel: "From " + u.oldVersion + " to " + u.newVersion + " · " + kib(u.oldSize) + " → " + kib(u.newSize) + ". Applies after a reload.",
         icon: k.icon("DownloadIcon"),
         onPress: function () {
-          confirm(k, "Update " + p.name + "?", "Version " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ") from " + u.source + ".\n\n" + WARNING, "Update", false, function () {
+          confirm(k, "Update " + p.name + "?", "Version " + u.oldVersion + " → " + u.newVersion + " (" + kib(u.newSize) + ") from " + u.source + ".\n\n" + usesText("What the new code uses", u.uses) + WARNING, "Update", false, function () {
             busy[id] = "Updating…";
             nav.rerender();
             api.update(id, u.newHash).then(function () {

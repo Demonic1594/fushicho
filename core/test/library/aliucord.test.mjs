@@ -62,7 +62,7 @@ test("first-message: the link to a channel's or a person's first message", async
   assert.deepEqual((await w.command("firstmessage", { user: "200" })).local, ["https://discord.com/channels/1/11/7"]);
   const search = w.D.calls.filter((c) => c[0] === "http.get").at(-1)[1];
   assert.equal(search.url, "/guilds/1/messages/search");
-  assert.deepEqual(plain(search.query), { author_id: "200", sort_by: "timestamp", sort_order: "asc", offset: 0 });
+  assert.deepEqual(plain(search.query), { author_id: "200", sort_by: "timestamp", sort_order: "asc", offset: 0, include_nsfw: true });
   assert.deepEqual((await w.command("firstmessage", {}, "20")).local, ["https://discord.com/channels/@me/20/3"]);
   w.D.http = () => ({ ok: true, body: { messages: [] } });
   assert.match((await w.command("firstmessage", { user: "300" })).local[0], /no message/i);
@@ -252,7 +252,7 @@ test("quoter: a message goes into your input as a quote, with a mention if you l
 test("yoink: the loaded messages as text", async () => {
   const w = await world("yoink");
   w.message({ id: "500", content: "one\ntwo", timestamp: new Date("2024-03-05T14:07:09Z") });
-  w.message({ id: "501", author: "100", content: "", attachments: [{ url: "https://cdn.example/a.png" }], messageReference: { message_id: "500" } });
+  w.message({ id: "501", type: 19, author: "100", content: "", attachments: [{ url: "https://cdn.example/a.png" }], messageReference: { message_id: "500" } });
   assert.match((await w.command("yoink")).local[0], /2 messages/);
   const lines = w.D.copied.split("\n");
   assert.equal(lines.length, 3);
@@ -330,4 +330,154 @@ test("green-text: messages of >lines turn green", async () => {
   assert.equal(color("> a quote"), undefined);
   assert.equal(color(">be me\nordinary"), undefined);
   assert.equal(color(">"), undefined);
+});
+
+test("clear-urls: a removed parameter goes with its last sign, and rules for the whole link apply", async () => {
+  const rules = { providers: { ...RULES.providers, all: { ...RULES.providers.all, rules: ["utm_[a-z]*", "si"] }, lead: { urlPattern: "^https?:\\/\\/lead\\.example", rawRules: ["#lead.*"] } } };
+  const w = await world("clear-urls", {}, { fetch: answers({ "ClearURLs/Rules": rules }) });
+  await w.settle();
+  w.tick(1);
+  await w.settle();
+  // YouTube's share tokens can end in _ or -: what is left behind would name another video.
+  assert.equal(await w.send("https://youtu.example/abc?si=AbCd_"), "https://youtu.example/abc");
+  assert.equal(await w.send("my_file https://youtu.example/abc?si=AbCd_ ok"), "my_file https://youtu.example/abc ok");
+  assert.equal(await w.send("_so_ https://youtu.example/abc?si=AbCd_ https://youtu.example/abc?si=AbCd_"), "_so_ https://youtu.example/abc https://youtu.example/abc");
+  assert.equal(await w.send("https://a.example/x_?b=1_"), "https://a.example/x_?b=1_");
+  for (const mark of ["_", "*", "**", "~~", "||", "***"]) {
+    assert.equal(await w.send(mark + "see https://a.example/?utm_source=1" + mark), mark + "see https://a.example/" + mark);
+    assert.equal(await w.send(mark + "https://a.example/?utm_source=1" + mark), mark + "https://a.example/" + mark);
+  }
+  assert.equal(await w.send("[a](https://a.example/?utm_source=1) (https://a.example/?utm_source=1)."), "[a](https://a.example/) (https://a.example/).");
+  assert.equal(await w.send("https://lead.example/topic/1#lead_abc"), "https://lead.example/topic/1");
+});
+
+test("startup-channel: a channel picked today isn't opened when Discord connects again", async () => {
+  const w = await world("startup-channel");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(1000);
+  await w.command("startupchannel", {}, "11");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(1000);
+  assert.equal(w.D.calls.filter((c) => c[0] === "transitionToChannel").length, 0);
+});
+
+test("hide-messages: a hidden message stays away when the channel loads again", async () => {
+  const w = await world("hide-messages");
+  await w.menu(w.message({ id: "500" }));
+  await w.press("Hide message");
+  const author = { id: "200", username: "ada" };
+  await w.dispatch({ type: "LOAD_MESSAGES_SUCCESS", channelId: "10", messages: [{ id: "500", channel_id: "10", author }, { id: "501", channel_id: "10", author }] });
+  assert.deepEqual(plain(w.D.dispatched.at(-1).messages.map((m) => m.id)), ["501"]);
+});
+
+test("more-tags: each permission alone, also from two roles, as Discord keeps them", async () => {
+  const w = await world("more-tags");
+  const roles = w.D.guilds["1"].roles;
+  w.D.guilds["1"].ownerId = "9";
+  roles["78"] = { id: "78", name: "Other", color: 0, position: 1 }; // no permissions known
+  w.D.members["1:200"].roles = ["78", "77"];
+  const tag = (bit) => { roles["77"].permissions = BigInt(1024) | (BigInt(1) << BigInt(bit)); return w.row(w.message({})).message.tagText; };
+  for (const [want, bits] of [["ADMIN", [3]], ["STAFF", [4, 5, 28]], ["MOD", [1, 2, 13, 40]], [undefined, [0, 11, 26, 41]]]) for (const bit of bits) assert.equal(tag(bit), want, "bit " + bit);
+  roles["78"].permissions = String(1 << 5);
+  assert.equal(tag(13), "STAFF");
+});
+
+test("more-tags: a bot's answer to a command isn't a webhook", async () => {
+  const w = await world("more-tags");
+  const tag = (author) => w.row(w.message({ author, webhookId: "900" })).message.tagText;
+  assert.equal(tag({ id: "300", username: "bob", discriminator: "1234", bot: true }), undefined);
+  assert.equal(tag({ id: "900", username: "hook", discriminator: "0000", bot: true }), "WEBHOOK");
+  assert.equal(tag({ id: "900", username: "hook", bot: true }), "WEBHOOK");
+});
+
+test("better-spoiler: threads count as the channel they are in, channels not as their category", async () => {
+  const covered = async (settings, channel) => {
+    const w = await world("better-spoiler", settings);
+    w.D.channels["40"] = { id: "40", guild_id: "1", name: "x", ...channel };
+    return w.row(w.message({ channel_id: "40", attachments: [{ url: "a" }] })).message.attachments[0].isSpoiler === true;
+  };
+  assert.equal(await covered({ nsfw: true }, { type: 11, parent_id: "11" }), true);
+  assert.equal(await covered({ channels: "11" }, { type: 11, parent_id: "11" }), true);
+  assert.equal(await covered({ nsfw: true }, { type: 11, parent_id: "10" }), false);
+  assert.equal(await covered({ channels: "11" }, { type: 0, parent_id: "11" }), false);
+});
+
+test("reaction-notifier: also for people this phone doesn't know yet", async () => {
+  const w = await world("reaction-notifier");
+  w.message({ author: "100", channel_id: "11", content: "my message" });
+  await w.dispatch({ type: "MESSAGE_REACTION_ADD", channelId: "11", messageId: "500", userId: "999", emoji: { name: "x" } });
+  assert.deepEqual(w.toasts(), ["Someone reacted with x to: my message"]);
+});
+
+test("first-message: searches age-restricted channels too, and says when Discord can't search yet", async () => {
+  const w = await world("first-message");
+  w.D.http = () => ({ ok: true, status: 202, body: { message: "Index not yet available. Try again later", code: 110000, retry_after: 2 } });
+  const out = (await w.command("firstmessage", { user: "200" })).local[0];
+  assert.doesNotMatch(out, /no message/i);
+  assert.match(out, /try again/i);
+  assert.equal(w.D.calls.filter((c) => c[0] === "http.get").at(-1)[1].query.include_nsfw, true);
+});
+
+test("whois: only an unknown user is called that", async () => {
+  const w = await world("whois");
+  const ask = async (status) => {
+    w.D.http = () => w.run("Object.assign(new Error('x'), { status: " + status + " })");
+    return (await w.command("whois", { id: "175928847299117063" })).local[0];
+  };
+  assert.match(await ask(404), /no user/i);
+  assert.doesNotMatch(await ask(429), /no user/i);
+  assert.match(await ask(429), /couldn't be asked/i);
+});
+
+test("translate: an edited message shows its new text, not the old one's translation", async () => {
+  const w = await world("translate", { to: "en" }, { fetch: answers({ "tl=en": [[["Hello", "Hallo"]], null, "de"] }) });
+  const m = w.message({ content: "Hallo" });
+  await w.menu(m);
+  await w.press("Translate message");
+  assert.equal(w.rowText(m), "Hello (translated: de \u2192 en)");
+  m.content = "Hallo zusammen";
+  assert.equal(w.rowText(m), "Hallo zusammen");
+});
+
+test("yoink: a forward has its text and isn't a reply; neither is a note about a pin", async () => {
+  const w = await world("yoink");
+  w.message({ id: "500", type: 0, content: "", messageReference: { type: 1, message_id: "400", channel_id: "11" }, messageSnapshots: [{ message: { content: "from afar", attachments: [{ url: "https://cdn.example/b.png" }] } }] });
+  w.message({ id: "501", type: 6, content: "", messageReference: { type: 0, message_id: "400" } });
+  w.message({ id: "502", type: 19, content: "yes", messageReference: { type: 0, message_id: "400" } });
+  await w.command("yoink");
+  const rows = w.D.copied.split("\n").slice(1).map((l) => l.split("\t"));
+  assert.deepEqual(rows.map((r) => r[2]), ["", "", "400"]);
+  assert.deepEqual(rows[0].slice(5), ["from afar", "https://cdn.example/b.png"]);
+});
+
+test("clear-urls: rules of an unexpected shape are said to be missing, and one bad entry doesn't cost the others", async () => {
+  const run = async (rules) => {
+    const lost = [];
+    const note = (e) => lost.push(e.message);
+    process.on("unhandledRejection", note);
+    const w = await world("clear-urls", {}, { fetch: answers({ "ClearURLs/Rules": JSON.stringify(rules) }) });
+    await w.settle();
+    w.tick(1);
+    await w.settle();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    process.off("unhandledRejection", note);
+    assert.deepEqual(lost, []);
+    return [await w.send("https://a.example/?utm_source=1&x=2"), w.T.logs.some((l) => /ClearURLs rules couldn't be loaded/.test(l.text))];
+  };
+  for (const rules of [null, {}, [], 5, { providers: null }]) assert.deepEqual(await run(rules), ["https://a.example/?utm_source=1&x=2", true], JSON.stringify(rules));
+  assert.deepEqual(await run({ providers: { a: null, b: { urlPattern: ".*", rules: 5 }, all: RULES.providers.all } }), ["https://a.example/?x=2", false]);
+});
+
+test("aur-search, xkcd and translate: an answer of an unexpected shape is a failure, not a result", async () => {
+  for (const [name, command, args, says] of [["aur-search", "aur", { query: "a" }, /couldn't be asked/], ["xkcd", "xkcd", {}, /couldn't be loaded/]]) {
+    for (const body of ["null", "{}", "[]", '{"resultcount":3}']) {
+      const w = await world(name, {}, { fetch: answers({ "://": body }) });
+      assert.match((await w.command(command, args)).local[0] || "", says, name + " " + body);
+    }
+  }
+  for (const body of ["null", "{}", '[null,null,"en"]', "[[null]]"]) {
+    const w = await world("translate", {}, { fetch: answers({ "://": body }) });
+    await w.command("translate", { text: "a" });
+    assert.deepEqual(w.toasts(), ["/translate failed: Google Translate gave no translation"], body);
+  }
 });

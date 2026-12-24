@@ -562,6 +562,7 @@ class MainActivity : ScreenActivity() {
             } else {
                 try {
                     startActivity(confirmation)
+                    State.installDialogOpen = action == PackageOps.ACTION_INSTALL_RESULT
                     State.steps?.let { it.note(StepId.INSTALL, "Waiting for you to confirm"); it.note(StepId.UNINSTALL_OLD, "Waiting for you to confirm") }
                     State.changed()
                     null
@@ -576,6 +577,7 @@ class MainActivity : ScreenActivity() {
             }
             return true
         }
+        PackageOps.finish(this, intent)
         val uninstall = action == PackageOps.ACTION_UNINSTALL_RESULT
         val thenInstall = intent.getBooleanExtra(PackageOps.EXTRA_THEN_INSTALL, false)
         onPackageResult(uninstall, thenInstall, status, message)

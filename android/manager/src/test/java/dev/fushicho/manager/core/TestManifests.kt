@@ -15,7 +15,8 @@ object TestManifests {
         "label" to 0x01010001, "name" to 0x01010003, "permission" to 0x01010006, "readPermission" to 0x01010007,
         "writePermission" to 0x01010008, "permissionGroup" to 0x0101000a, "sharedUserId" to 0x0101000b,
         "exported" to 0x01010010, "process" to 0x01010011, "taskAffinity" to 0x01010012, "authorities" to 0x01010018,
-        "value" to 0x01010024, "targetActivity" to 0x01010202,
+        "value" to 0x01010024, "targetActivity" to 0x01010202, "isSplitRequired" to 0x01010591,
+        "requiredSplitTypes" to 0x0101064e, "splitTypes" to 0x0101064f,
     )
 
     class El(val tag: String) {

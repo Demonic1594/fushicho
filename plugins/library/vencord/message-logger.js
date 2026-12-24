@@ -6,12 +6,16 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-message-logger",
   name: "Message logger",
   description: "Keeps deleted messages in the chat, in red, and shows what edited ones said before.",
-  version: "1.0.0",
+  version: "1.1.0",
   authors: ["Fushicho"],
-  origin: { client: "vencord", plugin: "MessageLogger", by: ["rushii", "Ven", "AutumnVN", "Nickyux", "Kyuuhachi"], differs: "Only messages this phone had already loaded can be kept. Deleted ones get a red background instead of red text." },
+  origin: { client: "vencord", plugin: "MessageLogger", by: ["rushii", "Ven", "AutumnVN", "Nickyux", "Kyuuhachi"], differs: "Only messages this phone had already loaded can be kept. Only the last 20 texts of a message are kept." },
   settings: {
     items: [
       { type: "switch", key: "deletes", title: "Keep deleted messages", default: true },
+      { type: "select", key: "style", title: "Deleted messages have", default: "text", options: [
+        { label: "Red text", value: "text" },
+        { label: "A red background", value: "background" },
+      ] },
       { type: "switch", key: "edits", title: "Show earlier versions", default: true },
       { type: "section", title: "Whose messages" },
       { type: "switch", key: "self", title: "Your own", default: true },
@@ -23,6 +27,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   start(api) {
     const d = api.discord;
     const LIMIT = 2000;
+    const MOST_TEXTS = 20; // some bots edit one message for hours
     const deleted = new Map(); // message id -> channel id
     const earlier = new Map(); // message id -> texts before each edit
     function remember(map, id, value) {
@@ -56,15 +61,16 @@ typeof fushicho === "object" && fushicho.plugins.register({
       const next = event.message;
       if (!next || !next.edited_timestamp || typeof next.content !== "string" || !api.settings.get("edits")) return true;
       const before = d.message(next.channel_id, next.id);
-      if (wanted(before) && before.content !== next.content) remember(earlier, next.id, (earlier.get(next.id) || []).concat(before.content));
+      if (wanted(before) && before.content !== next.content) remember(earlier, next.id, (earlier.get(next.id) || []).concat(before.content).slice(-MOST_TEXTS));
       return true;
     });
     d.onRow((row, message, whole) => {
       const texts = earlier.get(message.id);
-      if (texts) d.addText(row, texts.map((t) => t + " (edited)\n").join(""), true);
+      if (texts) d.addSmallText(row, texts.map((t) => t + " (edited)").join("\n"));
       if (!deleted.has(message.id)) return;
-      row.edited = "(deleted)";
-      d.highlight(whole, "#f23f4326", "#f23f43");
+      d.addLabel(row, "deleted");
+      if (api.settings.get("style") === "background") d.highlight(whole, "#f23f4326", "#f23f43");
+      else row.textColor = d.color("#f23f42");
     });
     d.addMessageAction({
       label: "Remove logged message", icon: "TrashIcon", danger: true,

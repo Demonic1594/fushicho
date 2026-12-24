@@ -51,6 +51,19 @@ class ApkSignaturesTest {
         assertEquals(setOf(Checksums.sha256(discord.cert.encoded)), ApkSignatures.verifiedSigners(split, 35))
     }
 
+    /** Android 9 and 10 report no signer for an APK file, which made the manager refuse to update its own patched Discord. */
+    @Test fun theBaseSignerIsReadWithoutAndroidsHelp() {
+        val discord = signer("discord")
+        val known = setOf(Checksums.sha256(discord.cert.encoded))
+        val base = signedSplit("base.apk", discord)
+        assertTrue(SignerChecks.check(known, ApkSignatures.baseSigners(emptySet(), base, 28)).confirmed)
+        // Android's answer counts when there is one, and an unsigned file stays unsigned.
+        assertEquals(setOf("ab".repeat(32)), ApkSignatures.baseSigners(setOf("ab".repeat(32)), base, 35))
+        assertTrue(ApkSignatures.baseSigners(emptySet(), TestZips.apk(File(tmp.root, "plain.apk")), 28).isEmpty())
+        val foreign = ApkSignatures.baseSigners(emptySet(), signedSplit("other.apk", signer("other")), 29)
+        assertTrue(SignerChecks.check(known, foreign) is SignerVerdict.Reject)
+    }
+
     @Test fun anotherSignerIsSeenAndCaughtBySplitProblem() {
         val discord = signer("discord")
         val other = signer("other")

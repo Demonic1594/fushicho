@@ -81,8 +81,11 @@ object SafeModePolicy {
     /** Signals that mean the process crashed: SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSYS. */
     private val CRASH_SIGNALS = setOf(4, 5, 6, 7, 8, 11, 31)
 
-    /** A process start that was counted: its pid and when it was counted (ms). */
-    data class StartRecord(val pid: Int, val at: Long)
+    /**
+     * The process that made the last count: its pid, when it counted last (ms), and how many of the
+     * counts are its own (each reload of Discord's JavaScript before `boot.ok` counts too).
+     */
+    data class StartRecord(val pid: Int, val at: Long, val starts: Int = 1)
 
     /** What Android recorded about how a process ended. */
     data class ExitInfo(val reason: Int, val status: Int, val timestamp: Long)
@@ -114,16 +117,17 @@ object SafeModePolicy {
         override fun lastExit(pid: Int): ExitAnswer = ExitAnswer.Unsupported("no exit reasons")
     }
 
-    /** `"1234 1765000000123"`. */
-    fun formatStartRecord(r: StartRecord): String = "${r.pid} ${r.at}"
+    /** `"1234 1765000000123"`, or `"1234 1765000000123 x2"` for a process that counted twice. */
+    fun formatStartRecord(r: StartRecord): String = "${r.pid} ${r.at}" + if (r.starts > 1) " x${r.starts}" else ""
 
     /** The record written by [formatStartRecord], or null for anything else. */
     fun parseStartRecord(text: String?): StartRecord? {
         val parts = text?.trim()?.split(' ') ?: return null
-        if (parts.size != 2) return null
+        if (parts.size !in 2..3) return null
         val pid = parts[0].toIntOrNull() ?: return null
         val at = parts[1].toLongOrNull() ?: return null
-        return if (pid > 0 && at >= 0) StartRecord(pid, at) else null
+        val starts = if (parts.size == 3) parts[2].takeIf { it.startsWith("x") }?.drop(1)?.toIntOrNull() ?: return null else 1
+        return if (pid > 0 && at >= 0 && starts > 0) StartRecord(pid, at, starts) else null
     }
 
     /** A crash (counts), not a crash (doesn't), or null when the reason doesn't say. */
@@ -151,9 +155,9 @@ object SafeModePolicy {
     /** Allowed difference between this app's clock and Android's record of the same moment. */
     const val CLOCK_SLACK_MS = 5_000L
 
-    /** The count once the last counted start is known: a start that didn't crash is taken off. */
-    fun settle(count: Int, last: LastStart): Int =
-        if (last == LastStart.NOT_A_CRASH && count > 0) count - 1 else count
+    /** The count once the last counted process is known: when it didn't crash, its [starts] are taken off. */
+    fun settle(count: Int, last: LastStart, starts: Int = 1): Int =
+        if (last == LastStart.NOT_A_CRASH) (count - starts).coerceAtLeast(0) else count
 
     /** `crash (status 0)`, `user requested`, `signaled (signal 9)`, `reason 42`. */
     fun describeExit(info: ExitInfo): String {

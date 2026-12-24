@@ -284,7 +284,7 @@ test("highlight-replies: answers to you stand out, with or without a ping", asyn
   const w = await world("highlight-replies");
   w.message({ id: "600", author: "100" });
   w.message({ id: "601", author: "200" });
-  const lit = (m) => !!w.row(w.message({ id: "602", ...m })).backgroundHighlight;
+  const lit = (m) => !!w.row(w.message({ id: "602", type: m.messageReference ? 19 : 0, ...m })).backgroundHighlight;
   assert.equal(lit({ messageReference: { message_id: "600" } }), true);
   assert.equal(lit({ messageReference: { message_id: "601" } }), false);
   assert.equal(lit({}), false);
@@ -355,8 +355,8 @@ test("find-reply: jumps to the first answer to a message", async () => {
   const w = await world("find-reply");
   const m = w.message({ id: "500" });
   assert.deepEqual(Object.keys(await w.menu(m)), []);
-  w.message({ id: "1000", messageReference: { message_id: "500" } });
-  w.message({ id: "501", messageReference: { message_id: "500" } });
+  w.message({ id: "1000", type: 19, messageReference: { message_id: "500" } });
+  w.message({ id: "501", type: 19, messageReference: { message_id: "500" } });
   await w.menu(m);
   await w.press("Jump to reply");
   assert.equal(w.D.calls.find((c) => c[0] === "jumpToMessage")[1].messageId, "501");
@@ -439,4 +439,142 @@ test("slowmode-queue: a message waits for slow mode to end, in order", async () 
   w.stop();
   await w.settle();
   assert.deepEqual(plain(w.D.inserted).at(-1), ["10", "four"], "nothing is lost when the plugin is turned off");
+});
+
+test("calculator: whole numbers stay whole, thousands and rounding are right, spare arguments are refused", async () => {
+  const w = await world("calculator");
+  const calc = async (sum) => (await w.command("calc", { sum })).local[0].split(" = ")[1];
+  for (const [sum, want] of [
+    ["30370 * 30371", "922367270"], ["922338667 + 0", "922338667"], ["63203013616608 * 1", "63203013616608"], ["2^53", "9007199254740992"], ["123456789.5 * 2", "246913579"], ["1234567890.12 * 1", "1234567890.12"],
+    ["1,000 + 1", "1001"], ["1,234,567.5 * 2", "2469135"], ["0,125 * 8", "1"], ["1,5 + 1,25", "2.75"], ["max(1,000, 5)", "5"],
+    ["0.1 + 0.2 - 0.3", "0"], ["0.3 - 0.1 * 3", "0"], ["sin(pi)", "0"], ["cos(pi / 2)", "0"], ["1 - 0.9", "0.1"], ["1 / 70000000", "1.428571429e-8"], ["10^-12", "1e-12"], ["1 / 3", "0.3333333333"], ["10^-12 + 10^-12", "2e-12"],
+  ]) assert.equal(await calc(sum), want, sum);
+  for (const bad of ["sqrt(2,25)", "round(2.345, 2)", "log(8, 2)"]) assert.match((await w.command("calc", { sum: bad })).local[0], /can't/i, bad);
+});
+
+test("unit-converter: a decimal comma after 0, very small sizes, and C# are read right", async () => {
+  const w = await world("unit-converter", { to: "both" });
+  const text = (content) => w.rowText(w.message({ content }));
+  assert.equal(text("0,500 kg"), "0,500 kg (\u2248 1.1 lb)");
+  assert.equal(text("12,500 kg"), "12,500 kg (\u2248 27558 lb)");
+  assert.equal(text("0.1 g"), "0.1 g (\u2248 0.0035 oz)");
+  assert.equal(text("0 km"), "0 km (\u2248 0 in)");
+  assert.equal(text("a 10 km' b"), "a 10 km (\u2248 6.21 mi)' b");
+  for (const s of ["5 C# devs", "10 C++ jobs", "the 5 C's"]) assert.equal(text(s), s);
+});
+
+test("cron-explainer: uneven steps are said as they run, and */2 leaves the weekday in charge", async () => {
+  const w = await world("cron-explainer");
+  const cron = async (expression) => (await w.command("cron", { expression })).local[0];
+  assert.match(await cron("*/40 * * * *"), /at minute 0, 40/i);
+  assert.doesNotMatch(await cron("*/40 * * * *"), /every 40/i);
+  assert.match(await cron("*/20 */2 * * *"), /every 20 minutes, every 2 hours/i);
+  assert.doesNotMatch(await cron("*/10 */5 * * *"), /every 5 hours/i);
+  // crontab(5): either day is enough only if neither field starts with *.
+  const days = (out) => out.match(/<t:(\d+):F>/g).map((t) => new Date(Number(t.slice(3, -3)) * 1000));
+  const both = await cron("0 0 */2 * MON");
+  assert.ok(days(both).every((d) => d.getDay() === 1 && d.getDate() % 2 === 1), both);
+  assert.doesNotMatch(both, / or on /);
+  assert.ok(days(await cron("0 0 1 * MON")).some((d) => d.getDate() !== 1));
+  assert.match(await cron("0 0 1 * MON"), / or on Monday/);
+});
+
+test("sed-corrections: never edits the wrong message, and s/he/they is no correction", async () => {
+  const w = await world("sed-corrections");
+  w.message({ id: "500", author: "100", content: "the cat" });
+  assert.equal(await w.send("s/he/they"), "s/he/they");
+  assert.equal(w.D.edited.length, 0);
+  await w.send("s/he/a/");
+  assert.equal(w.D.edited.at(-1).content, "ta cat");
+  await w.send("s/cat/\\2dog\\1/");
+  assert.equal(w.D.edited.at(-1).content, "the dog", "groups the pattern doesn't have are empty");
+  const edits = w.D.edited.length;
+  w.D.scrolledUp = true; // the newest messages aren't loaded: the last one here isn't the last one
+  assert.equal(await w.send("s/cat/dog/"), null);
+  assert.equal(w.D.edited.length, edits);
+  assert.deepEqual(plain(w.D.inserted), [["10", "s/cat/dog/"]]);
+});
+
+const REACTIONS = { modules: [{ id: 6010, code: `var D = __test.discord; module.exports = { addReaction: function (c, m, e) { (D.reacted = D.reacted || []).push([c, m, e.name]); return Promise.resolve(); }, removeReaction: function () {} };` }] };
+test("spell-with-reactions: not on an old message by accident, and it ends with the plugin", async () => {
+  const w = await world("spell-with-reactions", {}, REACTIONS);
+  const m = w.message({ id: "500", content: "hi" });
+  w.D.scrolledUp = true;
+  assert.match((await w.command("spell", { word: "a" })).local[0] || "", /pick a message/i);
+  assert.equal(w.D.reacted, undefined);
+  await w.menu(m);
+  await w.press("Spell a word on this");
+  await w.command("spell", { word: "abc" });
+  assert.equal(w.D.reacted.length, 1);
+  w.stop();
+  for (let i = 0; i < 6; i++) { w.tick(1000); await w.settle(); }
+  assert.equal(w.D.reacted.length, 1);
+});
+
+test("find-reply and highlight-replies: forwards and notes about pins aren't answers", async () => {
+  const others = [{ type: 0, messageReference: { type: 1, message_id: "500" } }, { type: 6, messageReference: { type: 0, message_id: "500" } }];
+  const find = await world("find-reply");
+  const m = find.message({ id: "500", author: "100" });
+  others.forEach((o, i) => find.message({ id: "60" + i, ...o }));
+  assert.deepEqual(Object.keys(await find.menu(m)), []);
+  const lit = await world("highlight-replies");
+  lit.message({ id: "500", author: "100" });
+  for (const o of others) assert.equal(lit.row(lit.message({ id: "600", ...o })).backgroundHighlight, undefined);
+  assert.ok(lit.row(lit.message({ id: "600", type: 19, messageReference: { type: 0, message_id: "500" } })).backgroundHighlight);
+});
+
+test("message-transcript: a forwarded message has its text", async () => {
+  const w = await world("message-transcript");
+  w.message({ id: "500", content: "", timestamp: new Date(2024, 2, 5, 14, 7), messageReference: { type: 1, message_id: "400" }, messageSnapshots: [{ message: { content: "from afar", attachments: [{ url: "https://cdn.example/b.png" }] } }] });
+  await w.command("transcript");
+  assert.equal(w.D.copied, "#general\n[2024-03-05 14:07] Countess: (forwarded) from afar\nhttps://cdn.example/b.png");
+});
+
+test("clean-channel-names: apostrophes, currency and Japanese repeat marks are part of the words", async () => {
+  const w = await world("clean-channel-names");
+  const name = (n) => { w.D.channels["10"] = { id: "10", type: 0, guild_id: "1", name: n }; return w.find("getMutablePrivateChannels").getChannel("10").name; };
+  assert.equal(name("what\u2019s-new"), "what\u2019s new");
+  assert.equal(name("\u65E5\u3005\u306E\u96D1\u8AC7"), "\u65E5\u3005\u306E\u96D1\u8AC7");
+  assert.equal(name("under-5\u20AC"), "under 5\u20AC");
+  assert.equal(name("\u300Crules\u300D\u2502info"), "rules info");
+});
+
+test("keyword-notify: whole words also in other alphabets", async () => {
+  const hits = async (keywords, content) => { const w = await world("keyword-notify", { keywords, whole: true }); await incoming(w, { content }); return w.toasts().length; };
+  assert.equal(await hits("\u043A\u043E\u0442", "\u043A\u043E\u0442\u043B\u0435\u0442\u0430"), 0);
+  assert.equal(await hits("\u043A\u043E\u0442", "\u041A\u043E\u0442!"), 1);
+  assert.equal(await hits("\u03BD\u03B1\u03B9", "\u03BD\u03B1\u03B9;"), 1);
+  assert.equal(await hits("\u732B", "\u732B\u304C\u597D\u304D"), 1, "no spaces between words there");
+});
+
+test("uwuifier: @everyone still works, and a message isn't made too long to send", async () => {
+  const w = await world("uwuifier", { on: true, faces: false, stutter: false });
+  assert.equal(await w.send("really @everyone and @here"), "weawwy @everyone and @here");
+  const long = "no ".repeat(660).trim();
+  assert.equal(await w.send(long), long);
+});
+
+test("aussie-speech: in the middle of a sentence, with a curly apostrophe, and not too long to send", async () => {
+  const w = await world("aussie-speech");
+  assert.equal(await w.send("Well I don't know. I don't know"), "Well dunno. Dunno");
+  assert.equal(await w.send("I don\u2019t know"), "Dunno");
+  const long = "hi ".repeat(660).trim();
+  assert.equal(await w.send(long), long);
+});
+
+test("link-unshortener: the full stop after a link isn't part of it", async () => {
+  const asked = [];
+  const w = await world("link-unshortener", {}, { fetch: (url) => { asked.push(String(url)); return Promise.resolve({ status: 200, url: "https://long.example/" }); } });
+  await w.menu(w.message({ content: "see https://bit.ly/abc. or **https://bit.ly/def**, or \"https://bit.ly/ghi_\"" }));
+  await w.press("Unshorten link");
+  assert.deepEqual(asked, ["https://bit.ly/abc", "https://bit.ly/def", "https://bit.ly/ghi_"]);
+});
+
+test("discord-status: an answer it can't read isn't good news", async () => {
+  for (const body of ["null", "{}", "[]", '{"incidents":{}}']) {
+    const w = await world("discord-status", {}, { fetch: answers({ "discordstatus.com": body }) });
+    await w.pass(1000);
+    assert.deepEqual(w.toasts(), []);
+    assert.match((await w.command("discordstatus")).local[0], /can't ask/i, body);
+  }
 });

@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "bluecord-message-colors",
   name: "Message colors",
   description: "Your own colours for names and texts in the chat, yours and other people's.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "bluecord", plugin: "Text Color Mode and Custom Message Name Colors", by: ["Blue"], differs: "One plugin for the two settings Bluecord has." },
   settings: {
@@ -21,6 +21,6 @@ typeof fushicho === "object" && fushicho.plugins.register({
       const who = message.author.id === (d.me() || {}).id ? "my" : "other";
       if (color(who + "Name")) d.colorName(row, color(who + "Name"));
       if (color(who + "Text")) row.textColor = d.color(color(who + "Text"));
-    });
+    }, true); // first: deleted messages have a colour of their own
   },
 });

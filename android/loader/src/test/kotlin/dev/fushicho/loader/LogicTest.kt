@@ -181,4 +181,58 @@ class LogicTest {
             Logger.sink = previous
         }
     }
+
+    // --- Running the scripts ---
+
+    private fun run(scripts: List<ScriptPlan.Script>, vararg failing: String, onFallback: () -> Unit = {}): List<String> {
+        val ran = ArrayList<String>()
+        ScriptPlan.run(scripts, onFallback) { path ->
+            if (path in failing) throw IllegalStateException("could not load $path")
+            ran += path
+        }
+        return ran
+    }
+
+    private fun scripts(core: String, fallback: String? = null) =
+        ScriptPlan.build("/h/native.js", core, "/h/plugins", listOf("a.js", "b.js"), false, fallback)
+
+    @Test fun pluginsDoNotRunWhenTheCoreFailed() {
+        assertEquals(listOf("/h/native.js"), run(scripts("/h/fushicho.js"), "/h/fushicho.js"))
+        assertEquals("without the payload too", listOf("/h/fushicho.js", "/h/plugins/a.js", "/h/plugins/b.js"), run(scripts("/h/fushicho.js"), "/h/native.js"))
+    }
+
+    @Test fun aFailingPluginDoesNotStopTheOthers() {
+        assertEquals(listOf("/h/native.js", "/h/fushicho.js", "/h/plugins/b.js"), run(scripts("/h/fushicho.js"), "/h/plugins/a.js"))
+    }
+
+    @Test fun thePlainCoreRunsWhenThePrecompiledOneCannotBeLoaded() {
+        var fellBack = 0
+        val both = scripts("/h/fushicho.hbc", "/h/fushicho.js")
+        assertEquals(
+            listOf("/h/native.js", "/h/fushicho.js", "/h/plugins/a.js", "/h/plugins/b.js"),
+            run(both, "/h/fushicho.hbc") { fellBack++ },
+        )
+        assertEquals(1, fellBack)
+        assertEquals("only one core runs", listOf("/h/native.js", "/h/fushicho.hbc", "/h/plugins/a.js", "/h/plugins/b.js"), run(both) { fellBack++ })
+        assertEquals(1, fellBack)
+        assertEquals(listOf("/h/native.js"), run(both, "/h/fushicho.hbc", "/h/fushicho.js"))
+    }
+
+    @Test fun everyConfigThatCanBeStoredFitsInThePayload() {
+        // The deepest settings config.set accepts: the payload holds the config one level down.
+        var deep: Any? = 1
+        var levels = 0
+        while (true) {
+            val next = mapOf("k" to deep)
+            try {
+                JsonValues.stringify(mapOf("x" to next))
+            } catch (_: IllegalArgumentException) {
+                break
+            }
+            deep = next
+            levels++
+        }
+        assertTrue(levels > 10)
+        assertTrue(payload(config = mapOf("x" to deep)).startsWith("globalThis."))
+    }
 }

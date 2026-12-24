@@ -60,7 +60,7 @@ class Fushicho(
     private val startedAt = System.currentTimeMillis()
 
     /** Starts that applied native tweaks and then died before Discord's bundle loaded (see [NativeTweakGuard]). */
-    private val nativeGuard = NativeStartGuard(CounterFile(File(home, "native-pending")))
+    private val nativeGuard = NativeStartGuard(CounterFile(File(home, "native-pending")), ExitReasons)
 
     /** What the native tweaks did at start; refreshed (not replaced) each time native.js is built. */
     @Volatile
@@ -90,7 +90,7 @@ class Fushicho(
         Logger.i("Fushicho loader ${LoaderInfo.VERSION} starting in $packageName")
         if (!pluginsDir.isDirectory) pluginsDir.mkdirs()
 
-        val config = loadConfig()
+        val config = loadConfig { configStore.load() }
 
         if (Repackaged.isRepackaged(packageName, LoaderInfo.TARGET_PACKAGES)) {
             step("separate copy") { RepackagedHooks.install(packageName, appIcon, classLoader) }
@@ -100,10 +100,11 @@ class Fushicho(
         step("bridge") {
             bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host, onCall = fastCore::confirm))
         }
-        step("script injector") { ScriptInjector(::prepareScripts).install(classLoader) }
+        step("script injector") { ScriptInjector(::precompiledFailed, ::prepareScripts).install(classLoader) }
         step("bundle info") { DiscordBundle.install(classLoader) }
         step("network probe") { NetworkProbe.install(classLoader) }
         step("recovery") { recovery.install() }
+        step("leftover files") { sweepLeftovers() }
     }
 
     /**
@@ -141,6 +142,21 @@ class Fushicho(
         } catch (t: Throwable) {
             Logger.w("Could not start the start guard's timer", t)
         }
+    }
+
+    /** Removes what an earlier process left when it ended in the middle of a write, off the main thread. */
+    private fun sweepLeftovers() {
+        val thread = Thread({
+            try {
+                val removed = AtomicFiles.sweep(home, before = startedAt)
+                if (removed > 0) Logger.i("Removed $removed unfinished file(s) of an earlier start")
+            } catch (t: Throwable) {
+                Logger.w("Could not remove unfinished files", t)
+            }
+        }, "fushicho-sweep")
+        thread.isDaemon = true
+        thread.priority = Thread.MIN_PRIORITY
+        thread.start()
     }
 
     /**
@@ -202,8 +218,8 @@ class Fushicho(
         }
     }
 
-    private fun loadConfig(): MutableMap<String, Any?> = try {
-        configStore.load()
+    private inline fun loadConfig(read: () -> MutableMap<String, Any?>): MutableMap<String, Any?> = try {
+        read()
     } catch (t: Throwable) {
         Logger.e("Could not load the config; using defaults", t)
         ConfigModel.defaults()
@@ -216,7 +232,7 @@ class Fushicho(
         // from which the core derives it. Nothing here writes safe mode into the config. If
         // config.json exists but could not be read, `config` is the defaults, this boot runs in
         // safe mode and the store refuses to save until it can read the file again.
-        val config = loadConfig()
+        val config = loadConfig { configStore.loadForNewCore() }
 
         val devCore = devCorePath(config)
         val packagedCore = packagedCorePath()
@@ -252,10 +268,10 @@ class Fushicho(
             startedAt = startedAt,
             syscolors = SystemColorsReader.get(),
         )
-        AtomicFiles.writeText(nativeFile, payload)
+        AtomicFiles.writeText(nativeFile, payload, sync = false)
 
         val pluginNames = if (corePath == null || decision.safeMode) emptyList() else pluginsDir.list()?.filter { File(pluginsDir, it).isFile }.orEmpty()
-        return ScriptPlan.build(nativeFile.absolutePath, corePath, pluginsDir.absolutePath, pluginNames, decision.safeMode)
+        return ScriptPlan.build(nativeFile.absolutePath, corePath, pluginsDir.absolutePath, pluginNames, decision.safeMode, chosenCore.takeIf { it != corePath })
     }
 
     /**
@@ -263,6 +279,7 @@ class Fushicho(
      * itself. Safe mode and the dev core always run plain JavaScript.
      */
     private fun precompiled(core: String?, safeMode: Boolean): String? {
+        fastCore.notUsed()
         if (!FastCore.wanted(nativeOutcomes)) {
             // Switched off (not skipped after failed starts): the next time it is on it tries again.
             if (nativeOutcomes.any { it.id == FastCore.id && !it.enabled }) fastCore.forget()
@@ -272,9 +289,15 @@ class Fushicho(
             FastCore.result = TweakResult(note = if (safeMode) "safe mode runs the plain core" else "the dev core runs instead")
             return null
         }
-        val path = fastCore.choose(DiscordBundle.bytecodeVersion())
+        val path = fastCore.choose(DiscordBundle.bytecodeVersion(), canConfirm = bridgeInstalled)
         FastCore.result = fastCore.result
         return path
+    }
+
+    /** React Native couldn't load the precompiled core; the plain one runs in this start. */
+    private fun precompiledFailed() {
+        fastCore.notUsed()
+        FastCore.result = TweakResult(note = "the precompiled core could not be loaded; the plain core is used")
     }
 
     /** `home/dev/fushicho.js` when devCore is on and the file exists, else null. */

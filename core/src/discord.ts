@@ -5,7 +5,7 @@ import type { Logger } from "./logger";
 import type { Metro } from "./metro";
 import type { Scope } from "./scope";
 import type { Kit } from "./ui/kit";
-import { errorMessage, later } from "./util";
+import { type Cancel, errorMessage, later } from "./util";
 
 /**
  * `api.discord`: what most plugins need from Discord, in one place, so a
@@ -40,14 +40,30 @@ import { errorMessage, later } from "./util";
 
 export interface DiscordDeps {
   metro: Metro;
+  /** For patches all plugins share; never undone. */
+  scope: Scope;
+  log: Logger;
+  /** True until the plugins that are on were started: no chat is on screen before that. */
+  isStarting(): boolean;
   toast(text: string): void;
   getKit(): Kit | null;
 }
 
 type Fn = (...args: any[]) => any;
 type Verdict = undefined | false | "taken" | string[];
+/**
+ * A message on its way through the onSend hooks: its text before any of them
+ * changed it. `part`: one of several sent in place of one; when it isn't sent,
+ * `back` is the text to return, and whether nothing of it went out.
+ */
+interface Outgoing { typed: string; part: boolean; back: { text: string; whole: boolean } | null }
 
 const MESSAGE_ROW = 1;
+// What Discord's chat does with a row it drew before (ChatManager.determineChangeType).
+const ROW_UNCHANGED = 0;
+const ROW_UPDATED = 2;
+const REDRAWS_REMEMBERED = 2000;
+const CHAT_REDRAW_DELAY_MS = 150;
 const SHEET_KEY = "MessageLongPressActionSheet";
 // Android opens the message menu itself, without openLazy (seen on Discord 350).
 const SHEET_PATH = "modules/messages/native/long_press/LongPressMessageActionSheet.tsx";
@@ -56,6 +72,8 @@ const MAX_SHEET_DEPTH = 12;
 const MAX_TREE_NODES = 4000;
 const FETCH_LIMIT = 512 * 1024;
 const FETCH_TIMEOUT_MS = 15000;
+// Discord sends a message that starts with this without a notification.
+const SILENT = "@silent ";
 const DISCORD_EPOCH = 1420070400000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -122,18 +140,36 @@ function editNode(node: any, fn: (text: string) => string, depth: number): any {
 export function formatDate(date: any, pattern: string): string {
   const d = new Date(typeof date === "object" && date !== null ? +date : date);
   if (isNaN(+d)) return "";
-  const h = d.getHours();
-  const parts: Record<string, string> = {
-    YYYY: String(d.getFullYear()), YY: pad(d.getFullYear() % 100),
-    MMMM: MONTHS[d.getMonth()], MMM: MONTHS[d.getMonth()].slice(0, 3), MM: pad(d.getMonth() + 1), M: String(d.getMonth() + 1),
-    dddd: DAYS[d.getDay()], ddd: DAYS[d.getDay()].slice(0, 3), DD: pad(d.getDate()), D: String(d.getDate()),
-    HH: pad(h), H: String(h), hh: pad(h % 12 || 12), h: String(h % 12 || 12),
-    mm: pad(d.getMinutes()), m: String(d.getMinutes()), ss: pad(d.getSeconds()), s: String(d.getSeconds()),
-    SSS: (d.getMilliseconds() < 100 ? "0" : "") + pad(d.getMilliseconds()), A: h < 12 ? "AM" : "PM", a: h < 12 ? "am" : "pm",
-  };
-  return pattern.replace(/\[([^\][]*)\]|YYYY|YY|MMMM|MMM|MM|M|dddd|ddd|DD|D|HH|H|hh|h|mm|m|SSS|ss|s|A|a/g, function (token, literal) {
-    return literal !== undefined ? literal : parts[token];
-  });
+  return pattern.replace(DATE_PARTS, function (token, literal) { return literal !== undefined ? literal : datePart(d, token); });
+}
+
+const DATE_PARTS = /\[([^\][]*)\]|YYYY|YY|MMMM|MMM|MM|M|dddd|ddd|DD|D|HH|H|hh|h|mm|m|SSS|ss|s|A|a/g;
+
+/** Only what a pattern asks for: some plugins write a date on every row. */
+function datePart(d: Date, token: string): string {
+  switch (token) {
+    case "YYYY": return String(d.getFullYear());
+    case "YY": return pad(d.getFullYear() % 100);
+    case "MMMM": return MONTHS[d.getMonth()];
+    case "MMM": return MONTHS[d.getMonth()].slice(0, 3);
+    case "MM": return pad(d.getMonth() + 1);
+    case "M": return String(d.getMonth() + 1);
+    case "dddd": return DAYS[d.getDay()];
+    case "ddd": return DAYS[d.getDay()].slice(0, 3);
+    case "DD": return pad(d.getDate());
+    case "D": return String(d.getDate());
+    case "HH": return pad(d.getHours());
+    case "H": return String(d.getHours());
+    case "hh": return pad(d.getHours() % 12 || 12);
+    case "h": return String(d.getHours() % 12 || 12);
+    case "mm": return pad(d.getMinutes());
+    case "m": return String(d.getMinutes());
+    case "ss": return pad(d.getSeconds());
+    case "s": return String(d.getSeconds());
+    case "SSS": return (d.getMilliseconds() < 100 ? "0" : "") + pad(d.getMilliseconds());
+    case "A": return d.getHours() < 12 ? "AM" : "PM";
+    default: return d.getHours() < 12 ? "am" : "pm";
+  }
 }
 
 /** The ids in a settings field: "123, 456" as ["123", "456"]. */
@@ -182,6 +218,9 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       direct--;
     }
   }
+
+  // Shared by all plugins: one may hold back what another has changed already.
+  const outgoing = new WeakMap<object, Outgoing>();
 
   const messagesFilter = f.byProps("sendMessage", "receiveMessage");
   const fluxFilter = f.byProps("_interceptors", "dispatch", "subscribe");
@@ -407,12 +446,123 @@ export function createDiscordHelpers(deps: DiscordDeps) {
   }
   function addText(row: any, text: string, first?: boolean): void {
     const node = [{ type: "text", content: text }];
-    const content = Array.isArray(row.content) ? row.content : typeof row.content === "string" && row.content ? [{ type: "text", content: row.content }] : [];
-    row.content = first ? node.concat(content) : content.concat(node);
+    row.content = first ? node.concat(contentOf(row)) : contentOf(row).concat(node);
+  }
+  function contentOf(row: any): any[] {
+    return Array.isArray(row.content) ? row.content : typeof row.content === "string" && row.content ? [{ type: "text", content: row.content }] : [];
+  }
+  /** Small, muted lines above a row's text, like Discord's own "-# small text". */
+  function addSmallText(row: any, text: string): void {
+    const lines: any[] = text.split("\n").map(function (line) { return { type: "subtext", content: [{ type: "text", content: line }] }; });
+    row.content = lines.concat(contentOf(row));
+  }
+  /**
+   * A word after a row's text, small and muted in brackets like "(edited)",
+   * and next to that if it's there. The phone draws it at the end of the
+   * text, and nothing for a message without any: that one gets an empty line.
+   */
+  function addLabel(row: any, text: string): void {
+    row.edited = row.edited ? row.edited + ", " + text : text;
+    if (!contentOf(row).length) row.content = [{ type: "text", content: "\u200b" }];
   }
 
   /** The helper for one plugin run. */
-  return function forPlugin(id: string, scope: Scope, log: Logger): any {
+  // ------------------------------------------------- drawing rows again
+  // An open chat keeps the rows it drew, and only those whose message differs from the one drawn go to
+  // the phone's list. What a plugin does to a row is no part of the message, so Discord would only show
+  // it once the channel is opened again. Rows to draw again are therefore counted here: each chat on
+  // screen draws those asked for since it last drew.
+  let asked = 0;
+  let askedAll = 0; // the last time every row was asked for
+  const askedFor = new Map<string, number>(); // message id -> the last time its row was
+  const drawn = new WeakMap<object, number>(); // a chat -> how far it is
+  let chatWatched = false;
+  function watchChat(): void {
+    if (chatWatched) return;
+    chatWatched = true;
+    deps.scope.waitFor(f.byName("ChatManager"), function (C) {
+      const proto = C.prototype;
+      if (!proto || typeof proto.determineChangeType !== "function" || typeof proto.createChangeset !== "function") {
+        return deps.log.warn("Discord's chat list changed: what plugins change in a message shows once the channel is opened again");
+      }
+      deps.scope.patcher.after(proto, "determineChangeType", function (this: any, args, type) {
+        const m = args[0] && args[0].message;
+        if (type !== ROW_UNCHANGED || !m || !this._messages) return undefined; // without _messages: nothing is on screen yet
+        const since = drawn.get(this) || 0;
+        return askedAll > since || (askedFor.get(m.id) || 0) > since ? ROW_UPDATED : undefined;
+      });
+      deps.scope.patcher.after(proto, "createChangeset", function (this: any) { drawn.set(this, asked); });
+    });
+  }
+
+  let waiting: Map<string, Map<string, any>> | null = null; // channel -> message -> changes
+  /** Gives each message a new object, else Discord wouldn't look at the chat, and tells the chat once. */
+  function drawWaiting(): void {
+    const work = waiting!;
+    waiting = null;
+    const cache = props("getOrCreate", "commit");
+    const messageStore = store("MessageStore");
+    if (!cache || typeof cache.get !== "function" || !messageStore || typeof messageStore.emitChange !== "function") return drawByEvent(work);
+    let any = false;
+    work.forEach(function (ids, channelId) {
+      let list = cache.get(channelId);
+      if (!list) return;
+      const before = list;
+      ids.forEach(function (changes, id) {
+        if (list.has(id)) list = list.update(id, function (old: any) { return Object.assign(Object.create(Object.getPrototypeOf(old)), old, changes); });
+      });
+      if (list === before) return;
+      cache.commit(list);
+      any = true;
+    });
+    if (any) messageStore.emitChange();
+  }
+  /** The way without the cache: Discord takes it for a message the server changed, and saves it on the phone. */
+  function drawByEvent(work: Map<string, Map<string, any>>): void {
+    if (!known("said:cache", function () { return undefined; })) {
+      found["said:cache"] = true;
+      deps.log.warn("Discord's message cache was not found: rows are drawn again through MESSAGE_UPDATE");
+    }
+    const flux = known("flux", function () { return metro.find(fluxFilter); });
+    if (!flux) return;
+    work.forEach(function (ids, channelId) {
+      ids.forEach(function (changes, id) {
+        const m = lookups.message(channelId, id);
+        if (m) directly(function () { return flux.dispatch({ type: "MESSAGE_UPDATE", message: Object.assign({ id: id, channel_id: channelId, content: m.content, author: m.author }, changes) }); });
+      });
+    });
+  }
+  function drawAgain(channelId: string, messageId: string, changes?: any): void {
+    watchChat();
+    asked++;
+    askedFor.delete(messageId); // the newest go last
+    askedFor.set(messageId, asked);
+    if (askedFor.size > REDRAWS_REMEMBERED) askedFor.delete(askedFor.keys().next().value!);
+    if (!waiting) {
+      waiting = new Map();
+      later(drawWaiting, 0); // not while Discord handles an event; and many at once are one update
+    }
+    let ids = waiting.get(channelId);
+    if (!ids) waiting.set(channelId, (ids = new Map()));
+    ids.set(messageId, Object.assign({}, ids.get(messageId), changes));
+  }
+
+  // Plugins that change rows, by id. When one starts late, stops or gets another setting, every row may look different.
+  const rowPlugins = new Set<string>();
+  let chatTimer: Cancel | null = null;
+  function redrawChat(): void {
+    if (chatTimer) chatTimer(); // while someone types a setting: once, after the last letter
+    chatTimer = later(function () {
+      chatTimer = null;
+      const channelId = lookups.channelId();
+      const list = channelId ? lookups.loaded(channelId) : [];
+      if (!list.length) return;
+      drawAgain(channelId, list[list.length - 1].id);
+      askedAll = asked;
+    }, CHAT_REDRAW_DELAY_MS);
+  }
+
+  function forPlugin(id: string, scope: Scope, log: Logger): any {
     function fail(what: string, e: unknown): void {
       log.error(what + " failed:", e);
       deps.toast(what + " failed: " + errorMessage(e));
@@ -422,6 +572,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     let timers: Set<() => void> | null = null;
     /** Runs `fn` once after `ms` milliseconds, unless the plugin stops first. Returns a function that cancels it. */
     function runLater(ms: number, fn: () => void): () => void {
+      if (scope.disposed) return function () {}; // set by a slow answer after the plugin stopped
       if (!timers) {
         timers = new Set();
         scope.onDispose(function () { timers!.forEach(function (cancel) { cancel(); }); });
@@ -444,48 +595,91 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     // ------------------------------------------------------------ messages
-    /** Sends several messages in place of one, each after the one before; the first keeps the reply. */
-    function sendParts(parts: string[], args: any[], sendOne: (args: any[]) => any): Promise<any> {
-      let sent = 0;
-      return parts.reduce(function (before: Promise<any>, content, i) {
-        return before.then(function () {
-          return sendOne([args[0], Object.assign({}, args[1], { content: content }), args[2], i === 0 ? args[3] : {}]);
-        }).then(function (r) { sent++; return r; });
-      }, Promise.resolve()).then(undefined, function (e) {
-        log.warn("only " + sent + " of " + parts.length + " messages were sent:", errorMessage(e));
-        insertText(args[0], parts.slice(sent).join("\n"));
-      });
+    /** A message that isn't sent: its text goes back into the input, or to the sendParts() it is a part of. */
+    function giveBack(channelId: string, message: any, origin: Outgoing, text: string, whole: boolean): void {
+      // A plugin may have made it silent for this one time: it stays that.
+      if (String(message.content).indexOf(SILENT) === 0 && text.indexOf(SILENT) !== 0) text = SILENT + text;
+      if (origin.part) origin.back = { text: text, whole: whole };
+      else insertText(channelId, text);
+    }
+    /**
+     * Sends several messages in place of one, each after the one before; the
+     * first keeps the reply. All are silent if the first is. When one isn't
+     * sent, it and the rest go back.
+     */
+    function sendParts(parts: string[], args: any[], origin: Outgoing, sendOne: (args: any[]) => any): Promise<any> {
+      let silent = false;
+      const sendFrom = function (i: number, last: any): any {
+        if (i >= parts.length) return last;
+        const content = silent && parts[i].indexOf(SILENT) !== 0 ? SILENT + parts[i] : parts[i];
+        const message = Object.assign({}, args[1], { content: content });
+        const own: Outgoing = { typed: content, part: true, back: null };
+        outgoing.set(message, own);
+        const stop = function (back: { text: string; whole: boolean }): void {
+          const whole = i === 0 && back.whole; // nothing went out: what the user typed
+          giveBack(args[0], message, origin, whole ? origin.typed : [back.text].concat(parts.slice(i + 1)).join("\n"), whole);
+        };
+        return Promise.resolve().then(function () {
+          return sendOne([args[0], message, args[2], i === 0 ? args[3] : {}]);
+        }).then(function (r: any) {
+          if (own.back) return stop(own.back);
+          // Also when another plugin's hook made it silent on its way out.
+          if (i === 0) silent = String(message.content).indexOf(SILENT) === 0;
+          return sendFrom(i + 1, r);
+        }, function (e: unknown) {
+          log.warn("only " + i + " of " + parts.length + " messages were sent:", errorMessage(e));
+          stop({ text: content, whole: true });
+        });
+      };
+      return Promise.resolve(sendFrom(0, undefined));
     }
     /**
      * Before a message is sent. `fn` may change `message.content`, or return
-     * false (not sent, the text goes back into the input), a list of texts
+     * false (not sent, the text goes back into the input as it was typed), a list of texts
      * (sent instead, in order), "taken" (the plugin deals with it), or a
      * promise of one of these.
      */
     function onSend(fn: (message: any, channelId: string, options: any) => any): void {
       scope.waitFor(messagesFilter, function (m) {
-        scope.patcher.instead(m, "sendMessage", function (this: any, args, original) {
-          const self = this;
+        scope.patcher.instead(m, "sendMessage", function (args, original) {
           const message = args[1];
-          if (direct || !message || typeof message.content !== "string") return original.apply(self, args);
+          if (direct || !message || typeof message.content !== "string") return original(args);
+          let origin = outgoing.get(message)!;
+          const first = !origin;
+          if (first) outgoing.set(message, origin = { typed: message.content, part: false, back: null });
+          const before = message.content;
           const settle = function (v: Verdict): any {
-            if (Array.isArray(v)) return sendParts(v, args, function (a) { return original.apply(self, a); });
-            if (v !== false && v !== "taken") return original.apply(self, args);
-            if (v === false) insertText(args[0], message.content);
+            if (Array.isArray(v)) return sendParts(v, args, origin, original);
+            if (v !== false && v !== "taken") return original(args);
+            if (v === false) giveBack(args[0], message, origin, origin.typed, true);
             return Promise.resolve();
           };
           const broken = function (e: unknown): any {
             log.error("changing a message before it is sent failed; it goes out as it is:", e);
-            return original.apply(self, args);
+            message.content = before;
+            return original(args);
           };
-          let verdict: any;
+          const ask = function (): any {
+            let verdict: any;
+            try {
+              verdict = fn(message, args[0], args[3]);
+            } catch (e) {
+              return broken(e);
+            }
+            return verdict && typeof verdict.then === "function" ? verdict.then(settle, broken) : settle(verdict);
+          };
+          if (!first) return ask();
+          const forget = function (): void { outgoing.delete(message); };
+          let result: any;
           try {
-            verdict = fn(message, args[0], args[3]);
+            result = ask();
           } catch (e) {
-            return broken(e);
+            forget();
+            throw e;
           }
-          if (verdict && typeof verdict.then === "function") return verdict.then(settle, broken);
-          return settle(verdict);
+          if (result && typeof result.then === "function") result.then(forget, forget);
+          else forget();
+          return result;
         });
       });
     }
@@ -521,12 +715,11 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
     /** Asks `fn(args)` before one of Discord's functions runs: false, or a promise of false, stops it. A failing `fn` lets it run. */
     function hold(target: string[] | string, method: string, fn: (args: any[]) => any): void {
-      replace(target, method, function (this: any, args, original) {
-        const self = this;
-        const go = function (verdict: any): any { return verdict === false ? undefined : original.apply(self, args); };
+      replace(target, method, function (args, original) {
+        const go = function (verdict: any): any { return verdict === false ? undefined : original(args); };
         const broken = function (e: unknown): any {
           log.error("asking before " + method + " failed; Discord goes on:", e);
-          return original.apply(self, args);
+          return original(args);
         };
         let verdict: any;
         try {
@@ -557,6 +750,14 @@ export function createDiscordHelpers(deps: DiscordDeps) {
 
     // ---------------------------------------------------------------- rows
     function rowManager(fn: (proto: any) => void): void {
+      if (!rowPlugins.has(id)) {
+        rowPlugins.add(id);
+        scope.onDispose(function () {
+          rowPlugins.delete(id);
+          redrawChat();
+        });
+        if (!deps.isStarting()) redrawChat(); // turned on while a chat may be open
+      }
       scope.waitFor(f.byName("RowManager"), function (R) {
         if (!R.prototype || typeof R.prototype.generate !== "function") {
           scope.noteMissing("RowManager.generate");
@@ -565,11 +766,22 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         fn(R.prototype);
       });
     }
-    function onRow(fn: (rowMessage: any, message: any, row: any, data: any) => void): void {
+    /**
+     * After Discord built a message's row. `first`: before the functions of
+     * all plugins that don't ask for it, for one that replaces what the others
+     * add to, such as the time. Otherwise the order is that of starting.
+     */
+    function onRow(fn: (rowMessage: any, message: any, row: any, data: any) => void, first?: boolean): void {
+      const change = function (args: any[], row: any): void {
+        const data = args[0];
+        if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) fn(row.message, data.message, row, data);
+      };
       rowManager(function (proto) {
-        scope.patcher.after(proto, "generate", function (args, row) {
-          const data = args[0];
-          if (data && data.rowType === MESSAGE_ROW && data.message && row && row.message) fn(row.message, data.message, row, data);
+        if (!first) return void scope.patcher.after(proto, "generate", change);
+        scope.patcher.instead(proto, "generate", function (args, original) {
+          const row = original(args);
+          change(args, row);
+          return row;
         });
       });
     }
@@ -767,12 +979,9 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       directly(function () { return flux.dispatch(event); });
       return true;
     }
-    /** Draws a message's row again, with `changes` to the message (this phone only) if given. */
+    /** Draws a message's row again, also when the chat is on screen; with `changes` to Discord's message (this phone only) if given. */
     function redraw(channelId: string, messageId: string, changes?: any): void {
-      later(function () { // not while Discord handles another event
-        const m = lookups.message(channelId, messageId);
-        if (m && !scope.disposed) dispatch({ type: "MESSAGE_UPDATE", message: Object.assign({ id: messageId, channel_id: channelId, content: m.content, author: m.author }, changes) });
-      }, 0);
+      if (!scope.disposed) drawAgain(channelId, messageId, changes);
     }
 
     // ------------------------------------------------------------- actions
@@ -809,7 +1018,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     return Object.freeze(Object.assign({}, lookups, {
       onSend: onSend, onEdit: onEdit, onReply: onReply, onUpload: onUpload,
       hold: hold, replace: replace,
-      onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText, colorName: colorName, spoilerMedia: spoilerMedia, revealSpoilers: revealSpoilers,
+      onRow: onRow, beforeRow: beforeRow, addTag: addTag, highlight: highlight, addText: addText, addSmallText: addSmallText, addLabel: addLabel, colorName: colorName, spoilerMedia: spoilerMedia, revealSpoilers: revealSpoilers,
       addMessageAction: addMessageAction, addCommand: addCommand,
       on: on, intercept: intercept, dropMessages: dropMessages, dispatch: dispatch, redraw: redraw,
       send: send, sayLocally: sayLocally,
@@ -824,5 +1033,11 @@ export function createDiscordHelpers(deps: DiscordDeps) {
       /** Discord's own API: http().get({ url: "/users/@me" }), or undefined while it isn't loaded. */
       http: function () { return props("getAPIBaseURL", "get", "post"); },
     }));
+  }
+
+  return {
+    forPlugin: forPlugin,
+    /** A setting of a plugin changed (index.ts): what it does to rows may look different now. */
+    settingChanged: function (id: string): void { if (rowPlugins.has(id)) redrawChat(); },
   };
 }

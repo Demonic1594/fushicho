@@ -75,12 +75,9 @@ export function createFallbacks(deps: FallbackDeps) {
   /** Discord's action sheet module with the names plugins used before Discord renamed them. */
   function actionSheetModule(props: string[], find: (props: string[]) => any): any {
     const key = props.slice().sort().join(",");
-    if (built[key] !== undefined) return built[key] || undefined;
+    if (built[key] !== undefined) return built[key];
     const m = find(["ActionSheetRow"]) || find(["BottomSheetTitleHeader"]);
-    if (m == null) {
-      built[key] = null;
-      return undefined;
-    }
+    if (m == null) return undefined; // looked up again next time: Discord may load it later
     const out: any = {};
     let names: string[] = [];
     try {
@@ -104,10 +101,7 @@ export function createFallbacks(deps: FallbackDeps) {
     out.ActionSheetContentContainer = container || contentContainer();
     parts.push("content container " + (container ? "Discord's" : "Fushicho's View"));
     for (let i = 0; i < props.length; i++) {
-      if (out[props[i]] == null) {
-        built[key] = null;
-        return undefined;
-      }
+      if (out[props[i]] == null) return undefined;
     }
     built[key] = out;
     once("sheet", "vendetta: findByProps(" + props.join(", ") + ") found nothing in this Discord; plugins get the action sheet module with the old names (" + parts.join(", ") + ")");

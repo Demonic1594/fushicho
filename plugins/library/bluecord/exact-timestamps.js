@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "bluecord-exact-timestamps",
   name: "Exact timestamps",
   description: "Shows the exact date and time on every message.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "bluecord", plugin: "Exact Timestamps", by: ["Blue"] },
   settings: {
@@ -15,6 +15,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   },
   start(api) {
     const d = api.discord;
-    d.onRow((row, message) => { row.timestamp = d.formatDate(message.timestamp, api.settings.get("format")) || row.timestamp; });
+    // First: other plugins add to the time.
+    d.onRow((row, message) => { row.timestamp = d.formatDate(message.timestamp, api.settings.get("format")) || row.timestamp; }, true);
   },
 });

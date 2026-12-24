@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-startup-channel",
   name: "Startup channel",
   description: "/startupchannel makes Discord open in a channel you pick.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "StartupChannel", by: ["Nyako"], differs: "A slash command instead of a row in the channel's menu." },
   start(api) {
@@ -10,8 +10,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
     let started = false;
     d.on("CONNECTION_OPEN", () => {
       const id = api.storage.get("channel");
-      if (started || !id) return;
-      started = true;
+      const first = !started;
+      started = true; // also without a channel: one picked later is for the next start, not for the next connection
+      if (!first || !id) return;
       d.later(500, () => { if (d.channelId() !== id) d.openChannel(id); });
     });
     d.addCommand({

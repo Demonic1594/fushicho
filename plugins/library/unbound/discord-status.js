@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-discord-status",
   name: "Discord status",
   description: "Tells you when Discord itself has an outage.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Discord Status", by: ["adrian"] },
   settings: {
@@ -14,7 +14,10 @@ typeof fushicho === "object" && fushicho.plugins.register({
   start(api) {
     const d = api.discord;
     const EVERY = 5 * 60000;
-    const incidents = () => d.fetchJson("https://discordstatus.com/api/v2/summary.json").then((page) => (Array.isArray(page.incidents) ? page.incidents : []).filter((i) => i && typeof i.id === "string" && typeof i.name === "string"));
+    const incidents = () => d.fetchJson("https://discordstatus.com/api/v2/summary.json").then((page) => {
+      if (!page || !Array.isArray(page.incidents)) throw new Error("its answer can't be read");
+      return page.incidents.filter((i) => i && typeof i.id === "string" && typeof i.name === "string");
+    });
     function look() {
       incidents().then((now) => {
         const told = api.storage.get("told") || [];

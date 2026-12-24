@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "aliucord-whois",
   name: "Whois",
   description: "/whois looks up a user by mention or ID: when they signed up, their badges, and their roles here.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "aliucord", plugin: "Whois", by: ["catsoft"], differs: "Text instead of a card, and without permissions or mutual servers." },
   start(api) {
@@ -32,7 +32,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
             member && member.joinedAt ? "Joined: " + day(new Date(member.joinedAt).getTime()) : null,
             member && member.roles.length ? "Roles: " + member.roles.map((role) => (roles[role] ? roles[role].name : role)).join(", ") : null,
           ].filter(Boolean).join("\n") };
-        }, () => ({ local: "There is no user with the ID " + id + "." }));
+        }, (e) => ({ local: e && e.status === 404 ? "There is no user with the ID " + id + "." : "Discord couldn't be asked" + (e && e.status ? " (status " + e.status + ")" : "") + ". Try again later." }));
       },
     });
   },

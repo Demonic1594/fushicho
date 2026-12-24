@@ -12,11 +12,14 @@ const rows = {
   code: "function RowManager() {} RowManager.prototype.generate = function (row) { return row; }; module.exports = RowManager;",
 };
 
+// Discord 357.17 reads options.nonce without a look at whether there are options.
+const send = { id: 403, code: "module.exports = { sendMessage: function (channelId, message, wait, options) { return [message.content, wait, options, options.nonce]; }, receiveMessage: function () {} };" };
+
 function world({ image = MEMO, plugin = true, on = true } = {}) {
   const native = { ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, tweaks: { ...DEFAULT_NATIVE.config.tweaks, badValues: on } } };
   const w = createWorld({ native }).loadCore();
   if (plugin) w.fushicho.plugins.register({ id: "p", name: "P", start(api) { w.papi = api; } });
-  w.boot({ extraModules: [importTracker, fastImage(image), rows], mainExtra: "require(401); require(402);" });
+  w.boot({ extraModules: [importTracker, fastImage(image), rows, send], mainExtra: "require(401); require(402); require(403);" });
   const RowManager = w.run("__r(402)");
   const generate = (value) => new RowManager().generate(value);
   // Rows are made inside the world, as Discord's are: plain objects there have that world's Object.prototype.
@@ -111,4 +114,14 @@ test("badValues: an image component of another shape is reported missing", () =>
   w.tick(30005);
   assert.equal(tweak(w).state, "partial");
   assert.deepEqual([...tweak(w).missing], ["fastImage"]);
+});
+
+test("badValues: a message a plugin sends without options gets empty ones, so Discord sends it", () => {
+  const m = world().w.run("__r(403)");
+  assert.deepEqual(plain(m.sendMessage("1", { content: "a" })), ["a", null, {}, null]);
+  assert.deepEqual(plain(m.sendMessage("1", { content: "a" }, false, null)), ["a", false, {}, null]);
+  const own = { nonce: "5" };
+  assert.equal(m.sendMessage("1", { content: "a" }, undefined, own)[2], own, "options that are there stay as they are");
+  const alone = world({ plugin: false }).w.run("__r(403)");
+  assert.throws(() => alone.sendMessage("1", { content: "a" }), /nonce/, "Discord alone isn't touched");
 });

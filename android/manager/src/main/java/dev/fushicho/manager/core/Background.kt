@@ -14,6 +14,13 @@ object BackgroundRules {
     /** Back while a job runs moves the app to the background instead of closing it. */
     fun backMovesToBackground(busy: Boolean): Boolean = busy
 
+    /**
+     * The manager was swiped away from the recent apps. Android's install dialog is part of the
+     * same task and goes with it, without a result: a run that waits for that dialog has to end
+     * here, or the manager stays "working" for good. Patching goes on in the background.
+     */
+    fun swipingAwayEndsRun(busy: Boolean, installDialogOpen: Boolean): Boolean = busy && installDialogOpen
+
     fun shouldShowPlayProtectNote(dismissed: Boolean, shownThisProcess: Boolean): Boolean =
         !dismissed && !shownThisProcess
 

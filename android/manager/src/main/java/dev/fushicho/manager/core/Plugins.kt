@@ -143,16 +143,22 @@ object FushichoFolder {
         object Unknown : Where()
     }
 
+    /** Folders Android makes in an app's data folder, next to `files`. */
+    private val DATA_FOLDERS = setOf("shared_prefs", "databases", "cache", "code_cache")
+
     /**
-     * Where Fushicho's folder is relative to the picked folder, from the picked folder's own name
-     * and the names of its children.
+     * Where Fushicho's folder is relative to the picked folder, from the names of its children and
+     * the picked folder's own name. The children count first: Discord's data folder is shown under
+     * the app's label, and the user may have named the patched Discord "fushicho" or "plugins".
      */
     fun locate(pickedName: String?, children: Set<String>): Where = when {
-        pickedName == PLUGINS && CONFIG !in children -> Where.PickedPlugins
-        pickedName == HOME || (PLUGINS in children && (CONFIG in children || "logs" in children)) -> Where.Path(emptyList())
         HOME in children -> Where.Path(listOf(HOME))
         FILES in children -> Where.Path(listOf(FILES, HOME))
-        pickedName == FILES || "shared_prefs" in children || "databases" in children -> Where.NotCreated
+        PLUGINS in children && (CONFIG in children || "logs" in children) -> Where.Path(emptyList())
+        children.any { it in DATA_FOLDERS } -> Where.NotCreated
+        pickedName == PLUGINS && CONFIG !in children -> Where.PickedPlugins
+        pickedName == HOME -> Where.Path(emptyList())
+        pickedName == FILES -> Where.NotCreated
         else -> Where.Unknown
     }
 

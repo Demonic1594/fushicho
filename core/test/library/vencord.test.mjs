@@ -385,3 +385,207 @@ test("user-messages-pronouns: pronouns Discord has loaded, next to the time", as
   w.D.memberProfiles["1:200"] = { pronouns: "ey/em" };
   assert.equal(w.row(w.message({ author: "200" })).message.timestamp, "Today at 12:00 · ey/em");
 });
+
+// A forwarded message has no text or media of its own: they are in a snapshot of the original.
+const forward = (inside, more) => ({ content: "", messageSnapshots: [{ message: { content: "", attachments: [], embeds: [], ...inside } }], ...more });
+
+test("hide-media, reveal-all-spoilers, reverse-image-search and translate work on forwarded messages", async () => {
+  const picture = { url: "https://cdn.example/a.png", filename: "a.png", content_type: "image/png" };
+  const hide = await world("hide-media");
+  const m = hide.message(forward({ attachments: [picture], embeds: [{ image: {} }] }));
+  await hide.menu(m);
+  await hide.press("Hide media");
+  const inside = hide.row(m).message.messageSnapshots[0].message;
+  assert.equal(inside.attachments.length + inside.embeds.length, 0);
+
+  const reveal = await world("reveal-all-spoilers");
+  const s = reveal.message(forward({ content: "||a||", nodes: [{ type: "spoiler", content: [{ type: "text", content: "a" }] }] }));
+  await reveal.menu(s);
+  await reveal.press("Reveal spoilers");
+  assert.equal(JSON.stringify(reveal.row(s).message.messageSnapshots).includes("spoiler"), false);
+
+  const search = await world("reverse-image-search");
+  await search.menu(search.message(forward({ attachments: [picture] })));
+  await search.press("Search image");
+  assert.match(search.T.opened.at(-1), /a\.png$/);
+
+  const bodies = [];
+  const t = await world("translate", {}, { fetch: (url, o) => { bodies.push(o.body); return answers({ "translate.googleapis.com": GOOGLE })(url, o); } });
+  const f = t.message(forward({ content: "Hallo Welt" }));
+  await t.menu(f);
+  await t.press("Translate");
+  assert.deepEqual(bodies, ["q=Hallo%20Welt"]);
+  assert.match(t.rowText(f), /Hello world/);
+});
+
+test("unsuppress-embeds and view-raw work on forwarded messages", async () => {
+  const w = await world("unsuppress-embeds");
+  await w.menu(w.message(forward({ embeds: [{}] }, { author: "100" })));
+  await w.press("Suppress embeds");
+  assert.deepEqual(plain(w.D.calls.find((c) => c[0] === "http.patch")[1].body), { flags: 4 });
+  const raw = await world("view-raw");
+  await raw.menu(raw.message(forward({ content: "**hi**" })));
+  await raw.press("View raw text");
+  assert.equal(raw.alerts().at(-1).message, "**hi**");
+});
+
+test("view-raw: your own copied data has no fields that are about your account only", async () => {
+  const w = await world("view-raw");
+  const m = w.message({ author: { id: "100", username: "me", storeCountry: "XX", personalConnectionId: "p1" } });
+  await w.menu(m);
+  await w.press("Copy raw data");
+  assert.doesNotMatch(w.D.copied, /storeCountry|personalConnectionId/);
+});
+
+test("reveal-all-spoilers: two bars that cover nothing are no spoiler", async () => {
+  const w = await world("reveal-all-spoilers");
+  assert.deepEqual(Object.keys(await w.menu(w.message({ content: "if (a || b) c();" }))), []);
+});
+
+test("message-logger: a message that is edited all the time doesn't fill the screen or the memory", async () => {
+  const w = await world("message-logger");
+  const m = w.message({ content: "tick 0" });
+  for (let i = 1; i <= 200; i++) {
+    await w.dispatch({ type: "MESSAGE_UPDATE", message: { id: "500", channel_id: "10", content: "tick " + i, edited_timestamp: "2024-03-05T15:00:00Z" } });
+    m.content = "tick " + i;
+  }
+  const lines = w.row(m).message.content.map(textOf);
+  assert.ok(lines.length <= 30, lines.length + " lines");
+  assert.equal(lines.at(-2), "tick 199 (edited)", "the latest ones stay");
+});
+
+test("message-latency: bots are left out, and a row without a time gets no \"undefined\"", async () => {
+  const id = (ms) => String(BigInt(ms - 1420070400000) << 22n);
+  const w = await world("message-latency");
+  const late = (m) => w.row(w.message({ id: id(1.7e12 + 5000), nonce: id(1.7e12), ...m })).message.timestamp;
+  assert.equal(late({ author: "300" }), "Today at 12:00", "a bot's nonce is no sending time");
+  assert.equal(late({ noTime: true }), "sent 5 s late");
+});
+
+test("user-messages-pronouns: a row without a time stays without; line breaks in pronouns are left out", async () => {
+  const w = await world("user-messages-pronouns", {}, { setup: `__test.discord.profiles = { 200: { pronouns: " they\\nthem " } };` });
+  assert.equal(w.row(w.message({ noTime: true })).message.timestamp, undefined);
+  assert.equal(w.row(w.message({})).message.timestamp, "Today at 12:00 · they them");
+});
+
+test("show-me-your-name keeps the time that reply-timestamp puts after a name", async () => {
+  const w = await world("reply-timestamp", {}, { also: { "vencord-show-me-your-name": { inReplies: true, mode: "user" } } });
+  w.message({ id: "175928847299117063" });
+  const name = () => w.row(w.message({ id: "601", messageReference: { message_id: "175928847299117063", channel_id: "10" } })).message.referencedMessage.message.username;
+  assert.match(name(), /^ada · .*2016/);
+  w.fushicho.plugins.stop("vencord-reply-timestamp");
+  w.fushicho.plugins.start("vencord-reply-timestamp");
+  assert.match(name(), /^ada · .*2016/);
+});
+
+test("relationship-notifier: every account has its own friends and servers", async () => {
+  const w = await world("relationship-notifier");
+  const { friends, guilds } = w.D;
+  const use = async (me) => {
+    w.D.me = me;
+    w.D.friends = me === "100" ? friends : {};
+    w.D.guilds = me === "100" ? guilds : {};
+    await w.dispatch({ type: "LOGOUT", isSwitchingAccount: true });
+    await w.dispatch({ type: "CONNECTION_OPEN" });
+    await w.pass(6000);
+  };
+  await use("100");
+  await use("300");
+  await use("100");
+  assert.deepEqual(plain(w.alerts()).map((a) => a.message), []);
+  await use("300");
+  delete friends["200"];
+  await use("100");
+  assert.equal(w.alerts().length, 1);
+  assert.match(w.alerts()[0].message, /Ada/);
+});
+
+test("relationship-notifier: groups that went while Discord was closed", async () => {
+  const seen = { friends: {}, guilds: {}, groups: { 30: "Friends", 31: "Old group" } };
+  const w = await world("relationship-notifier", { seen });
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  assert.equal(w.alerts().length, 1);
+  assert.match(w.alerts()[0].message, /Old group/);
+  assert.doesNotMatch(w.alerts()[0].message, /Friends/);
+  const off = await world("relationship-notifier", { seen, groups: false });
+  await off.dispatch({ type: "CONNECTION_OPEN" });
+  await off.pass(6000);
+  assert.equal(off.alerts().length, 0);
+});
+
+test("relationship-notifier: a server you only looked at isn't one you are removed from", async () => {
+  const w = await world("relationship-notifier");
+  w.D.guilds["5"] = { id: "5", name: "Only looked" };
+  await w.dispatch({ type: "GUILD_CREATE", guild: { id: "5" } });
+  await w.pass(6000);
+  await w.dispatch({ type: "GUILD_DELETE", guild: { id: "5" } });
+  delete w.D.guilds["5"];
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  assert.deepEqual(plain(w.alerts()).map((a) => a.title), []);
+});
+
+test("relationship-notifier: a removal is remembered at once, so closing Discord right after it changes nothing", async () => {
+  const w = await world("relationship-notifier");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  await w.find("getAPIBaseURL").del({ url: "/users/@me/relationships/200" });
+  await w.dispatch({ type: "RELATIONSHIP_REMOVE", relationship: { type: 1, id: "200" } });
+  w.D.friends = {};
+  await w.pass(2000);
+  const next = await world("relationship-notifier", w.savedConfig().plugins.settings["vencord-relationship-notifier"], { setup: "__test.discord.friends = {};" });
+  await next.dispatch({ type: "CONNECTION_OPEN" });
+  await next.pass(6000);
+  assert.deepEqual(plain(next.alerts()), []);
+});
+
+test("relationship-notifier: a server that is down for a while isn't forgotten", async () => {
+  const w = await world("relationship-notifier");
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  w.D.unavailable = { 1: true };
+  await w.dispatch({ type: "GUILD_DELETE", guild: { id: "1", unavailable: true } });
+  w.D.guilds = {};
+  await w.pass(6000);
+  assert.deepEqual(plain(w.savedConfig().plugins.settings["vencord-relationship-notifier"]["seen:100"].guilds), { 1: "Home" });
+});
+
+test("relationship-notifier: what version 1.0.0 remembered is taken over once", async () => {
+  const seen = { friends: { 200: "Ada", 999: "Old friend" }, guilds: { 1: "Home" } };
+  const w = await world("relationship-notifier", { seen });
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.pass(6000);
+  assert.match(w.alerts()[0].message, /Old friend/);
+  const kept = w.savedConfig().plugins.settings["vencord-relationship-notifier"];
+  assert.equal(kept.seen, undefined);
+  assert.deepEqual(Object.keys(kept["seen:100"].friends), ["200"]);
+});
+
+test("new-guild-settings: also a server that had to let you in first", async () => {
+  const w = await world("new-guild-settings");
+  const answer = (user_id, status) => w.dispatch({ type: "GUILD_JOIN_REQUEST_UPDATE", guildId: "1", status, request: { user_id } });
+  await answer("100", "SUBMITTED");
+  await answer("200", "APPROVED");
+  assert.equal(calls(w, "updateGuildNotificationSettings").length, 0);
+  await answer("100", "APPROVED");
+  assert.equal(calls(w, "updateGuildNotificationSettings").length, 1);
+});
+
+test("blur-nsfw: a picture you revealed stays revealed, whichever plugin started first", async () => {
+  const w = await world("blur-nsfw", {}, { also: { "vencord-reveal-all-spoilers": {} } });
+  w.fushicho.plugins.stop("vencord-blur-nsfw");
+  w.fushicho.plugins.start("vencord-blur-nsfw");
+  const m = w.message({ channel_id: "11", content: "||a||", attachments: [{ url: "a.png" }] });
+  assert.equal(w.row(m).message.attachments[0].isSpoiler, true);
+  await w.menu(m);
+  await w.press("Reveal spoilers");
+  assert.equal(w.row(m).message.attachments[0].isSpoiler, false);
+});
+
+test("translate: \"@silent\" isn't text to translate, or the message would notify people", async () => {
+  const bodies = [];
+  const w = await world("translate", { mine: true, sendTo: "de" }, { fetch: (url, o) => { bodies.push(o.body); return answers({ "tl=de": [[["Hallo", "Hello"]], null, "en"] })(url); } });
+  assert.equal(await w.send("@silent Hello"), "@silent Hallo");
+  assert.deepEqual(bodies, ["q=Hello"]);
+});

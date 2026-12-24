@@ -146,13 +146,24 @@ export function createUi(deps: UiDeps) {
     const keys = Object.keys(types);
     return keys.length ? types[keys[0]] : undefined;
   }
+  // What plugins get for a registered asset: a copy with its id, which the
+  // family's assets carry and Discord's don't; the same copy each time.
+  const withIds = new WeakMap<object, any>();
   function getAssetByID(id: number): any {
     const r = registry();
+    let a: any;
     try {
-      return r && typeof r.getAssetByID === "function" ? r.getAssetByID(id) : undefined;
+      a = r && typeof r.getAssetByID === "function" ? r.getAssetByID(id) : undefined;
     } catch (_) {
-      return undefined;
+      a = undefined;
     }
+    if (a == null || typeof a !== "object") return a;
+    let copy = withIds.get(a);
+    if (!copy) {
+      copy = Object.assign({}, a, { id: id });
+      withIds.set(a, copy);
+    }
+    return copy;
   }
   function getAssetByName(name: string): any {
     const id = getAssetIDByName(name);

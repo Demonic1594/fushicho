@@ -160,7 +160,8 @@ find nothing, and `waitFor` doesn't call back, until modules appear.
 Each returns `unpatch()`. Patches made through `api` are removed on stop, so
 you rarely need it. Several plugins can patch the same function; removing one
 patch leaves the others in place, and the original is put back when the last
-one goes. A hook that throws is logged and skipped; it does not break Discord.
+one goes. A hook that throws is logged and skipped; it does not break Discord. The same failure
+again is only logged at its 10th, 100th, 1000th… time.
 
 ### `api.discord` — Discord's common parts
 
@@ -182,7 +183,7 @@ start: function (api) {
 
 | Member | Description |
 |---|---|
-| `onSend(fn(message, channelId, options))` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. |
+| `onSend(fn(message, channelId, options))` | Before a message is sent. Change `message.content`, or return `false` (not sent; the text goes back into the input as the user typed it), a list of texts (sent instead, in order), `"taken"` (you deal with it), or a promise of one of these. If `fn` fails, the message goes out as it was. |
 | `onEdit(fn(message, channelId, messageId))` | Before an edit is sent; change `message.content`. |
 | `onReply(fn(reply))` | Before the reply bar opens; `false` keeps it closed. |
 | `onUpload(fn(upload))` | Before a file is uploaded; change for example `upload.filename`. |
@@ -191,12 +192,13 @@ start: function (api) {
 
 | Member | Description |
 |---|---|
-| `onRow(fn(rowMessage, message, row, data))` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. |
+| `onRow(fn(rowMessage, message, row, data), first?)` | After Discord built a message's row. Change `rowMessage`; it is what gets drawn. Runs for every message that scrolls by, so keep it quick. Pass `true` as `first` if you replace a part that other plugins add to, such as the time: your function then runs before theirs. |
 | `beforeRow(fn(data))` | Before it does. |
 | `addTag(rowMessage, text, background?, color?)`, `addText(rowMessage, text, first?)`, `colorName(rowMessage, "#rrggbb")` | A label next to the name, text after (or before) the message, the name's colour. |
+| `addLabel(rowMessage, word)`, `addSmallText(rowMessage, text)` | A word at the end of the message, small and muted in brackets like Discord's "(edited)" (give it without the brackets: the phone draws them), and small muted lines above the message. |
 | `highlight(row, background, gutter)` | Colours the whole row; takes `row`, not `rowMessage`. |
 | `spoilerMedia(rowMessage)`, `revealSpoilers(rowMessage)` | Covers pictures and files; uncovers all spoilers. |
-| `redraw(channelId, messageId, changes?)` | Draws a message again, with changes only this phone sees. |
+| `redraw(channelId, messageId, changes?)` | Draws a message again, at once if it is on screen. Call it when what your `onRow` does to a message changes. `changes` are put into Discord's stored message, only on this phone, so they use the names of a stored message (`d.message(...)`: `content`, `editedTimestamp`). Rows are drawn again by themselves when a plugin that changes rows starts, stops or gets another setting. |
 | `dropMessages(test(message))` | Messages Discord shouldn't show: `true` drops one. |
 
 **Menu, commands, events**
@@ -528,8 +530,9 @@ page and Discord keeps running.
    as a plain IP address and the web hosts the code names (up to 8 of each; an
    address says when it is the phone itself or a local network), Android native
    modules (`NativeModules`,
-   `TurboModuleRegistry`, the file manager module) and code built at run time
-   (`eval`, `new Function`). The code is never run for this, so hidden or
+   `TurboModuleRegistry`, the file manager module), code built at run time
+   (`eval`, `new Function`) and Fushicho itself (`fushicho`, whose calls can add
+   plugins without asking). The code is never run for this, so hidden or
    obfuscated code doesn't show: the list says what was found, never that a
    plugin is safe. Nothing is installed yet.
 4. Tap **Install**, then **Reload Discord**. Discord's JavaScript runs again
@@ -561,7 +564,8 @@ installed version, with **Check for update**, **Update** and **Uninstall**.
 - **Fushicho never updates a plugin by itself.** Check for update downloads the
   plugin again and compares it with what is installed; it changes nothing.
   When the code changed, an **Update to …** row shows the old and new version
-  and size. Only a tap on it (and on the confirmation) writes the new code, and
+  and size. Only a tap on it (and on the confirmation, which lists what the new
+  code uses) writes the new code, and
   it runs after a reload. What is written is the code that check downloaded;
   if a later check found different code, the update you looked at is refused.
 - **Check all for updates**, on the Plugins page, does that check for every
@@ -608,7 +612,7 @@ row) and in `logs/loader.log`.
   "Turned off: …" with the reason and the last error when **3 of its patches**
   have been undone this way, when **3 or more different patches** fail **5
   times or more within 60 seconds** between them, or when its timers, Flux
-  handlers and commands fail **5 times within 60 seconds**. Turn it on to try
+  handlers, commands and alert buttons fail **5 times within 60 seconds**. Turn it on to try
   again. Failures spread out over a longer time only count.
 - **Starting.** If the plugin's code throws at its top level, or `onLoad`
   throws or its promise rejects, the start fails: `onUnload` is called,
@@ -659,11 +663,11 @@ Vendetta's, written for Fushicho:
 | `metro`: `find`, `findAll`, `findByProps`, `findByName`, `findByDisplayName`, `findByTypeName`, `findByStoreName`, their `All` and `Lazy` forms, `filters`, `modules` | Works. While a Vendetta plugin is starting or running (and the switch above is on), finders run modules that haven't run yet, skip a module that throws (and never try it again), return the first match by module id and look in a default export first. `findByStoreName` (and `filters.byStoreName`) takes only a Flux store: `getName()` must give the name and the module must have the `_dispatchToken` Discord's stores have, so another module with a `getName()` isn't picked. If no store has the name, `findByStoreName` uses a module whose `getName()` gives it and logs that once. Results are cached per Discord version, JavaScript bundle (so an over-the-air update of Discord's JavaScript starts the cache anew) and module count in `vendetta/metro-cache.json`, so later starts initialise only the modules a plugin needs; `find` with your own function can't be cached and always searches, so prefer `findByProps` and the other named finders. `loader.log` says per start how many finds came from the cache and how long they took. At other times, and never for Fushicho's own plugins and tweaks, they only look at modules Discord has started. |
 | `metro.common`: `React`, `ReactNative`, `FluxDispatcher`, `Flux`, `constants`, `channels`, `i18n`, `url`, `toasts`, `stylesheet`, `clipboard`, `assets`, `invites`, `commands`, `navigation`, `navigationStack`, `NavigationNative`, `moment`, `chroma`, `lodash`, `util` | Looked up by shape when first used. `i18n` and `url` have small stand-ins when Discord's module isn't found: without Discord's link handler, `url.openDeeplink`/`openURL` open Discord message and channel links (`discord.com/channels/…`, also `discordapp.com`, `ptb.` and `canary.`) inside Discord and only other links in the browser. `constants.Fonts` fills in a missing font name like the text styles below. |
 | `patcher`: `before`, `after`, `instead` | Works, with Vendetta's argument order (`name, object, callback, oneTime`). Undone when the plugin stops. A patch added while the patched function runs takes part from its next call; one removed while it runs is not called again in that call. A patch on a short-lived object (not one of Discord's modules) doesn't keep that object in memory. A callback that throws falls back to Discord's own behaviour (see When a Vendetta plugin fails). |
-| `storage`: `createProxy`, `useProxy`, `createStorage`, `wrapSync`, `awaitSyncWrapper`, `createMMKVBackend`, `createFileBackend`, `purgeStorage` | Works. Backends are JSON files under `vendetta/`. A change is saved once changes stop for a moment, and at once when Discord goes to the background. If a file can't be read, the storage starts empty and is not saved, so the file isn't overwritten; the log says so, and turning the plugin off and on reads it again. |
-| `plugin`: `id` (the source URL), `manifest`, `storage` | Works. `storage` is saved in `vendetta/storage/<name>.json`. `manifest.hash` (also in `plugins.plugins`) is the manifest's own, or the SHA-256 of the installed code when the manifest has none, so a plugin's "Build: …" line or update check works. |
+| `storage`: `createProxy`, `useProxy`, `createStorage`, `wrapSync`, `awaitSyncWrapper`, `createMMKVBackend`, `createFileBackend`, `purgeStorage` | Works. Backends are JSON files under `vendetta/`. A change is saved once changes stop for a moment, and at once when Discord goes to the background (also in a storage a plugin made itself). A save that failed is tried again then, and with the next change. `createMMKVBackend` with a plugin's id (its URL, ending in `/`) reads and writes that plugin's own storage, as in Vendetta, so sync plugins can copy settings. If a file can't be read, the storage starts empty and is not saved, so the file isn't overwritten; the log says so, and turning the plugin off and on reads it again. |
+| `plugin`: `id` (the source URL), `manifest`, `storage` | Works. `storage` is saved in `vendetta/storage/<name>.json`. `manifest.hash` (also in `plugins.plugins`) is the manifest's own, or the SHA-256 of the installed code when the manifest has none, so a plugin's "Build: …" line or update check works. It is the plugin's own copy: one that changes its name there keeps its installed name in Fushicho. |
 | Text styles: a module found with `TextStyleSheet` | A variant this Discord dropped (for example `text-xs/semibold`) gives the closest one of the same size, or a plain style of that size, so a plugin that reads it when it loads still starts. The log says once which variants Discord has and which one was used. |
 | `ui`: `components` (`Forms`, `General`, `Search`, `ErrorBoundary`, `Codeblock`, `Alert`, `Button`, `HelpMessage`, `SafeAreaView`, `Summary`, and Discord's newer parts by name: `TableRow`, `TableRowGroup`, `Stack`, `TextInput`, `ActionSheet`, `AlertModal` and others) | Works. `Forms` is Discord's when it has one; any form part it lacks (`FormCardSection`, `FormCTAButton`, `FormSelect`, `FormSliderRow`, `FormSwitchRow` and the rest) is drawn by Fushicho. Without Discord's `Forms`, Fushicho's rows also have `FormRow.Icon`, `FormRow.Arrow`, `FormRow.Radio`, `FormRow.Checkbox` and `FormRow.TrailingText`. `Button` keeps `Sizes`, `Colors` and `Looks`. |
-| `ui.assets`: `getAssetIDByName`, `getAssetByName`, `getAssetByID`, `find`, `all` | Works. An icon whose asset module Discord hasn't loaded yet is still found: Fushicho loads Discord's asset modules (only those) one by one until the name shows up, and remembers in `vendetta/metro-cache.json` which module it was, so later starts load just that one. A name that doesn't exist in this Discord is remembered too and gives `undefined` without a search; `loader.log` lists those names in one line per start. Like the finders, this loading happens only while a Vendetta plugin runs and the switch above is on. |
+| `ui.assets`: `getAssetIDByName`, `getAssetByName`, `getAssetByID`, `find`, `all` | Works; an asset has its `id`. An icon whose asset module Discord hasn't loaded yet is still found: Fushicho loads Discord's asset modules (only those) one by one until the name shows up, and remembers in `vendetta/metro-cache.json` which module it was, so later starts load just that one. A name that doesn't exist in this Discord is remembered too and gives `undefined` without a search; `loader.log` lists those names in one line per start. Like the finders, this loading happens only while a Vendetta plugin runs and the switch above is on. |
 | `ui.toasts.showToast`, `metro.common.toasts` | Works with both the old `open({ content, source })` form and Discord's newer `open(key, { text, icon })` form, whichever the plugin uses; falls back to an Android toast. |
 | `ui.alerts`: `showConfirmationAlert`, `showCustomAlert`, `showInputAlert` | Works on Discord's current alerts (`openAlert` with `AlertModal`) and on the older alert module; without either, a confirmation uses React Native's alert. A confirmation's `children` (an element some plugins pass, such as a message preview) shows under the text, as `extraContent` on Discord's current alerts; React Native's alert shows text only, and the log says once that the rest was left out. `showInputAlert` shows a text field; a rejected `onConfirm` keeps the alert open with the error. |
 | `ui.semanticColors`, `ui.rawColors` | Discord's colours. A colour name Discord renamed (for example `TEXT_NORMAL`, `HEADER_PRIMARY`, `BACKGROUND_PRIMARY`) gives the closest current one; the log says which. |
@@ -703,7 +707,8 @@ plugin's own call stack; Discord keeps running.
   without a user name, query, `#`, backslash or encoded `.`/`/` in the path,
   and a redirect away from `https://` is refused. The manifest is limited to
   64 KiB and the code to 2 MiB (a download that announces a bigger size is
-  refused before it is read).
+  refused before it is read), and a download that takes over a minute is given
+  up.
 - When the manifest has a `hash`, the downloaded code must match it.
   Fushicho also compiles the code, without running it, inside the function it
   is wrapped in, so code that would break out of that function (and run when

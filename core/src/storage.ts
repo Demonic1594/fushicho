@@ -24,7 +24,12 @@ function checkKey(key: unknown): asserts key is string {
   if (typeof key !== "string" || !key) throw new TypeError("storage key must be a non-empty string");
 }
 
-export function createStorage(config: ConfigStore, namespace: string): Storage {
+/** @param onChange called after each change made through this object. */
+export function createStorage(config: ConfigStore, namespace: string, onChange?: () => void): Storage {
+  function changed(): void {
+    config.save();
+    if (onChange) onChange();
+  }
   /** This namespace's bag, if it exists (never an inherited property). */
   function existingBag(): Record<string, unknown> | undefined {
     const all = config.data.plugins.settings;
@@ -35,7 +40,7 @@ export function createStorage(config: ConfigStore, namespace: string): Storage {
     const bag = existingBag();
     if (!bag || !hasOwn(bag, key)) return;
     delete bag[key];
-    config.save();
+    changed();
   }
   return {
     get: function (key) {
@@ -53,8 +58,10 @@ export function createStorage(config: ConfigStore, namespace: string): Storage {
       }
       const copy = jsonClone(value, "value for storage key \"" + key + "\"");
       const bag = config.settingsFor(namespace);
+      // The same text, number or switch again: nothing to write.
+      if (hasOwn(bag, key) && bag[key] === copy) return;
       setOwn(bag, key, copy);
-      config.save();
+      changed();
     },
     remove: remove,
     keys: function () {

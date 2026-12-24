@@ -56,6 +56,8 @@ function part(key: string, does: string, methods?: string[], hint?: string, at?:
 export const PARTS: Part[] = [
   part("props:sendMessage,receiveMessage", "Sending, editing and deleting messages", ["editMessage", "deleteMessage", "sendBotMessage", "jumpToMessage"]),
   part("name:RowManager", "How messages look", ["generate"], "Open a channel once.", "prototype"),
+  part("name:ChatManager", "Changing messages that are on screen", ["determineChangeType", "createChangeset"], "Open a channel once.", "prototype"),
+  part("props:getOrCreate,commit", "Drawing one message on screen again", undefined, "Open a channel once."),
   part("props:_interceptors,dispatch,subscribe", "Discord's events", ["unsubscribe"]),
   part("props:createPendingReply", "Replying", undefined, "Reply to a message once."),
   part("props:CloudUpload", "Uploading files", ["upload"], "Send a picture once.", "CloudUpload.prototype"),

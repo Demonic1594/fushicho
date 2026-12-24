@@ -129,6 +129,19 @@ class PluginsAndConfigTest {
         assertEquals(FushichoFolder.Where.Unknown, FushichoFolder.locate("Download", setOf("a.pdf")))
     }
 
+    /** The provider shows Discord's data folder under the app's label, which the user chooses (Patch options › App name). */
+    @Test
+    fun anAppNamedLikeAFolderIsStillDiscordsDataFolder() {
+        val data = setOf("files", "cache", "shared_prefs", "databases")
+        val inData = FushichoFolder.Where.Path(listOf("files", "fushicho"))
+        assertEquals(inData, FushichoFolder.locate("fushicho", data))
+        assertEquals(inData, FushichoFolder.locate("plugins", data))
+        assertEquals(inData, FushichoFolder.locate("files", data))
+        // Installed but never opened: there is no files folder yet.
+        assertEquals(FushichoFolder.Where.NotCreated, FushichoFolder.locate("fushicho", setOf("cache", "code_cache")))
+        assertEquals(FushichoFolder.Where.NotCreated, FushichoFolder.locate("plugins", setOf("cache", "code_cache")))
+    }
+
     @Test
     fun providerAuthorities() {
         assertEquals("com.discord.lspatch.documents", FushichoFolder.authorityFor("com.discord"))

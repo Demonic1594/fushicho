@@ -108,9 +108,11 @@ is_zip() {
     [[ -f "$1" ]] && [[ "$(head -c 4 -- "$1" | od -An -tx1 | tr -d ' \n')" == "504b0304" ]]
 }
 
-# zip_has FILE ENTRY -> 0 if the zip contains ENTRY (needs unzip).
+# zip_has FILE ENTRY -> 0 if the zip contains ENTRY (needs unzip). grep reads the whole list (no
+# -q): stopping at the first match would kill unzip with SIGPIPE on a long list such as Discord's,
+# and with "pipefail" that reads as "not there".
 zip_has() {
-    unzip -Z1 -- "$1" 2>/dev/null | grep -qxF -- "$2"
+    unzip -Z1 -- "$1" 2>/dev/null | grep -xF -- "$2" >/dev/null
 }
 
 # split_name NAME -> the name LSPatch needs for a split (it recognises splits by "split_").
@@ -147,7 +149,7 @@ stage_inputs() {
     local dest="$1"; shift
     local base f name
     base="$(pick_base "$@")" || return 1
-    mkdir -p -- "$dest"
+    mkdir -p -- "$dest" || return 1
     local -A used=()
     for f in "$base" "$@"; do
         if [[ "$f" == "$base" ]]; then
@@ -161,9 +163,10 @@ stage_inputs() {
         used[$name]=1
         is_zip "$f" || { say "$(basename -- "$f") is not an APK file"; return 1; }
         if command -v unzip >/dev/null 2>&1 && zip_has "$f" assets/lspatch/origin.apk; then
-            unzip -p -- "$f" assets/lspatch/origin.apk > "$dest/$name"
+            unzip -p -- "$f" assets/lspatch/origin.apk > "$dest/$name" \
+                || { say "could not unpack the original APK inside $(basename -- "$f") (damaged file or full disk)"; return 1; }
         else
-            cp -- "$f" "$dest/$name"
+            cp -- "$f" "$dest/$name" || { say "could not copy $(basename -- "$f")"; return 1; }
         fi
         printf '%s\n' "$dest/$name"
     done
@@ -198,10 +201,15 @@ ensure_keystore() {
     local ks="$1"
     if [[ -f "$ks" && -f "$ks.password" ]]; then return 0; fi
     [[ ! -e "$ks" ]] || die "$ks exists but $ks.password is missing; move it away or pass -k"
+    # A new key would overwrite the password of the missing one, which then couldn't be opened if it turns up.
+    [[ ! -s "$ks.password" ]] || die "$ks.password exists but the keystore $ks is missing. Put the keystore back; if" \
+        "you have no copy of it, delete $ks.password to start over with a new key"
     command -v keytool >/dev/null 2>&1 || die "keytool not found (it comes with the Java JDK)"
     (
         umask 077
         mkdir -p -- "$(dirname -- "$ks")" || exit 1
+        # Interrupted (Ctrl-C) half-way: leave neither file, so that the next run can start again.
+        trap 'rm -f -- "$ks" "$ks.password"; exit 1' INT TERM HUP
         pw="$(head -c 18 /dev/urandom | base64 | tr -d '/+=\n')"
         printf '%s' "$pw" > "$ks.password" || exit 1
         # keytool also takes the password as an argument (briefly visible in `ps`), see below.
@@ -213,6 +221,15 @@ ensure_keystore() {
     say "Created signing key $ks (keep it: updates must be signed with the same key)"
 }
 
+# check_phone -> 0 if adb reaches one phone; otherwise prints adb's reason (none, several, not allowed yet).
+check_phone() {
+    local state
+    if state="$(adb get-state 2>&1)" && [[ "${state%$'\r'}" == *device ]]; then return 0; fi
+    say "adb can't reach the phone: ${state:-no answer}"
+    say "Connect one phone with USB debugging on, unlock it and allow this computer (see: adb devices)."
+    return 1
+}
+
 # ---------------------------------------------------------------- main
 
 main() {
@@ -222,12 +239,16 @@ main() {
     local inputs=()
     while (( $# )); do
         case "$1" in
-            -l|--loader) loader="${2:-}"; shift 2 ;;
-            -o|--out) out="${2:-}"; shift 2 ;;
+            -l|--loader|-o|--out|-p|--package|-k|--keystore)
+                [[ -n "${2:-}" ]] || { usage >&2; die "$1 needs a value"; } ;;
+        esac
+        case "$1" in
+            -l|--loader) loader="$2"; shift 2 ;;
+            -o|--out) out="$2"; shift 2 ;;
             -d|--from-device) from_device=1; shift ;;
-            -p|--package) pkg="${2:-}"; shift 2 ;;
+            -p|--package) pkg="$2"; shift 2 ;;
             -i|--install) install=1; shift ;;
-            -k|--keystore) keystore="${2:-}"; shift 2 ;;
+            -k|--keystore) keystore="$2"; shift 2 ;;
             --no-sigbypass) sigbypass=0; shift ;;
             --files-access) files_access=1; shift ;;
             -h|--help) usage; exit 0 ;;
@@ -253,10 +274,11 @@ main() {
 
     if (( from_device )); then
         command -v adb >/dev/null 2>&1 || die "adb not found (Android platform-tools)"
+        check_phone || die "no phone to copy Discord from"
         if [[ -z "$pkg" ]]; then
             local p
             for p in "${DISCORD_PACKAGES[@]}"; do
-                if adb shell pm path "$p" 2>/dev/null | grep -q '^package:'; then pkg="$p"; break; fi
+                if adb shell pm path "$p" 2>/dev/null | grep '^package:' >/dev/null; then pkg="$p"; break; fi
             done
             [[ -n "$pkg" ]] || die "Discord is not installed on the connected phone"
         fi

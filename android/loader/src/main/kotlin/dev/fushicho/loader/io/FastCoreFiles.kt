@@ -23,12 +23,17 @@ class FastCoreFiles(home: File, private val apk: File?) {
     var result: TweakResult = TweakResult()
         private set
 
-    /** The bytecode file to run instead of the plain core in a Discord that runs [version], or null for the plain core. */
+    /**
+     * The bytecode file to run instead of the plain core in a Discord that runs [version], or null for the plain core.
+     *
+     * @param canConfirm whether the core can call the loader (the bridge is there). If it can't, a
+     *   try could never be crossed out and a good start would count as a failed one.
+     */
     @Synchronized
-    fun choose(version: Int?): String? {
+    fun choose(version: Int?, canConfirm: Boolean = true): String? {
         trying = null
         val why = try {
-            prepare(version)
+            if (canConfirm) prepare(version) else "the loader can't hear from the core in this Discord; the plain core is used"
         } catch (t: Throwable) {
             Logger.w("The precompiled core could not be prepared", t)
             "it could not be prepared (${t.javaClass.simpleName}); the plain core is used"
@@ -60,6 +65,15 @@ class FastCoreFiles(home: File, private val apk: File?) {
         val t = trying ?: return
         trying = null
         writeNote(FastCorePlan.Record(t.id, 0, false))
+    }
+
+    /**
+     * The plain core runs in this process now (safe mode after a reload, for example): its calls
+     * say nothing about an earlier try, which stays written down as not finished.
+     */
+    @Synchronized
+    fun notUsed() {
+        trying = null
     }
 
     /** Switched off: what was remembered is dropped, so switching it on tries again. */

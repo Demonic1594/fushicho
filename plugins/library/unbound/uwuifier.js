@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-uwuifier",
   name: "Uwuifier",
   description: "Turns what you send into uwu speak: with /uwu, or all of it.",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Uwuifier", by: ["adrian"], differs: "Switched on in the settings instead of with a button by the message box." },
   settings: {
@@ -15,8 +15,9 @@ typeof fushicho === "object" && fushicho.plugins.register({
   start(api) {
     const d = api.discord;
     const FACES = ["uwu", "owo", ">w<", "^w^", ":3", "nya~"];
+    const LIMIT = 2000; // a message that fits isn't made too long to send
     // Links, mentions, custom emoji and :names: stay as they are.
-    const KEEP = /(https?:\/\/\S+|<[^<>\s]{1,100}>|:\w{2,32}:)/;
+    const KEEP = /(https?:\/\/\S+|@(?:everyone|here)\b|<[^<>\s]{1,100}>|:\w{2,32}:)/;
     const like = (from, to) => (from.charAt(0) !== from.charAt(0).toLowerCase() ? to.charAt(0).toUpperCase() + to.slice(1) : to);
     function speak(text) {
       let out = text.replace(/\blov(e|es|ed|er|ing)\b/gi, (w, end) => like(w, "wuv" + (end === "e" ? "" : end === "es" ? "s" : end)))
@@ -31,6 +32,10 @@ typeof fushicho === "object" && fushicho.plugins.register({
       options: [{ name: "message", description: "Your message", required: true }],
       run: (args) => uwu(String(args.message)),
     });
-    d.onSend((message) => { if (api.settings.get("on")) message.content = uwu(message.content); });
+    d.onSend((message) => {
+      if (!api.settings.get("on")) return;
+      const next = uwu(message.content);
+      if (next.length <= LIMIT || message.content.length > LIMIT) message.content = next;
+    });
   },
 });

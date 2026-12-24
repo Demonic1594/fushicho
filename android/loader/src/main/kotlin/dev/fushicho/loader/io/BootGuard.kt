@@ -7,9 +7,10 @@ import java.io.File
 /**
  * File-backed crash-loop counter (`home/boot-count`), see [SafeModePolicy].
  *
- * Next to it, `home/boot-start` names the process that made the last count (`<pid> <ms>`). The
- * first time a later process reads the count, it asks [exits] how that process ended; one that
- * didn't crash is taken off the count (Android 11+, [SafeModePolicy.settle]).
+ * Next to it, `home/boot-start` names the process that made the last count (`<pid> <ms>`, and
+ * ` x<n>` when it made n of them: a reload before `boot.ok` counts too). The first time a later
+ * process reads the count, it asks [exits] how that process ended; if it didn't crash, its counts
+ * are taken off (Android 11+, [SafeModePolicy.settle]).
  */
 class BootGuard(
     val counterFile: File,
@@ -19,6 +20,9 @@ class BootGuard(
 
     /** Whether this process has settled the last counted start of an earlier process. */
     private var settled = false
+
+    /** Counts this process made since the last `boot.ok`. */
+    private var own = 0
 
     @Volatile
     var lastDecision: SafeModePolicy.Decision = SafeModePolicy.Decision(false, null, 0)
@@ -48,7 +52,7 @@ class BootGuard(
             val count = rawCount()
             val record = readRecord()
             val me = exits.myPid()
-            if (count == 0 || record == null || me == null || record.pid == me) {
+            if (count == 0 || record == null || me == null || (record.pid == me && own > 0)) {
                 settled = true
                 if (record != null && count == 0) deleteRecord()
                 return
@@ -61,7 +65,7 @@ class BootGuard(
                 is SafeModePolicy.ExitAnswer.Found -> {
                     val info = answer.info
                     val last = SafeModePolicy.lastStart(record, info)
-                    val newCount = SafeModePolicy.settle(count, last)
+                    val newCount = SafeModePolicy.settle(count, last, record.starts)
                     val how = when {
                         info == null -> "Android has no record of how it ended"
                         last == SafeModePolicy.LastStart.UNKNOWN && SafeModePolicy.isCrash(info) != null ->
@@ -96,7 +100,13 @@ class BootGuard(
         val decision = SafeModePolicy.decide(userSafeMode, count, countable, configUnreadable)
         if (decision.newCount != count || !counterFile.isFile) writeCount(decision.newCount)
         // The process that made the last count, for the next process to settle.
-        if (decision.newCount > count) writeRecord() else if (decision.newCount == 0) deleteRecord()
+        if (decision.newCount > count) {
+            own++
+            writeRecord()
+        } else if (decision.newCount == 0) {
+            own = 0
+            deleteRecord()
+        }
         lastDecision = decision
         if (decision.reason == SafeModePolicy.REASON_CRASH_LOOP) {
             Logger.w("Discord did not finish booting ${SafeModePolicy.THRESHOLD} times in a row: starting in safe mode")
@@ -109,12 +119,13 @@ class BootGuard(
     /** `boot.ok` from the core: Discord booted fine, reset the counter. */
     @Synchronized
     fun markOk() {
+        own = 0
         writeCount(0)
     }
 
     private fun writeCount(count: Int) {
         try {
-            AtomicFiles.writeText(counterFile, count.toString())
+            AtomicFiles.writeText(counterFile, count.toString(), sync = false)
         } catch (t: Throwable) {
             Logger.w("Could not write ${counterFile.name}; crash-loop protection may not work", t)
         }
@@ -129,7 +140,7 @@ class BootGuard(
     private fun writeRecord() {
         val pid = exits.myPid() ?: return
         try {
-            AtomicFiles.writeText(startFile, SafeModePolicy.formatStartRecord(SafeModePolicy.StartRecord(pid, exits.now())))
+            AtomicFiles.writeText(startFile, SafeModePolicy.formatStartRecord(SafeModePolicy.StartRecord(pid, exits.now(), own)), sync = false)
         } catch (t: Throwable) {
             Logger.w("Could not write ${startFile.name}", t)
         }

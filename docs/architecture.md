@@ -85,9 +85,11 @@ Bytecode runs only on the exact version it was made for, so the loader never gue
   the core's first bridge call clears it (`bridge.info` or its first log lines, as soon as the
   bridge can be reached, seconds before `boot.ok`), so closing Discord early isn't a failure. After a try that never got that far the next start runs the plain core,
   and after 2 in a row every start does, until Fushicho or Discord's bytecode version changes or
-  the tweak is switched off and on. A crash after that first call counts for the boot guard
+  the tweak is switched off and on. Without the bridge no call can arrive, so the plain core runs. A crash after that first call counts for the boot guard
   (section 5), whose safe mode runs the plain core.
 - Safe mode and the dev core always run plain JavaScript.
+- When React Native can't load `home/fushicho.hbc`, the plain core runs in the same start. When no
+  core could be loaded, the plugins are skipped.
 
 In safe mode (`config.safeMode` true, reason `"user"`; crash-loop safe mode, or an unreadable `config.json`, from section 5) the
 loader runs `native.js` and the **packaged** core (never the dev core) and skips step 3. The core then keeps plugins and JS tweaks
@@ -179,6 +181,10 @@ the loader has read the file again.
 
 A tweak missing from `tweaks` uses its own default.
 
+The core writes the whole object back 300 ms after the last change, at most 2 s after the first
+one, and at once when Discord goes to the background (its timers stop there). Storing a text,
+number or switch that is there already writes nothing.
+
 `plugins.disabled` names the installed plugins that are off: a plugin file is on unless it is
 listed. `plugins.enabled` names the plugins built into the core that are on: those are off unless
 listed. A config without `enabled` (from before it existed) has none on.
@@ -241,7 +247,7 @@ Two levels, chosen by what changed:
   closes. Android only lets an app start an activity while it is in the foreground (background
   activity launch rules, stricter from Android 14), and a separate restart process can't be added
   to a patched Discord, so the loader relaunches only when Discord's importance is visible or
-  better. Otherwise `ifCannotReopen` decides: `"fail"` leaves Discord running (the core then
+  better (a call's foreground service alone doesn't count). Otherwise `ifCannotReopen` decides: `"fail"` leaves Discord running (the core then
   reloads, for JavaScript-only changes, with a toast saying so), `"close"` ends the process after
   1.5 s and the core's toast asks the user to open Discord again. Each step is logged with the
   prefix `Restart:`; the reload's with `Reload:` (loader) and `reload:` (core).
@@ -273,7 +279,8 @@ Starts are not counted when the bridge or the core isn't present, because no `bo
 could arrive then.
 
 How the last counted start ended (Android 11 and newer). When the loader counts a start it also
-writes `home/boot-start` (`<pid> <ms>`). The next process, the first time it reads the count
+writes `home/boot-start` (`<pid> <ms>`, then ` x<n>` when this
+process made n of the counts: a reload before `boot.ok` counts too). The next process, the first time it reads the count
 (at its start, or when Discord's bundle loads if Android can't be asked that early), asks Android
 how that process ended (`ActivityManager.getHistoricalProcessExitReasons` for that pid, this app's
 own processes only) and removes the file:
@@ -282,7 +289,7 @@ own processes only) and removes the file:
   crash signal such as SIGSEGV or SIGABRT, or `System.exit` with a status other than 0): it
   counts, as before;
 - anything else (the user closed Discord, Android stopped it in the background, it was updated):
-  it is taken off the count (`count - 1`), so closing Discord before it finishes starting never
+  what it counted is taken off again, so closing Discord before it finishes starting never
   leads to crash-loop safe mode;
 - no answer (Android 10 or older, no record for that pid, `REASON_UNKNOWN`, a record older than
   the start, or the call failed): it counts, as before.
@@ -304,7 +311,9 @@ uses the safe mode above; every step logs one `Recovery:` line in `loader.log`.
   `ShortcutManager.addDynamicShortcuts`, so it never replaces Discord's own shortcuts. Its
   intent targets Discord's launcher activity with the action `dev.fushicho.action.SAFE_MODE`.
   The launcher activity's `onCreate` (hooked on `Activity`) and `onNewIntent` see that action,
-  replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. If this
+  replace it with `MAIN` so Discord sees an ordinary launch, and set `config.safeMode`. A screen
+  that Android creates again (from saved state, or from the recent apps) gets its old intent once
+  more; that is not a new request. If this
   process already injected Fushicho without safe mode, or in crash-loop safe mode (whose core
   holds a copy of the config without the flag and would write it back), Discord reloads (React
   Native's reload, or a restart when that isn't found); otherwise the start that is loading
@@ -371,7 +380,7 @@ Clarifications (v1, as implemented):
   of another client it is modelled on) optional.
   A duplicate id is ignored (the first copy wins). A plugin registered after boot starts at once if enabled.
 - A throwing `start` is logged, its scope is undone, and `plugins.list()` shows `running: false` and `error`.
-  A throwing hook is logged and skipped.
+  A throwing hook is logged and skipped; the same failure again is logged at its 10th, 100th, 1000th… time.
 - Scoped plugin `api`: `id`, `log`, `metro`, `patcher`, `storage` (per plugin), `onStop(fn)`, `onReady(fn)`,
   read-only `version`/`ready`, and the shared `plugins`, `tweaks`, `bridge`, `ui` and `app` objects.
   Plugins therefore get the raw bridge (it can read and write any file under `home` and restart Discord).
@@ -455,7 +464,8 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
 - **Install-time conversion.** `install.ts` normalises the URL (https only, named host, no user,
   query or fragment, no `.`/`..` segments; `manifest.json` or `index.js` at the end is dropped),
   fetches `manifest.json` (64 KiB cap), checks it (`name`, `description`, `authors[{name,id}]`,
-  relative `main`, optional 64-hex `hash`, `version`, `vendetta.icon`), fetches the code (2 MiB cap),
+  relative `main`, optional 64-hex `hash`, `version`, `vendetta.icon`; up to 20 other text, number and
+  yes/no fields are kept for the plugin to read), fetches the code (2 MiB cap),
   checks the hash against its UTF-8 bytes (own SHA-256, `sha256.ts`) and compiles, without running,
   `return <code>` as a function body. The result is written through the bridge as
   `plugins/vd-<slug>.js`: the `// @name/@version/@description/@id` header the manager reads, the
@@ -479,10 +489,11 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   `ret.default ?? ret`, calls `onLoad` and defines the plugin's settings page from its `settings`
   component. Patches and commands go through the plugin's scoped patcher, so stopping undoes them;
   stop calls `onUnload` and saves storage. A storage file that couldn't be read (not one that is
-  missing) starts empty and is never written over until a later start reads it.
+  missing) starts empty and is never written over until a later start reads it. A new start saves and
+  closes the storage of the one before, so code left over from that one can't write old settings.
 - **Containment** (`guard.ts`, `startGuard.ts`, `patcher.ts`). Each start gets a `PluginRun`.
   While the plugin's own code runs (top level, `onLoad`, `onUnload`, its patch callbacks, timers,
-  Flux handlers, command `execute`) it is the module-level "current" run; inside an `instead`
+  Flux handlers, command `execute`, a confirmation alert's buttons) it is the module-level "current" run; inside an `instead`
   callback the call to Discord's function suspends it. The patcher adapter catches a callback's
   throw: `before` returns a copy of the arguments taken before it ran, `after` returns undefined,
   `instead` returns the original's result if it was called, else calls it; an error that came out of
@@ -579,8 +590,10 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   big storage) the waits grow to 10x and 50x that time (10 s cap), so saving stays around 2% of
   the JS thread. From the first Vendetta plugin start on, compat/index.ts listens to React Native's
   `AppState`: on `background` or `inactive` every plugin storage's pending save and the module cache
-  are written at once (Discord may be closed from the background). A file backend remembers the text it read or wrote and skips a write of the
-  same text. Synthetic 1.8 MB storage on the Hermes 0.12 CLI: a set every 100 ms for 10 s wrote
+  are written at once (Discord may be closed from the background), also for storages plugins made with
+  `createStorage`, and before Reload Discord on the Vendetta pages. A failed save stays due for the next
+  of these or the next change. A file backend remembers the text it read or wrote and skips a write of the
+  same text, unless the file was written by another backend or deleted since. Synthetic 1.8 MB storage on the Hermes 0.12 CLI: a set every 100 ms for 10 s wrote
   25 times (363 ms of saving) before and 5 times (84 ms) after; 20 sets of an unchanged value
   wrote 20 times before and never after.
 - **SHA-256** (`sha256.ts`): the string's UTF-8 bytes go straight into the block's words (four
@@ -684,7 +697,8 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   one resolves, with a short commented allowlist for members the fake environment lacks.
 - **Files** (home-relative): `plugins/vd-<slug>.js`, `vendetta/storage/<slug>.json` (plugin storage),
   `vendetta/metro-cache.json`, `vendetta/start-guard.json` (crash-loop notes), `vendetta/mmkv/<name>.json`
-  and `vendetta/files/<name>` (storage backends). Uninstall closes the plugin's storage (a pending save
+  and `vendetta/files/<name>` (storage backends; a store named after a plugin's URL is that plugin's
+  storage file). Uninstall closes the plugin's storage (a pending save
   is dropped), stops it, deletes the plugin file, its storage file and its `.corrupt` copy, nothing
   else, and drops the plugin from the start guard's notes.
 - **boot.ok** waits (`afterStarts`, at most 20 s more) for Vendetta plugins still starting, so a
@@ -699,10 +713,12 @@ Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); use
   lines from a text search of the code (never run) for the login token (`getToken`,
   `AuthenticationStore`, `UserAuthTokenStore`), network calls (`fetch(`, `safeFetch`,
   `XMLHttpRequest`, `WebSocket`), links to plain IP addresses and named web hosts (up to 8 of each;
-  what stands before an `@` in a link is a user name, not the host), native modules (`NativeModules`,
+  what stands before an `@` in a link is a user name, not the host; `localhost` counts as an address), native modules (`NativeModules`,
   `TurboModuleRegistry`, `__turboModuleProxy`, `nativeModuleProxy`, the file manager modules,
-  Fushicho's bridge) and `eval(` / `new Function(`; the last line says it was a text search and
-  can't show a plugin is safe. The add page shows it under "What the code uses".
+  Fushicho's bridge), `eval` / `new Function(` / `Function(` (also taken without a call, as minified code
+  does; `fetch` too) and the global `fushicho`; the last line says it was a text search and
+  can't show a plugin is safe. The add page shows it under "What the code uses", and the questions
+  before an update list it for the new code (`VdUpdate.uses`).
 - **Settings.** `ui/screens.ts` takes `extensions` (pages `compat:<name>`, extra groups on the
   Plugins page and on a plugin's page); `compat/screens.ts` provides the add page
   (`compat:vendetta-add`), the Vendetta rows and "Check all for updates" (four plugins at a time).
@@ -785,7 +801,10 @@ The core shows each native tweak as a row in Settings with no JS effect, reading
 Start guard: `home/native-pending` counts starts that applied native tweaks and then stopped
 before Discord's bundle loaded. A start clears it when `native.js` is written, or once its process
 has kept running for 20 s (Discord's process also starts in the background, for a push
-notification or a sync job, without loading its bundle; those starts don't count). After 2 counted
+notification or a sync job, without loading its bundle; those starts don't count). Android freezes
+such a process after about 10 s and may stop it frozen, so `home/native-start` (`<pid> <ms>`) names
+the process that counted, and on Android 11+ the next one takes that count off again when Android says
+it didn't crash (the rule of section 5). After 2 counted
 starts in a row, or when this start will be a crash-loop safe-mode start (section 5), native
 tweaks are skipped for that start and each enabled one reports `error` ("skipped for this start:
 ..."), so a tweak that breaks Discord's start can still be switched off from Discord.
@@ -803,7 +822,7 @@ JS (core) – applied when the core loads, each can be switched off live:
 | `sentryOff` | on | Sentry off in Discord's JavaScript: `initSentry` does nothing (so the JS and native SDKs don't start), the root component isn't wrapped in Sentry's React Profiler, breadcrumbs, tags and user do nothing, navigation spans aren't recorded, `submitLiveCrashReport` does nothing. Switched on after start it is `partial` (Sentry already started); switched off after a start where it was on, it is `restartNeeded` (Sentry stays off until a restart). | `initSentry` (prop, then path `modules/errors/native/SentryInitUtils.tsx`), `sentryUtils` (props `profiledRootComponent` + `addBreadcrumb`, then path `utils/SentryUtils.native.tsx`; a module at that path with another shape counts as missing and its keys (up to 20, with their `typeof`) are logged once, unless it or its default export has Sentry helpers by their usual names (`addBreadcrumb`, `captureException`, `captureMessage`, `captureEvent`, `setTag(s)`, `setUser`, `setExtra(s)`, `setContext`), which then do nothing), `navigation` (`getReactNavigationIntegration`), `liveCrashReport` (optional) |
 | `tweakGuard` | on | A tweak whose hooks, module callbacks or guarded callbacks throw 3 times within 60 s is turned off for this start (its scope undoes every patch), reported as `disabledByGuard`, logged (`tweak <id> turned off after 3 errors: …`) and toasted once. `config.tweaks` is not changed: the next start tries again, and switching it on by hand retries at once. A plugin's hook errors are only counted (`plugins.list()[i].hookErrors`, shown in its row). | none |
 | `crashLog` | on | Log only: when Discord's crash screen holds an error, logs its message, stack (15 lines), component stack (30 lines) and Discord's version once per error; logs Discord modules whose factory throws during init (at most 10 per start). The crash-screen line also names the plugin file when a stack frame is in `home/plugins/`, and the number of a "Minified React error #N" with where its text is (react.dev/errors/N); the crash goes to the Crashes page. Never swallows anything. | `ErrorBoundary` (a class named `ErrorBoundary` with `prototype.render`, every match), `moduleErrors` (Fushicho's module wrapper) |
-| `badValues` | on | While at least one plugin runs: a number as an image's `uri` is passed to Discord's image view as text, and NaN, infinite numbers and impossible colours (not a whole 32-bit number, or a malformed `#` colour) are left out of each finished chat row, after every plugin's own patches on it. Discord's native code can close the app on those. Each kind of value is logged once with its place in the row. | `fastImage` (`components_native/common/FastImage.tsx`: the function inside its memo or forwardRef), `rowManager` (`RowManager.prototype.generate`) |
+| `badValues` | on | While at least one plugin runs: a number as an image's `uri` is passed to Discord's image view as text, and NaN, infinite numbers and impossible colours (not a whole 32-bit number, or a malformed `#` colour) are left out of each finished chat row, after every plugin's own patches on it. Discord's native code can close the app on those. Each kind of value is logged once with its place in the row. A message sent without the fourth argument (`options`) gets an empty one: Discord 357 reads it at once, and older plugins and commands leave it out. | `fastImage` (`components_native/common/FastImage.tsx`: the function inside its memo or forwardRef), `rowManager` (`RowManager.prototype.generate`), `sendMessage` (`sendMessage` next to `receiveMessage`) |
 | `crashRecover` | **off** | Fushicho's small screen in place of Discord's crash screen: Try again (closes action sheets and modals when `hideActionSheet`/`popAll` are found, then clears the error so the app remounts), Restart Discord, Show Discord's screen. A second crash within 1 s shows Discord's own screen. If Fushicho's screen can't be built, Discord's is shown. | `ErrorBoundary` (required, as above), `components` (React and React Native's `View`, `Text`, `Pressable`) |
 | `rejections` | on | Log only: turns on Hermes' promise rejection tracker (`HermesInternal.enablePromiseRejectionTracker`, `allRejections`) when the core loads, before Discord's bundle; React Native turns it on only in development builds. Each unhandled rejection is logged once with its stack (`unhandled promise rejection in plugin <name> (<file>): …` when a frame is in a `plugins/<file>.js` file; `vd-<slug>.js` is named by its Vendetta plugin). The same rejection again (same source and first line) gets a short line at 2, 10, 100… times. A source with 20 rejections within 10 s is logged once as flooding and only counted after that. A rejection reported and then handled gets one line. When another tracker replaces this one later (Discord's Sentry would, unless `sentryOff` stopped it) it is `partial`, said once, and left alone (also when the tweak is switched off and on again: it then reports `not found` instead of replacing that tracker); switched off, Hermes' hooks go back to what they were. The status shows the counts. | `rejection tracker` (required; `not found` with the reason when `HermesInternal` or its tracker is missing, or `hasPromise()` is false) |
 | `startupTimings` | on | Log only: one line per start, `startupTimings: loader +0 ms, core +… ms, bundle +… ms, main ran +… ms, ready +… ms, CONNECTION_OPEN +… ms; Fushicho module work … ms over … modules (… filter calls)`. The loader time comes from the payload's `startedAt` when present. Logged at the first `CONNECTION_OPEN`, else 30 s after ready. Adds a mark "Fushicho core loaded" to Discord's `AppStartPerformance` when found. | `moduleTimings` (Fushicho's module wrapper), `dispatcher` (an object with `dispatch`, `subscribe`, `unsubscribe` and `register`/`_actionHandlers`), `AppStartPerformance` (optional, props `mark` + `markAndLog`) |

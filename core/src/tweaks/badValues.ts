@@ -10,7 +10,10 @@ import type { TweakContext, TweakDef } from "./index";
  *  - an image source whose `uri` is a number gets it as text (FastImage);
  *  - NaN, infinite numbers and impossible colours are left out of a finished
  *    chat row (RowManager.generate, after every plugin's own patches), so
- *    Discord uses its default for them.
+ *    Discord uses its default for them;
+ *  - a message sent without options gets empty ones: Discord 357.17 reads
+ *    options.nonce at once, and older plugins call sendMessage(channel,
+ *    message), so what they send never left the phone.
  *
  * Ideas: Unbound's image-source and row-value guards (GPL-3.0); no code
  * copied. This one only removes what can't be right in any format, and does
@@ -122,7 +125,7 @@ export function createBadValues(deps: BadValuesDeps): TweakDef {
     description: "Some plugins give Discord a broken picture address, size or colour, and that can close the whole app. Fushicho fixes or leaves out those values first. Does nothing while no plugin runs.",
     default: true,
     group: "stability",
-    targets: [{ name: "fastImage" }, { name: "rowManager" }],
+    targets: [{ name: "fastImage" }, { name: "rowManager" }, { name: "sendMessage" }],
     status: function () {
       return fixed ? "Fixed " + fixed + " value" + (fixed === 1 ? "" : "s") + " this session" : "";
     },
@@ -140,6 +143,14 @@ export function createBadValues(deps: BadValuesDeps): TweakDef {
           if (source === props.source) return;
           note(ctx, ["an image's uri (a number)"]);
           return [Object.assign({}, props, { source: source })].concat(args.slice(1));
+        });
+      });
+      ctx.waitForTarget("sendMessage", [{
+        how: "props sendMessage, receiveMessage",
+        filter: hinted({ only: "object", needs: "receiveMessage" }, function (e) { return typeof e.sendMessage === "function" && typeof e.receiveMessage === "function"; }),
+      }], function (m) {
+        ctx.patcher.before(m, "sendMessage", function (args) {
+          return args[3] == null && deps.pluginsRun() ? [args[0], args[1], args[2], {}] : undefined;
         });
       });
       ctx.waitForTarget("rowManager", [{

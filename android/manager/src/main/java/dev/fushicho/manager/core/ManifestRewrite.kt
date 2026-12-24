@@ -5,6 +5,7 @@ import pxb.android.axml.Axml
 import pxb.android.axml.AxmlReader
 import pxb.android.axml.AxmlWriter
 import pxb.android.axml.NodeVisitor
+import java.io.File
 
 /**
  * How a name in Discord's manifest follows the package when the app is installed under another
@@ -36,6 +37,46 @@ object PackageRename {
         '.' !in value -> "$pkg.$value"
         else -> value
     }
+}
+
+/**
+ * Whether a set of APK files is complete, from what their manifests say. Android checks the same
+ * when it installs the set (INSTALL_FAILED_MISSING_SPLIT), but by then the official Discord has
+ * already been uninstalled to make room, so picked files are checked before anything is patched.
+ */
+object RequiredSplits {
+    private class Info(val required: Boolean, val requiredTypes: Set<String>, val types: Set<String>)
+
+    /** android:requiredSplitTypes is enforced from Android 13 on; before it, any one split is enough. */
+    private const val SPLIT_TYPES_SDK = 33
+
+    /** A message when [base] needs split APKs that aren't among [splits], else null (also for manifests that can't be read). */
+    fun problem(base: File, splits: List<File>, sdk: Int): String? {
+        val info = read(base) ?: return null
+        if (!info.required) return null
+        val advice = "Select all of Discord's APK files (base.apk and every split_*.apk), or one complete .apks, .xapk or .apkm bundle."
+        if (splits.isEmpty()) return "Discord's split APKs are missing: this base APK doesn't work without them. $advice"
+        if (sdk < SPLIT_TYPES_SDK) return null
+        val present = splits.flatMap { (read(it) ?: return null).types }.toSet()
+        val missing = (info.requiredTypes - present).sorted()
+        return if (missing.isEmpty()) null else "A split APK is missing (${missing.joinToString()}). $advice"
+    }
+
+    @Suppress("DEPRECATION") // isSplitRequired: older name of the same check, still what Play writes and Android reads.
+    private fun read(apk: File): Info? = try {
+        ApkRewriter.readEntry(apk, ApkRewriter.MANIFEST)?.let(ManifestRewriter::rootAttributes)?.let { attr ->
+            Info(
+                required = attr("isSplitRequired", android.R.attr.isSplitRequired).let { it == true || (it is Int && it != 0) },
+                requiredTypes = types(attr("requiredSplitTypes", android.R.attr.requiredSplitTypes)),
+                types = types(attr("splitTypes", android.R.attr.splitTypes)),
+            )
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun types(value: Any?): Set<String> =
+        (value as? String).orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 }
 
 /** What to change in one APK's AndroidManifest.xml. */
@@ -130,6 +171,12 @@ object ManifestRewriter {
 
     /** The `package` attribute of a binary manifest, or null if it can't be read. */
     fun packageOf(manifest: ByteArray): String? = runCatching { root(read(manifest)).packageAttr()?.value as? String }.getOrNull()
+
+    /** Reads android: attributes of the <manifest> element, by name and resource id. Throws when [manifest] can't be read. */
+    fun rootAttributes(manifest: ByteArray): (String, Int) -> Any? {
+        val root = root(read(manifest))
+        return { name, id -> root.find(name, id)?.value }
+    }
 
     fun rewrite(manifest: ByteArray, edit: ManifestEdit): ManifestRewrite {
         val axml = try {

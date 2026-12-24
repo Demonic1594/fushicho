@@ -163,3 +163,21 @@ test("Share diagnostics still works when the loader log can't be read", async ()
   await w.settle(10);
   assert.match(w.T.clipboard, /== Loader log \(last 0 lines of logs\/loader\.log\)\n\(no loader log\)/);
 });
+
+test("diagnostics: a plugin's long error is scrubbed before it is cut, so no half token is left", async () => {
+  const { buildDiagnostics } = await loadSrc("src/diagnostics.ts");
+  for (let room = 1; room < TOKEN.length; room++) {
+    const error = "x".repeat(299 - room) + " " + TOKEN; // the cut at 300 falls inside the token
+    const text = buildDiagnostics(input({ plugins: [{ id: "p", name: "P", version: "1", enabled: true, running: false, error }] }));
+    assert.ok(!/xxx MTIz/.test(text), "cut after " + room + " characters of the token");
+  }
+});
+
+test("diagnostics: huge logs are trimmed before scrubbing and keep their newest lines", async () => {
+  const { buildDiagnostics, DIAGNOSTICS_MAX } = await loadSrc("src/diagnostics.ts");
+  const lines = (what) => Array.from({ length: 400 }, (_, i) => what + " " + i + " " + "word ".repeat(400));
+  const text = buildDiagnostics(input({ coreLog: lines("core"), loaderLog: lines("loader").join("\n") }));
+  assert.ok(text.length <= DIAGNOSTICS_MAX && text.length > DIAGNOSTICS_MAX * 0.9, "uses the room there is: " + text.length);
+  assert.match(text, /^core 399 /m);
+  assert.match(text, /^loader 399 /m);
+});

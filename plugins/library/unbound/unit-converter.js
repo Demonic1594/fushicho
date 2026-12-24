@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "unbound-unit-converter",
   name: "Unit converter",
   description: "Adds the other unit to lengths, weights, speeds and temperatures: 5 ft (≈ 1.52 m).",
-  version: "1.0.0",
+  version: "1.0.1",
   authors: ["Fushicho"],
   origin: { client: "unbound", plugin: "Unit Converter", by: ["sadan", "adrian"] },
   settings: {
@@ -30,7 +30,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
     // 5'11" or 5 ft 11 in, else a number and a word.
     const MEASURE = new RegExp("(?<![\\w.,:$/`'\"-])(?:" + [
       "(\\d{1,2})(?:'\\s?|\\s?(?:ft|foot|feet)\\s?)(\\d{1,2}(?:\\.\\d{1,2})?)(?:\"|''|\\s?(?:in|inch|inches)\\b)",
-      "(-?\\d{1,12}(?:[.,]\\d{1,12})*)(\\s?)(fl\\.?\\s?oz|km\\/h|°\\s?[cf]|[a-z]{1,11})(?![\\w/²³])",
+      "(-?\\d{1,12}(?:[.,]\\d{1,12})*)(\\s?)(fl\\.?\\s?oz|km\\/h|°\\s?[cf]|[a-z]{1,11})(?![\\w/²³#]|\\+\\+|['\u2019]\\w)",
     ].join("|") + ")", "gi");
 
     // A letter that is also a word or a size counts only where it is clearly a unit.
@@ -40,8 +40,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
       if (word === "M" || word === "G" || (word === "m" && !space) || word === "c" || word === "f") return undefined;
       return name;
     }
-    const number = (text) => Number(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(text) ? text.replace(/,/g, "") : text.replace(",", "."));
-    const round = (n) => String(Number(n.toFixed(Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 2)));
+    const number = (text) => Number(/^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(text) ? text.replace(/,/g, "") : text.replace(",", "."));
+    const round = (n) => String(Number(n && Math.abs(n) < 0.1 ? n.toPrecision(2) : n.toFixed(Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 2)));
     function other(kind, system, base) { // the value in the other system, in a unit of a fitting size
       const size = Math.abs(base);
       const pick = (unit, label) => round(base / UNITS[unit][2]) + " " + (label || unit);
