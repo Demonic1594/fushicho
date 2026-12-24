@@ -220,3 +220,16 @@ test("turnOffAll waits for a start that loads plugins: safe mode keeps the reque
   await w.settle();
   assert.equal(w.savedConfig().plugins.turnOffAll, true);
 });
+
+test("a plugin that stops itself in an onEach callback gets no further matches", () => {
+  const w = createWorld().loadCore();
+  w.boot();
+  w.run(`
+    [9001, 9002, 9003].forEach(function (id) { __d(function (g, r, d, a, m) { m.exports = { several: id }; }, id, []); __r(id); });
+    __test.hits = [];
+    fushicho.plugins.register({ id: "p", start: function (api) {
+      api.metro.onEach(api.metro.filters.byProps("several"), function (e) { __test.hits.push(e.several); fushicho.plugins.stop("p"); });
+    } });
+  `);
+  assert.deepEqual([...w.T.hits], [9001]);
+});

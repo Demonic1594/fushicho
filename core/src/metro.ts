@@ -401,6 +401,7 @@ export function createMetro(log: Logger): MetroInternals {
     if (!hits.length) return;
     pathWaiters = pathWaiters.filter(function (w) { return hits.indexOf(w) === -1; });
     for (let i = 0; i < hits.length; i++) {
+      if (hits[i].done) continue; // cancelled by a callback before it
       hits[i].done = true;
       const started = clock();
       try {
@@ -765,6 +766,8 @@ export function createMetro(log: Logger): MetroInternals {
       }
     } else {
       const existing = findAll(filter);
+      // Watched from here on, so a module that loads while the callbacks below run is seen too.
+      waiters = waiters.concat([w]);
       for (let i = 0; i < existing.length && !w.done; i++) {
         try {
           callback(existing[i]);
@@ -772,7 +775,7 @@ export function createMetro(log: Logger): MetroInternals {
           log.error("a module callback failed:", e);
         }
       }
-      if (w.done) return noop; // cancelled from inside the callback
+      return cancel;
     }
     waiters = waiters.concat([w]);
     return cancel;

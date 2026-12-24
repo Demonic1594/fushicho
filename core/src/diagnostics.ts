@@ -47,16 +47,21 @@ function oneLine(s: string): string {
   return s.replace(/[\r\n\u2028\u2029]+/g, " ");
 }
 
+// Scrubbed before it is cut: half a token isn't recognised any more.
 function pluginLine(p: DiagnosticsInput["plugins"][number]): string {
   const state: string[] = [p.enabled ? "on" : "off"];
   if (p.enabled) state.push(p.running ? "running" : "not running");
-  if (p.error) state.push("error: " + oneLine(p.error).slice(0, 300));
+  if (p.error) state.push("error: " + redactText(oneLine(p.error)).slice(0, 300));
   if (p.hookErrors) state.push(p.hookErrors + " hook errors");
   return "- " + p.id + " \"" + oneLine(p.name) + "\" " + (p.version || "?") + (p.kind ? " (" + p.kind + ")" : "") + ": " + state.join(", ");
 }
 
 function tail(lines: string[], n: number): string[] {
   return lines.length > n ? lines.slice(lines.length - n) : lines.slice();
+}
+
+function sizeOf(lines: string[]): number {
+  return lines.reduce(function (n, l) { return n + l.length + 1; }, 0);
 }
 
 /** Builds the diagnostics text, scrubbed, at most `max` characters (the oldest log lines go first). */
@@ -107,16 +112,21 @@ export function buildDiagnostics(input: DiagnosticsInput, max?: number): string 
     return redactText(parts.join("\n")) + "\n";
   }
 
-  let text = assemble();
   // Over the limit: drop the oldest lines of the longer log (the loader's on a tie: it repeats
   // the core's lines), at most half of it per step, so both keep their newest lines.
-  while (text.length > limit && (loader.length || core.length)) {
-    const over = text.length - limit;
+  function trim(over: number): void {
     const fromLoader = loader.length >= core.length;
-    const n = fromLoader ? loader.length : core.length;
-    const drop = Math.min(Math.max(1, Math.ceil(over / 120)), Math.ceil(n / 2));
-    if (fromLoader) loader = loader.slice(drop);
-    else core = core.slice(drop);
+    const lines = fromLoader ? loader : core;
+    const drop = Math.min(Math.max(1, Math.floor(over * lines.length / sizeOf(lines))), Math.ceil(lines.length / 2));
+    if (fromLoader) loader = lines.slice(drop);
+    else core = lines.slice(drop);
+  }
+  // Scrubbing takes most of the time and rarely makes the text longer: what is far too
+  // long goes before it.
+  while (sizeOf(loader) + sizeOf(core) > limit * 2) trim(sizeOf(loader) + sizeOf(core) - limit * 2);
+  let text = assemble();
+  while (text.length > limit && (loader.length || core.length)) {
+    trim(text.length - limit);
     text = assemble();
   }
   if (text.length > limit) text = text.slice(0, limit) + "\n[cut]\n";

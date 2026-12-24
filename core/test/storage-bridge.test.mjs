@@ -190,3 +190,46 @@ test("storage: inherited names never leak; '__proto__' is stored as a plain key"
   w2.loadCore();
   assert.deepEqual({ ...w2.fushicho.storage.get("__proto__") }, { polluted: true });
 });
+
+test("a plugin that saves all the time doesn't keep config.json from being written", async () => {
+  const { w, api } = withPlugin();
+  w.fushicho.plugins.setEnabled("other", false);
+  for (let i = 0; i < 25; i++) { // every 200 ms, for 5 s
+    api().storage.set("n", i);
+    w.tick(200);
+    await w.settle(1);
+  }
+  const saved = w.savedConfig();
+  assert.ok(saved, "written while the changes go on");
+  assert.deepEqual(saved.plugins.disabled, ["other"], "with what the user changed");
+  const writes = w.T.bridgeCalls.filter((c) => c.method === "config.set").length;
+  assert.ok(writes >= 2 && writes <= 3, "every 2 s, not on every change: " + writes);
+  w.tick(3000);
+  await w.settle();
+  assert.equal(w.savedConfig().plugins.settings["store-test"].n, 24, "and the last value once it's quiet");
+});
+
+test("storing the value that is there already writes nothing", async () => {
+  const { w, api } = withPlugin();
+  for (const [k, v] of [["on", true], ["n", 3], ["t", "x"], ["none", null]]) {
+    for (let i = 0; i < 5; i++) {
+      api().storage.set(k, v);
+      w.tick(400);
+      await w.settle(1);
+    }
+  }
+  assert.equal(w.T.bridgeCalls.filter((c) => c.method === "config.set").length, 4, "one write per real change");
+  assert.deepEqual(w.savedConfig().plugins.settings["store-test"], { on: true, n: 3, t: "x", none: null });
+});
+
+test("a change is written at once when Discord goes to the background, where timers stop", async () => {
+  const { w } = withPlugin();
+  assert.equal((w.T.appStateHandlers || []).length, 0, "not listened for at boot");
+  w.fushicho.plugins.setEnabled("other", false);
+  w.fushicho.plugins.setEnabled("another", false);
+  assert.equal(w.T.appStateHandlers.length, 1, "one listener");
+  assert.equal(w.savedConfig(), undefined);
+  w.T.appStateHandlers[0][1]("background");
+  await w.settle(); // no timer runs
+  assert.deepEqual(w.savedConfig().plugins.disabled, ["other", "another"]);
+});

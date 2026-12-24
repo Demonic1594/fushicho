@@ -133,7 +133,7 @@ function readPage(raw: unknown, fallbackTitle: string, where: string, depth: num
     return page;
   }
   if (items.length > MAX_ITEMS) errors.push(at + "only the first " + MAX_ITEMS + " items are shown");
-  const ids: Record<string, true> = {};
+  const ids: Record<string, true> = Object.create(null);
   for (let i = 0; i < items.length && i < MAX_ITEMS; i++) {
     const item = readItem(items[i], i, where, depth, errors, keys, ids, seen);
     if (item) page.items.push(item);
@@ -276,8 +276,14 @@ export function subPage(root: Page, path: string[]): Page | null {
   return page;
 }
 
+// Kept per checked page (which never changes): plugins read their settings in functions Discord
+// calls for every message.
+const itemCache = new WeakMap<Page, Item[]>();
+
 /** Every value item in the page and its sub pages. */
 export function valueItems(root: Page): Item[] {
+  const known = itemCache.get(root);
+  if (known) return known;
   const out: Item[] = [];
   (function walk(p: Page) {
     for (let i = 0; i < p.items.length; i++) {
@@ -286,6 +292,7 @@ export function valueItems(root: Page): Item[] {
       if (it.page) walk(it.page);
     }
   })(root);
+  itemCache.set(root, out);
   return out;
 }
 
@@ -350,6 +357,12 @@ export function valueFor(root: Page | null, storage: Storage, key: string): any 
     for (let i = 0; i < items.length; i++) if (items[i].key === key) return readValue(items[i], storage);
   }
   return storage.get(key);
+}
+
+/** How many digits a number has after the point (also written as 1e-7). */
+function decimalsOf(n: number): number {
+  const m = /^-?\d+(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(n));
+  return m ? Math.max(0, (m[1] || "").length - Number(m[2] || 0)) : 0;
 }
 
 // ---------------------------------------------------------------- render
@@ -451,7 +464,7 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
   function isVisible(item: Item): boolean {
     if (!item.visible) return true;
     try {
-      return item.visible(ctx.get) !== false;
+      return !!item.visible(ctx.get);
     } catch (e) {
       env.log.warn("plugin " + env.pluginId + ": visible() of \"" + (item.key || item.title) + "\" failed:", errorMessage(e));
       return true;
@@ -504,8 +517,8 @@ export function renderPage(kit: Kit, page: Page, env: PageEnv): any[] {
         const value: number = readValue(item, env.storage);
         const stepTo = function (delta: number) {
           return function () {
-            // Round to the step's decimals so 0.1 + 0.2 stays 0.3.
-            const decimals = (String(item.step).split(".")[1] || "").length;
+            // Round to the decimals of the step and the value, so 0.1 + 0.2 stays 0.3 and 0.5 + 1 is 1.5.
+            const decimals = Math.min(20, Math.max(decimalsOf(item.step), decimalsOf(value)));
             const next = Math.min(item.max, Math.max(item.min, parseFloat((value + delta).toFixed(decimals))));
             if (next !== value) change(item, next);
           };

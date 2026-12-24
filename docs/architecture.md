@@ -181,6 +181,10 @@ the loader has read the file again.
 
 A tweak missing from `tweaks` uses its own default.
 
+The core writes the whole object back 300 ms after the last change, at most 2 s after the first
+one, and at once when Discord goes to the background (its timers stop there). Storing a text,
+number or switch that is there already writes nothing.
+
 `plugins.disabled` names the installed plugins that are off: a plugin file is on unless it is
 listed. `plugins.enabled` names the plugins built into the core that are on: those are off unless
 listed. A config without `enabled` (from before it existed) has none on.
@@ -376,7 +380,7 @@ Clarifications (v1, as implemented):
   of another client it is modelled on) optional.
   A duplicate id is ignored (the first copy wins). A plugin registered after boot starts at once if enabled.
 - A throwing `start` is logged, its scope is undone, and `plugins.list()` shows `running: false` and `error`.
-  A throwing hook is logged and skipped.
+  A throwing hook is logged and skipped; the same failure again is logged at its 10th, 100th, 1000th… time.
 - Scoped plugin `api`: `id`, `log`, `metro`, `patcher`, `storage` (per plugin), `onStop(fn)`, `onReady(fn)`,
   read-only `version`/`ready`, and the shared `plugins`, `tweaks`, `bridge`, `ui` and `app` objects.
   Plugins therefore get the raw bridge (it can read and write any file under `home` and restart Discord).

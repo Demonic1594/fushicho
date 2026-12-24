@@ -127,6 +127,23 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
     return once;
   }
 
+  // A wait is over once it called back: forgotten then, so a plugin that waits for a module on
+  // every render doesn't collect them until it stops.
+  function waitOnce(start: (callback: (value: any) => void) => Cancel, callback: (value: any) => void): Cancel {
+    if (disposed) return track(noopLike, "module wait") as Cancel; // don't even call back
+    if (typeof callback !== "function") return start(callback); // throws
+    let over = false;
+    let forget: Cancel | null = null;
+    const cancel = start(function (value) {
+      over = true;
+      if (forget) forget();
+      callback(value);
+    });
+    if (over) return cancel;
+    forget = track(cancel, "module wait") as Cancel;
+    return forget;
+  }
+
   const patcher: Patcher = {
     before: function (o, n, f) { return track(basePatcher.before(o, n, f), "patch", o) as Unpatch; },
     after: function (o, n, f) { return track(basePatcher.after(o, n, f), "patch", o) as Unpatch; },
@@ -136,16 +153,16 @@ export function createScope(owner: string, basePatcher: Patcher, metro: Metro, l
   return {
     patcher: patcher,
     waitFor: function (filter, callback) {
-      if (disposed) return track(noopLike, "module wait") as Cancel; // don't even call back
-      return track(metro.waitFor(filter, callback), "module wait") as Cancel;
+      return waitOnce(function (cb) { return metro.waitFor(filter, cb); }, callback);
     },
     onEach: function (filter, callback) {
       if (disposed) return track(noopLike, "module watch") as Cancel;
-      return track(metro.onEach(filter, callback), "module watch") as Cancel;
+      if (typeof callback !== "function") return metro.onEach(filter, callback); // throws
+      // The first matches come before there is anything to cancel: a callback may stop its owner.
+      return track(metro.onEach(filter, function (value) { if (!disposed) callback(value); }), "module watch") as Cancel;
     },
     waitForPath: function (path, callback) {
-      if (disposed) return track(noopLike, "module wait") as Cancel;
-      return track(metro.waitForPath(path, callback), "module wait") as Cancel;
+      return waitOnce(function (cb) { return metro.waitForPath(path, cb); }, callback);
     },
     onDispose: function (fn) {
       if (typeof fn !== "function") throw new TypeError("onStop/onDispose needs a function");

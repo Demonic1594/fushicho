@@ -1,12 +1,14 @@
 import type { Logger } from "./logger";
-import { isObjectLike } from "./util";
+import { errorMessage, isObjectLike } from "./util";
 
 /**
  * Method patcher: before / after / instead hooks on `object[name]`.
  *
  * - Several hooks (from several plugins) can sit on one method; each call
  *   returns its own `unpatch`, which can run in any order and more than once.
- * - A hook that throws is logged and skipped: the original still runs.
+ * - A hook that throws is logged and skipped: the original still runs. The same failure over
+ *   and over (a hook on a function Discord calls for every message) is logged once, then at its
+ *   10th, 100th, 1000th... time, so it doesn't push everything else out of the log.
  * - Hooks added while a patched call runs take part from the next call on; a
  *   hook removed while one runs is not called again in it. The others each run
  *   exactly once.
@@ -28,6 +30,20 @@ interface Entry {
   owner: string;
   /** Set by unpatch: a call already running passes over it from then on. */
   removed: boolean;
+  /** How often it threw, and the last message logged in full. */
+  failures: number;
+  loggedMessage: string | null;
+  /** Failures logged in full so far. */
+  logged: number;
+}
+
+/** Different failures of one hook logged in full; the rest is counted. */
+const FAILURES_LOGGED = 5;
+
+/** 10, 100, 1000... */
+function isRound(n: number): boolean {
+  while (n > 1 && n % 10 === 0) n = n / 10;
+  return n === 1;
 }
 
 interface PatchRecord {
@@ -70,7 +86,19 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
   }
 
   function hookFailed(rec: PatchRecord, kind: Kind, entry: Entry, e: unknown) {
-    log.error(kind + "-hook" + (entry.owner ? " from " + entry.owner : "") + " failed on " + keyName(rec.key) + ":", e);
+    entry.failures++;
+    const message = errorMessage(e);
+    const fresh = message !== entry.loggedMessage && entry.logged < FAILURES_LOGGED;
+    if (fresh || isRound(entry.failures)) {
+      const what = kind + "-hook" + (entry.owner ? " from " + entry.owner : "") + " failed on " + keyName(rec.key);
+      if (fresh) {
+        entry.loggedMessage = message;
+        entry.logged++;
+        log.error(what + ":", e);
+      } else {
+        log.error(what + " again (" + entry.failures + " times so far): " + message);
+      }
+    }
     if (onHookError && entry.owner) {
       try {
         onHookError(entry.owner, e);
@@ -180,6 +208,8 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
       }
     }
     try {
+      // Some code tells functions apart by their parameter count (Discord's toasts, compat/toasts.ts).
+      Object.defineProperty(to, "length", { value: from.length, configurable: true });
       Object.defineProperty(to, "name", { value: from.name, configurable: true });
     } catch (_) {
       /* ignore */
@@ -285,7 +315,7 @@ export function createPatcherCore(log: Logger, onHookError?: (owner: string, err
     }
 
     const record = rec;
-    const entry: Entry = { fn: fn, owner: owner, removed: false };
+    const entry: Entry = { fn: fn, owner: owner, removed: false, failures: 0, loggedMessage: null, logged: 0 };
     record[kind] = record[kind].concat([entry]);
 
     let undone = false;

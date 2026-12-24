@@ -389,3 +389,31 @@ for (const nativeModuleLocation of ["proxy", "legacy", "turbo", "rn"]) {
     assert.ok(!methods.includes("boot.ok"));
   });
 }
+
+test("loader.log: more lines than the loader takes at once go in several calls, in order", async () => {
+  const w = createWorld().loadCore().boot();
+  w.tick(1000);
+  await w.settle();
+  w.T.bridgeCalls.length = 0;
+  for (let i = 0; i < 100; i++) w.fushicho.log.warn("line " + i + ": " + "x".repeat(1500));
+  w.tick(1000);
+  await w.settle();
+  const calls = w.T.bridgeCalls.filter((c) => c.method === "log.write").map((c) => c.args[0]);
+  assert.equal(calls.length, 3);
+  for (const text of calls) assert.ok(text.length <= 64000, "the loader drops what is over 64 000 characters: " + text.length);
+  const seen = [...calls.join("\n").matchAll(/line (\d+):/g)].map((m) => Number(m[1]));
+  assert.deepEqual(seen, Array.from({ length: 100 }, (_, i) => i), "every line once");
+});
+
+test("leaving safe mode after a start in safe mode says that installed plugins need a reload", () => {
+  const native = (config) => ({ ...DEFAULT_NATIVE, config: { ...DEFAULT_NATIVE.config, ...config } });
+  // The loader runs no plugin file in such a start, so there is nothing the core could start.
+  const w = createWorld({ native: native({ safeMode: true }) }).loadCore().boot();
+  w.fushicho.app.setSafeMode(false);
+  assert.match(w.T.toasts.at(-1), /safe mode off: tweaks are on\. Reload Discord to load your plugins\./);
+  // Switched on and off within a normal start, the plugins are there and start again.
+  const ok = createWorld().loadCore().boot();
+  ok.fushicho.app.setSafeMode(true);
+  ok.fushicho.app.setSafeMode(false);
+  assert.match(ok.T.toasts.at(-1), /safe mode off: plugins and tweaks are on\./);
+});

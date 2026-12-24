@@ -130,3 +130,23 @@ test("history: entries from the file get fields of the right type (the Crashes p
   await settle();
   assert.deepEqual({ ...h.list()[0] }, { at: 5, message: "odd", stack: "", plugin: null, reactError: null, discord: null });
 });
+
+test("crashes that keep coming are saved while they do, not only once they stop", async () => {
+  const { createCrashHistory, CRASHES_FILE } = await loadSrc("src/crashes.ts");
+  const timers = fakeTimers();
+  try {
+    const bridge = fakeBridge();
+    const h = createCrashHistory(bridge, memLog());
+    h.load();
+    await settle();
+    for (let i = 0; i < 6; i++) { // Discord may close at any moment of a crash loop
+      h.record("Error: crash " + i, "", null);
+      timers.advance(300);
+    }
+    assert.ok(bridge.writes.length >= 1, "written within the first 1.8 s");
+    timers.advance(1000);
+    assert.equal(JSON.parse(bridge.files[CRASHES_FILE]).at(-1).message, "Error: crash 5");
+  } finally {
+    timers.restore();
+  }
+});

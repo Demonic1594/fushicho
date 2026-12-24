@@ -386,3 +386,35 @@ test("a search that found nothing isn't repeated over every module until somethi
   w.T.clock += 1001;
   assert.equal(find("soonThere").soonThere, 7);
 });
+
+test("waitForPath: a wait cancelled by the callback before it isn't called", () => {
+  const w = booted();
+  w.run(`
+    __d(function (g, r, d, a, m) { m.exports = { fileFinishedImporting: function () {} }; }, 9141, []);
+    __d(function (g, r, d, a, m) { m.exports = { a: 1 }; r(9141).fileFinishedImporting("modules/x/X.tsx"); }, 9142, []);
+    __r(9141);
+    __test.hits = [];
+    var second;
+    fushicho.metro.waitForPath("modules/x/X.tsx", function () { __test.hits.push("first"); second(); });
+    second = fushicho.metro.waitForPath("modules/x/X.tsx", function () { __test.hits.push("second"); });
+    fushicho.metro.waitForPath("modules/x/X.tsx", function () { __test.hits.push("third"); });
+    __r(9142);
+  `);
+  assert.deepEqual([...w.T.hits], ["first", "third"]);
+});
+
+test("onEach sees a module that loads while it goes through the ones already there", () => {
+  const w = booted();
+  w.run(`
+    [9151, 9152, 9153].forEach(function (id) { __d(function (g, r, d, a, m) { m.exports = { nested: id }; }, id, []); });
+    __r(9151);
+    __test.hits = [];
+    var stop = fushicho.metro.onEach(fushicho.metro.filters.byProps("nested"), function (e) {
+      __test.hits.push(e.nested);
+      if (e.nested === 9151) __r(9152); // as a lazy getter of Discord's does
+    });
+    stop();
+    __r(9153);
+  `);
+  assert.deepEqual([...w.T.hits], [9151, 9152], "each once, and none after the cancel");
+});
