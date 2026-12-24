@@ -3,8 +3,12 @@ package dev.fushicho.loader.io
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 
 /** Crash-safe file writes: write a temp file in the same folder, fsync, then rename over the target. */
 object AtomicFiles {
@@ -36,6 +40,30 @@ object AtomicFiles {
         } finally {
             if (tmp.exists()) tmp.delete()
         }
+    }
+
+    /** The temp names [write] makes: `.<name>.<digits>.tmp`. */
+    private val TEMP_NAME = Regex("\\..+\\.\\d+\\.tmp")
+
+    /**
+     * Deletes the temp files that writes left in [dir] and its folders when their process was ended
+     * in the middle of one (last changed before [before]). Returns how many. Links are not followed.
+     */
+    fun sweep(dir: File, before: Long): Int {
+        var removed = 0
+        if (!dir.isDirectory) return removed
+        Files.walkFileTree(dir.toPath(), object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (attrs.isRegularFile && attrs.lastModifiedTime().toMillis() < before && TEMP_NAME.matches(file.fileName.toString())) {
+                    if (Files.deleteIfExists(file)) removed++
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            // Files come and go while Discord runs; one that can't be looked at is left alone.
+            override fun visitFileFailed(file: Path, exc: IOException) = FileVisitResult.CONTINUE
+        })
+        return removed
     }
 
     fun writeText(target: File, text: String, sync: Boolean = true) = write(target, text.toByteArray(Charsets.UTF_8), sync)

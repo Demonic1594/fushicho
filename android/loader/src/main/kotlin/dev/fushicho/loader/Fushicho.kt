@@ -104,6 +104,7 @@ class Fushicho(
         step("bundle info") { DiscordBundle.install(classLoader) }
         step("network probe") { NetworkProbe.install(classLoader) }
         step("recovery") { recovery.install() }
+        step("leftover files") { sweepLeftovers() }
     }
 
     /**
@@ -141,6 +142,21 @@ class Fushicho(
         } catch (t: Throwable) {
             Logger.w("Could not start the start guard's timer", t)
         }
+    }
+
+    /** Removes what an earlier process left when it ended in the middle of a write, off the main thread. */
+    private fun sweepLeftovers() {
+        val thread = Thread({
+            try {
+                val removed = AtomicFiles.sweep(home, before = startedAt)
+                if (removed > 0) Logger.i("Removed $removed unfinished file(s) of an earlier start")
+            } catch (t: Throwable) {
+                Logger.w("Could not remove unfinished files", t)
+            }
+        }, "fushicho-sweep")
+        thread.isDaemon = true
+        thread.priority = Thread.MIN_PRIORITY
+        thread.start()
     }
 
     /**
