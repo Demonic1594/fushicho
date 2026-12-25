@@ -428,8 +428,9 @@ Safe mode starts Discord with no plugins and no JS tweaks. The Fushicho core sti
 - **Automatic.** If Discord fails to finish starting twice in a row (it crashes or is closed
   before Fushicho records a good start, about 10 seconds after Discord finishes loading), the
   third start is in safe mode. This lasts for that one start only and doesn't change
-  `config.json`. Discord shows a short message when it happens. Fix or remove the plugin that
-  caused it. Starts are not counted when the Fushicho core or its bridge to the loader is
+  `config.json`. Discord shows a short message when it happens. If you had added or updated a
+  plugin since Discord last started well, Fushicho turns that one off at the next start and says
+  so. Otherwise see [Which plugin is it](#which-plugin-is-it). Starts are not counted when the Fushicho core or its bridge to the loader is
   missing, since no good start could be recorded then. On Android 11 and newer, a start you
   closed yourself (or that Android stopped) doesn't count: Fushicho asks Android how the last
   start ended, and only a crash or a freeze counts (`boot guard:` line in `loader.log`).
@@ -476,6 +477,15 @@ without safe mode; **Stay** keeps it on.
 
 If nothing else works, remove Fushicho as described in [Uninstall and restore](#uninstall-and-restore).
 On a rooted phone, turning the module off is enough.
+
+## Which plugin is it
+
+When something is wrong and you don't know which plugin does it, open **Settings › Fushicho ›
+Plugins › Find the plugin that causes a problem**. Discord starts a few times: first without
+plugins, then with half of them, and so on. Each time, look whether the problem is still there and
+say so in **Settings › Fushicho**. A start that crashes counts as "still there" by itself. With 10
+plugins it takes about 5 starts. The one it finds is turned off, the others run again. Your own
+switches stay as they are, and you can stop at any time.
 
 ## Logs
 

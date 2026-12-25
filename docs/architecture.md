@@ -120,7 +120,8 @@ globalThis.__fushicho_native = {
   syscolors: {                          // Android 12+ only; left out otherwise
     neutral1: ["#ffffff", "#fcfcfc", ...13 entries], neutral2: [...], accent1: [...], accent2: [...], accent3: [...]
   },
-  nativeTheme: "512 colours"            // only while a theme is on (section 8); left out otherwise
+  nativeTheme: "512 colours",           // only while a theme is on (section 8); left out otherwise
+  lastStartCrashed: true                // only when Android says the start before crashed (section 5)
 };
 globalThis.__fushicho_theme = "...";    // only while a theme is on: the text of home/themes/active.json
 ```
@@ -314,6 +315,25 @@ doesn't count (1 -> 0)`. Pure logic in `logic/SafeModePolicy.kt` (`isCrash`, `la
 `settle`), the Android part in `io/ExitReasons.kt`. Trade-off: a start that hangs on a blank
 screen and is then swiped away no longer counts; a hang that Android reports as an ANR still
 does. Idea from Valenced's recovery tweak (section in `docs/CREDITS.md`).
+
+### Which plugin was it (`core/src/finder.ts`)
+
+- **New ones, by themselves.** When a start has worked for 10 seconds, the core keeps the ids and
+  versions of the plugins that ran (`plugins.settings._finder.good`, written only when they change).
+  At the first normal start after a crash-loop one, plugins that aren't in that list are turned off
+  before any plugin starts, with a note on their page. Plugins that worked before stay on.
+- **The search, by hand** (Settings > Fushicho > Plugins). Discord starts without plugins, then with
+  the first half of them, and so on; after each start the user says whether the problem is still
+  there. What runs is always the first *n* of one list, so the search ends with two starts that
+  differ in one plugin: with it the problem was there, without it it wasn't. That also holds when two
+  plugins only fail together. `n` plugins take `1 + log2(n)` starts, 8 for 112.
+- The user's own switches don't change during a search: a plugin that shouldn't run is held back
+  (`held` in `plugins.list()`). When the state is lost, everything is as before.
+- A start that crashes answers the question by itself. The loader puts `lastStartCrashed: true` into
+  the payload when Android confirms it; without that (Android 10 and older) a crash-loop start
+  counts.
+
+Idea from Unbound's plugin bisect (section in `docs/CREDITS.md`).
 
 ### Native recovery (`loader/.../Recovery.kt`)
 

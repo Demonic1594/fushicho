@@ -319,6 +319,7 @@ class Fushicho(
             syscolors = SystemColorsReader.get(),
             theme = theme,
             nativeTheme = nativeTheme.note,
+            lastStartCrashed = bootGuard.takeCrash(),
         )
         AtomicFiles.writeText(nativeFile, payload, sync = false)
 

@@ -24,6 +24,9 @@ class BootGuard(
     /** Counts this process made since the last `boot.ok`. */
     private var own = 0
 
+    /** Whether that start crashed, as Android says; until [takeCrash]. */
+    private var crashed = false
+
     @Volatile
     var lastDecision: SafeModePolicy.Decision = SafeModePolicy.Decision(false, null, 0)
         private set
@@ -32,6 +35,13 @@ class BootGuard(
     fun readCount(): Int {
         settlePreviousStart()
         return rawCount()
+    }
+
+    /** Whether the start before this one crashed before `boot.ok`: true once, and only when Android says so. */
+    @Synchronized
+    fun takeCrash(): Boolean {
+        settlePreviousStart()
+        return crashed.also { crashed = false }
     }
 
     private fun rawCount(): Int = try {
@@ -65,6 +75,7 @@ class BootGuard(
                 is SafeModePolicy.ExitAnswer.Found -> {
                     val info = answer.info
                     val last = SafeModePolicy.lastStart(record, info)
+                    crashed = last == SafeModePolicy.LastStart.CRASHED
                     val newCount = SafeModePolicy.settle(count, last, record.starts)
                     val how = when {
                         info == null -> "Android has no record of how it ended"

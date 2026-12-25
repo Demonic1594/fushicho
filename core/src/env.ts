@@ -25,6 +25,8 @@ export interface NativePayload {
   discord: { versionName: string | null; versionCode: number | null; bundleKey: string | null };
   paths: { home: string | null; plugins: string | null };
   safeModeReason: string | null;
+  /** Android confirmed that the start before this one crashed before it was up. */
+  lastStartCrashed: boolean;
   bridgeVersion: number | null;
   /**
    * Native tweak outcomes by tweak id, or null when the loader sent none.
@@ -125,6 +127,7 @@ export function readNativePayload(): NativePayload {
     discord: { versionName: str(discord.versionName), versionCode: num(discord.versionCode), bundleKey: bundleKey(discord.bundle) },
     paths: { home: str(paths.home), plugins: str(paths.plugins) },
     safeModeReason: str(n.safeModeReason),
+    lastStartCrashed: n.lastStartCrashed === true,
     bridgeVersion: num(bridge.version),
     nativeTweaks: parseNativeTweaks(n.nativeTweaks),
     nativeTheme: str(n.nativeTheme),

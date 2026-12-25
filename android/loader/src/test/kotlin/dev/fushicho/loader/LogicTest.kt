@@ -113,6 +113,12 @@ class LogicTest {
         System.getenv("FUSHICHO_PAYLOAD_OUT")?.let { File(it).writeText(js) }
     }
 
+    @Test fun aCrashedLastStartIsSaidOnlyWhenThereWasOne() {
+        assertFalse(payload().contains("lastStartCrashed"))
+        val js = PayloadBuilder.build("0.1.0", 1, emptyMap(), null, null, "/h", "/h/plugins", null, lastStartCrashed = true)
+        assertEquals(true, parsePayload(js)["lastStartCrashed"])
+    }
+
     @Test fun unknownVersionIsNull() {
         val js = PayloadBuilder.build("0.1.0", 1, emptyMap(), null, null, "/h", "/h/plugins", "user")
         assertEquals(mapOf("versionName" to null, "versionCode" to null, "bundle" to null), parsePayload(js)["discord"])

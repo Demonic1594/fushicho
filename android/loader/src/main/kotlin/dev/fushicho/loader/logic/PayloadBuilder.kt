@@ -26,6 +26,8 @@ object PayloadBuilder {
         theme: String? = null,
         /** [dev.fushicho.loader.NativeTheme.note]. */
         nativeTheme: String? = null,
+        /** Android confirmed that the start before this one crashed before `boot.ok` ([dev.fushicho.loader.io.BootGuard.takeCrash]). */
+        lastStartCrashed: Boolean = false,
     ): String {
         val payload = linkedMapOf<String, Any?>(
             "loaderVersion" to loaderVersion,
@@ -38,6 +40,7 @@ object PayloadBuilder {
             "startedAt" to startedAt,
         )
         if (syscolors != null) payload["syscolors"] = syscolors
+        if (lastStartCrashed) payload["lastStartCrashed"] = true
         if (nativeTheme != null) payload["nativeTheme"] = nativeTheme
         // Parsed with JSON.parse rather than written as an object literal, so a stored "__proto__"
         // key stays an ordinary key. U+2028/U+2029 are escaped for engines older than ES2019.

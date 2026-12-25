@@ -53,6 +53,8 @@ export interface PluginInfo {
   builtIn: boolean;
   enabled: boolean;
   running: boolean;
+  /** Kept from running for now by the search for a bad plugin (finder.ts), whatever `enabled` says. */
+  held: boolean;
   error: string | null;
   /** True when the plugin has a settings page (static or defined at run time). */
   hasSettings: boolean;
@@ -119,6 +121,8 @@ export interface PluginHost {
   log: Logger;
   isReady(): boolean;
   isSafeMode(): boolean;
+  /** Whether the search for a bad plugin keeps it from running (finder.ts). */
+  isHeld(id: string): boolean;
   /** What a plugin's patch hooks took (patcher.ts). */
   timings(id: string): HookTime[];
   /** Builds the scoped API for one plugin; its scope is disposed on stop. */
@@ -192,6 +196,10 @@ export function createPlugins(host: PluginHost): PluginsInternals {
     if (entry.running) return true;
     if (host.isSafeMode()) {
       log.warn("safe mode is on; not starting plugin " + id);
+      return false;
+    }
+    if (host.isHeld(id)) {
+      log.debug("plugin " + id + " doesn't run in this step of the search for a bad plugin");
       return false;
     }
     entry.error = null;
@@ -315,6 +323,7 @@ export function createPlugins(host: PluginHost): PluginsInternals {
         builtIn: entry.builtIn,
         enabled: !isOff(id),
         running: entry.running,
+        held: !entry.running && host.isHeld(id),
         error: entry.error,
         hasSettings: settingsOf(id) != null,
         hookErrors: entry.hookErrors,

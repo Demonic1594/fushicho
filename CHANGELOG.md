@@ -19,6 +19,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
   it, the one in the app comes back. You can turn it off, check at once, or go back.
   When a change does need a new app, Fushicho says so. You need to install the app
   that has this once.
+- **Find the bad plugin** (Settings > Fushicho > Plugins). Discord starts a few times
+  with different halves of your plugins, you say whether the problem is still there,
+  and Fushicho names the one that causes it. A crash counts as an answer. When Discord
+  keeps crashing right after you added or updated a plugin, that one is turned off by
+  itself.
 - **Plugin library**: 112 plugins written for Fushicho after ones from other
   clients (41 Vencord, 32 Aliucord, 10 Bluecord, 29 Unbound). Browse them by
   original client in Settings > Fushicho > Plugins > Plugin library, or search

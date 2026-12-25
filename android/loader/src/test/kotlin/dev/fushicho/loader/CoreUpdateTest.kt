@@ -1,6 +1,5 @@
 package dev.fushicho.loader
 
-import com.sun.net.httpserver.HttpServer
 import dev.fushicho.loader.io.CoreUpdates
 import dev.fushicho.loader.io.Http
 import dev.fushicho.loader.io.PlainCore
@@ -21,10 +20,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 
 class CoreUpdateTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -455,16 +456,28 @@ class CoreUpdateTest {
     // --- the download itself ---
 
     @Test fun downloadsWithALimitAndOnlyOverHttps() {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        // Android's test classpath has no com.sun.net.httpserver.
+        val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
         var agent: String? = null
-        server.createContext("/ok") { x -> agent = x.requestHeaders.getFirst("User-Agent"); x.sendResponseHeaders(200, 5); x.responseBody.use { it.write("hello".toByteArray()) } }
-        server.createContext("/moved") { x -> x.responseHeaders.add("Location", "/ok"); x.sendResponseHeaders(302, -1); x.close() }
-        server.createContext("/loop") { x -> x.responseHeaders.add("Location", "/loop"); x.sendResponseHeaders(302, -1); x.close() }
-        server.createContext("/big") { x -> x.sendResponseHeaders(200, 0); x.responseBody.use { it.write(ByteArray(2000)) } }
-        server.createContext("/gone") { x -> x.sendResponseHeaders(404, -1); x.close() }
-        server.start()
+        thread(isDaemon = true) {
+            while (true) {
+                val client = try { server.accept() } catch (_: IOException) { break }
+                client.use {
+                    val head = generateSequence(it.getInputStream().bufferedReader()::readLine).takeWhile(String::isNotEmpty).toList()
+                    agent = head.firstOrNull { line -> line.startsWith("User-Agent: ", ignoreCase = true) }?.substringAfter(": ")
+                    val answer = when (head.first().split(" ")[1]) {
+                        "/ok" -> "200 OK\r\nContent-Length: 5\r\n\r\nhello"
+                        "/moved" -> "302 Found\r\nLocation: /ok\r\nContent-Length: 0\r\n\r\n"
+                        "/loop" -> "302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\n\r\n"
+                        "/big" -> "200 OK\r\n\r\n" + "x".repeat(2000) // without its length
+                        else -> "404 Not Found\r\nContent-Length: 0\r\n\r\n"
+                    }
+                    it.getOutputStream().run { write(("HTTP/1.1 " + answer.replaceFirst("\r\n", "\r\nConnection: close\r\n")).toByteArray()); flush() }
+                }
+            }
+        }
         try {
-            val base = "http://127.0.0.1:${server.address.port}"
+            val base = "http://127.0.0.1:${server.localPort}"
             val into = File(tmp.root, "dl")
             Http.download("$base/ok", 100, into, plainAllowed = true)
             assertEquals("hello", into.readText())
@@ -488,7 +501,7 @@ class CoreUpdateTest {
                 assertTrue(e.message, "https" in e.message!!)
             }
         } finally {
-            server.stop(0)
+            server.close()
         }
     }
 }

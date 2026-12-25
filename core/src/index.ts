@@ -43,6 +43,7 @@ import { createLibraryScreens, joinExtensions } from "./library/screens";
 import { createThemes } from "./themes";
 import { createThemeScreens } from "./themes/screens";
 import { createUpdates } from "./updates";
+import { createFinder, type Finder } from "./finder";
 import { buildDiagnostics } from "./diagnostics";
 import { checkParts } from "./parts";
 import { createToast } from "./ui/toast";
@@ -331,11 +332,13 @@ function main(): void {
   const getKit = function () { return kitFrom ? kitFrom.getKit() : null; };
   const discordHelpers = createDiscordHelpers({ metro: metro, scope: makeScope("api.discord"), log: createLogger("discord"), isStarting: function () { return starting; }, toast: function (t) { toast(t); }, getKit: getKit });
 
+  let finder: Finder; // needs the plugins; set below, before any plugin registers
   const plugins = createPlugins({
     config: config,
     log: log,
     isReady: function () { return ready; },
     isSafeMode: function () { return safeMode; },
+    isHeld: function (id) { return finder.holds(id); },
     timings: function (id) { return patcherCore.timings("plugin " + id); },
     makeApi: function (id) {
       const scope = makeScope("plugin " + id);
@@ -654,6 +657,20 @@ function main(): void {
     log: createLogger("themes"),
   });
 
+  finder = createFinder({
+    storage: createStorage(config, "_finder"),
+    plugins: plugins.api.list,
+    setEnabled: function (id, on) { plugins.api.setEnabled(id, on); },
+    setError: plugins.setError,
+    leaveSafeMode: function () { if (config.data.safeMode) config.setSafeMode(false); },
+    safeMode: function () { return safeMode; },
+    safeModeReason: function () { return safeModeReason; },
+    lastStartCrashed: native.lastStartCrashed,
+    reload: reload,
+    toast: function (t) { toast(t); },
+    log: createLogger("finder"),
+  });
+
   const updates = createUpdates({
     bridge: bridge,
     config: config,
@@ -700,7 +717,7 @@ function main(): void {
     crashes: crashHistory.list,
     clearCrashes: crashHistory.clear,
     toast: toast,
-    extensions: joinExtensions([themeScreens, updates.screens, library, compat.screens]),
+    extensions: joinExtensions([finder.screens, themeScreens, updates.screens, library, compat.screens]),
     hiddenRoutes: compat.routes,
   });
   kitFrom = settings;
@@ -787,6 +804,11 @@ function main(): void {
     if (metro.moduleCount === 0 && !metroInternals.bundleRanBefore && !degraded) {
       log.error("no Discord modules were seen: finding modules won't work in this Discord version");
     }
+    try {
+      finder.beforeStart();
+    } catch (e) {
+      log.error("the plugin finder failed:", e);
+    }
     if (safeMode) {
       toast(safeModeReason === "crash-loop"
         ? "Fushicho: Discord kept crashing, so safe mode is on and plugins are off. Turn it off in Settings > Fushicho."
@@ -818,6 +840,7 @@ function main(): void {
         } catch (e) {
           log.warn("the Vendetta plugin report failed:", e);
         }
+        finder.worked();
         bridge.call("boot.ok").then(
           function () { bootOkSent = true; log.info("boot.ok sent"); },
           function (e: unknown) { log.warn("boot.ok failed:", e); },

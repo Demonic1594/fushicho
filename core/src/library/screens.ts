@@ -241,6 +241,7 @@ export function joinExtensions(all: ScreenExtensions[]): ScreenExtensions {
       const owner = all.filter(function (e) { return e.pageTitle(name) !== null; })[0];
       return owner ? owner.page(name, k, nav) : [];
     },
+    mainTop: function (k, nav) { return each(function (e) { return e.mainTop && e.mainTop(k, nav); }); },
     mainPage: function (k, nav) { return each(function (e) { return e.mainPage && e.mainPage(k, nav); }); },
     pluginsTop: function (k, nav) { return each(function (e) { return e.pluginsTop && e.pluginsTop(k, nav); }); },
     pluginsPage: function (k, nav) { return each(function (e) { return e.pluginsPage && e.pluginsPage(k, nav); }); },

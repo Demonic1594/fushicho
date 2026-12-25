@@ -76,7 +76,8 @@ export interface ScreenDeps {
 export interface ScreenExtensions {
   pageTitle(name: string): string | null;
   page(name: string, k: Kit, nav: Nav): any[];
-  /** Groups on the first page, below "Plugins". */
+  /** Groups on the first page, above and below "Plugins". */
+  mainTop?(k: Kit, nav: Nav): any[];
   mainPage?(k: Kit, nav: Nav): any[];
   /** Groups above and below the lists on the Plugins page. */
   pluginsTop?(k: Kit, nav: Nav): any[];
@@ -121,6 +122,7 @@ export function pluginPageId(pluginId: string, path: string[]): string {
 function statusOf(p: PluginInfo, safeMode: boolean): { text: string; failed: boolean } {
   if (p.error) return { text: "Failed: " + p.error, failed: true };
   if (!p.enabled) return { text: "Off", failed: false };
+  if (p.held) return { text: "Off while Fushicho looks for the plugin that causes a problem", failed: false };
   if (p.running) return { text: "Running" + (p.hookErrors ? " · " + plural(p.hookErrors, "hook error") + " (skipped)" : "") + (p.speed && p.speed.slow ? " · " + p.speed.text : ""), failed: false };
   return { text: safeMode ? "Not running: safe mode is on" : "Not running yet", failed: false };
 }
@@ -285,6 +287,7 @@ export function createScreens(deps: ScreenDeps, getKit: () => Kit | null, routes
       const failed = s.plugins.some(function (p) { return !!p.error; });
       return k.page([
         backRow(nav),
+        ...extra("the search for a plugin", deps.extensions && deps.extensions.mainTop ? function () { return deps.extensions!.mainTop!(k, nav); } : null),
         k.group("plugins", "Plugins", [
           k.row({
             key: "plugins", label: "Plugins", subLabel: inUse(s.plugins).length ? pluginSummary(s.plugins) : s.pluginFilesSkipped ? "Not loaded: " + SKIPPED_WHY : "None installed yet",

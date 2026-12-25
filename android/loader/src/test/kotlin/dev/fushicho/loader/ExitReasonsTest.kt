@@ -139,6 +139,29 @@ class ExitReasonsTest {
         assertEquals("crash-loop", third.reason)
     }
 
+    /** For the core's search for a bad plugin: only a crash Android confirms, told to one start. */
+    @Test fun tellsOnceThatTheLastStartCrashed() {
+        val android = FakeAndroid()
+        val first = process(android)
+        first.onInject(false)
+        assertFalse(first.takeCrash())
+        android.end(SafeModePolicy.EXIT_CRASH)
+        val second = process(android)
+        second.onInject(false)
+        assertTrue(second.takeCrash())
+        second.onInject(false) // a reload in the same process
+        assertFalse(second.takeCrash())
+        android.end(10) // closed by the user
+        val third = process(android)
+        third.onInject(false)
+        assertFalse(third.takeCrash())
+        android.answer = { ExitAnswer.Unsupported("Android before 11") }
+        android.end(SafeModePolicy.EXIT_CRASH)
+        val fourth = process(android)
+        fourth.onInject(false)
+        assertFalse(fourth.takeCrash())
+    }
+
     @Test fun aCloseBetweenCrashesTakesOnlyThatStartOff() {
         val android = FakeAndroid()
         process(android).onInject(false)
