@@ -300,3 +300,389 @@ test("markdown-tables: a table is lined up; the text around it and other lines w
   const formatted = w.message({ id: "9", content: "| **a** | b |\n|---|---|\n| <@200> | 2 |", nodes: [{ type: "text", content: "| " }, { type: "strong", content: [{ type: "text", content: "a" }] }, { type: "text", content: " | b |\n|---|---|\n| " }, { type: "mention", userId: "200", content: [{ type: "text", content: "@Ada" }] }, { type: "text", content: " | 2 |" }] });
   assert.equal(w.row(formatted).message.content[0].content, "a    │ b\n─────┼──\n@Ada │ 2");
 });
+
+const ME = "100";
+const incoming = (w, m, more) => w.dispatch(w.run("(function (o) { return JSON.parse(o); })")(JSON.stringify({ type: "MESSAGE_CREATE", channelId: m.channel_id || "10", guildId: "1", message: { id: "900", type: 0, channel_id: "10", content: "", author: { id: "200", username: "ada" }, mentions: [], mention_roles: [], attachments: [], embeds: [], ...m }, ...more })));
+const seen = (w) => plain(w.D.dispatched).filter((e) => e.type === "MESSAGE_CREATE");
+const voice = (w, ...states) => {
+  w.D.voice = w.D.voice || {};
+  for (const s of states) {
+    if (s.channelId) w.D.voice[s.userId] = { ...w.D.voice[s.userId], ...s };
+    else delete w.D.voice[s.userId];
+    if (s.userId === ME) w.D.voiceChannelId = s.channelId;
+  }
+  return w.dispatch(w.run("(function (o) { return JSON.parse(o); })")(JSON.stringify({ type: "VOICE_STATE_UPDATES", voiceStates: states })));
+};
+const inVoice = async (w) => { w.D.channels["40"] = { id: "40", type: 2, guild_id: "1", name: "Lounge" }; w.D.channels["41"] = { id: "41", type: 2, guild_id: "1", name: "Games" }; };
+
+test("message-notifier: a note when someone you chose writes elsewhere; tapping isn't needed for the text", async () => {
+  const w = await world("message-notifier", { users: "200" });
+  await incoming(w, { channel_id: "11", content: "hi there" });
+  assert.match(w.toasts().at(-1), /^Ada wrote in Home #off-topic: hi there/);
+  await incoming(w, { channel_id: "10" });
+  await incoming(w, { channel_id: "11", author: { id: "300", username: "bob" } });
+  await incoming(w, { channel_id: "11", type: 7 });
+  assert.equal(w.toasts().length, 1);
+  await w.menu({ content: "x" });
+  await w.press("Stop telling me when they write");
+  await incoming(w, { channel_id: "11" });
+  assert.equal(w.toasts().filter((t) => /wrote/.test(t)).length, 1);
+});
+
+test("message-fetch-timer: how long a channel's messages took", async () => {
+  const w = await world("message-fetch-timer", { toast: true });
+  await w.dispatch({ type: "CHANNEL_SELECT", channelId: "11" });
+  await w.wait(1000);
+  await w.dispatch({ type: "LOAD_MESSAGES_SUCCESS", channelId: "11", messages: [] });
+  assert.match(w.toasts().at(-1), /^Loaded in 1[0-9]{3} ms$/);
+  assert.match((await w.command("fetchtime", {}, "11")).local[0], /1[0-9]{3} ms/);
+  assert.match((await w.command("fetchtime", {}, "10")).local[0], /not/i);
+});
+
+test("block-keywords: messages with your words don't come in, as text or in an embed", async () => {
+  const w = await world("block-keywords", { words: "spoiler, c++" });
+  await incoming(w, { content: "a SPOILER here" });
+  await incoming(w, { content: "x", embeds: [{ title: "Spoiler", description: "" }] });
+  assert.equal(seen(w).length, 0);
+  await incoming(w, { content: "spoilers are another word" });
+  await incoming(w, { content: "spoiler", author: { id: ME } });
+  assert.equal(seen(w).length, 2);
+  const r = await world("block-keywords", { words: "^gm{2,3}[,!]?$, (", regex: true, caseSensitive: true });
+  await incoming(r, { content: "gmm!" });
+  await incoming(r, { content: "GMM" });
+  assert.deepEqual(seen(r).map((e) => e.message.content), ["GMM"]);
+});
+
+test("content-warning: a message with one of your words is covered, its pictures too", async () => {
+  const w = await world("content-warning", { words: "spider\nweb site" });
+  const row = w.row({ content: "a Spider!", attachments: [{ id: "1", filename: "a.png", url: "https://cdn.example/a.png" }] }).message;
+  assert.equal(row.content[0].type, "spoiler");
+  assert.equal(textOf(row.content), "a Spider!");
+  assert.ok(row.attachments[0].spoiler);
+  assert.notEqual(w.row({ content: "nothing" }).message.content[0].type, "spoiler");
+  await w.menu({ content: "a spider" });
+  await w.press("Show it");
+  assert.notEqual(w.row({ content: "a spider" }).message.content[0].type, "spoiler");
+});
+
+test("silence-users: their mentions don't count; the message still comes", async () => {
+  const w = await world("silence-users", { users: "200" });
+  await incoming(w, { content: "<@100> @everyone", mentions: [{ id: ME }], mention_everyone: true, mention_roles: ["77"] });
+  const m = seen(w)[0].message;
+  assert.deepEqual([m.mentions, m.mention_everyone, m.mention_roles, m.content], [[], false, [], "<@100> @everyone"]);
+  await incoming(w, { author: { id: "300" }, mentions: [{ id: ME }] });
+  assert.equal(seen(w)[1].message.mentions.length, 1);
+});
+
+test("sticker-blocker: a blocked sticker is a line of text, until you allow it again", async () => {
+  const w = await world("sticker-blocker");
+  const m = w.message({ id: "500", content: "", stickerItems: [{ id: "7", name: "Wave", format_type: 1 }] });
+  const row = (x) => { const r = w.row(x); r.message.stickers = r.message.stickers || []; return r.message; };
+  await w.menu(m);
+  await w.press("Block sticker");
+  assert.match(w.rowText(m), /Blocked sticker: Wave/);
+  assert.deepEqual(plain(row(m).stickers), []);
+  await w.menu(m);
+  await w.press("Allow sticker");
+  assert.equal(w.rowText(m), "");
+  assert.deepEqual(Object.keys(await w.menu({ content: "x" })), []);
+});
+
+test("reply-ping-control: answers to you always ping, never, or by person", async () => {
+  const reply = { message_reference: { channel_id: "10", message_id: "500" }, referenced_message: { id: "500", author: { id: ME } }, type: 19 };
+  const pinged = async (settings, m) => { const w = await world("reply-ping-control", settings); w.message({ id: "500", author: ME }); await incoming(w, { ...reply, ...m }); return seen(w)[0].message.mentions.some((x) => x.id === ME); };
+  assert.equal(await pinged({ mode: "Always" }, {}), true);
+  assert.equal(await pinged({ mode: "Never" }, { mentions: [{ id: ME }] }), false);
+  assert.equal(await pinged({ mode: "As they send it" }, { mentions: [{ id: ME }] }), true);
+  assert.equal(await pinged({ mode: "Never", always: "200" }, {}), true);
+  assert.equal(await pinged({ mode: "Always", never: "200" }, { mentions: [{ id: ME }] }), false);
+  assert.equal(await pinged({ mode: "Never" }, { mentions: [{ id: ME }], referenced_message: { id: "501", author: { id: "300" } }, message_reference: { channel_id: "10", message_id: "501" } }), true, "an answer to someone else that mentions you");
+});
+
+test("voice-channel-log: who came, went, turned the camera on, for the channel you're in", async () => {
+  const w = await world("voice-channel-log");
+  await inVoice(w);
+  await voice(w, { userId: ME, channelId: "40" });
+  await voice(w, { userId: "200", channelId: "40" });
+  await voice(w, { userId: "200", channelId: "40", oldChannelId: "40", selfVideo: true });
+  await voice(w, { userId: "200", channelId: "40", oldChannelId: "40", selfVideo: true, mute: true });
+  await voice(w, { userId: "200", channelId: "41", oldChannelId: "40" });
+  await voice(w, { userId: "300", channelId: "41" });
+  const log = (await w.command("voicelog")).local[0];
+  assert.match(log, /Lounge/);
+  assert.deepEqual(log.split("\n").slice(1).map((l) => l.replace(/^.*?\*\*/, "").replace("**", "")), ["Me joined", "Ada joined", "Ada turned on the camera", "Ada was muted by the server", "Ada moved to Games"]);
+  await w.command("voicelog", { clear: true });
+  assert.match((await w.command("voicelog")).local[0], /nothing/i);
+});
+
+test("voice-join-messages: a line in a friend's DM when they join a voice channel you can see", async () => {
+  const w = await world("voice-join-messages");
+  await inVoice(w);
+  w.D.voice = { "300": { userId: "300", channelId: "40" } };
+  await voice(w, { userId: "200", channelId: "40" });
+  let said = seen(w);
+  assert.deepEqual([said.length, said[0].channelId, said[0].message.author.id, said[0].message.flags & 64], [1, "20", "200", 64]);
+  assert.match(said[0].message.content, /^Joined voice channel <#40> with <@300>$/);
+  await voice(w, { userId: "200", channelId: "41", oldChannelId: "40" });
+  await voice(w, { userId: "300", channelId: "41" });
+  assert.equal(seen(w).length, 1, "moving, and people who are no friends");
+  const quiet = await world("voice-join-messages", { ignored: "200" });
+  await inVoice(quiet);
+  await voice(quiet, { userId: "200", channelId: "40" });
+  assert.equal(seen(quiet).length, 0);
+});
+
+test("voice-rejoin: back into the call after a restart, if it isn't too long ago and someone is there", async () => {
+  const joins = (w) => plain(w.D.calls.filter((c) => c[0] === "selectVoiceChannel")).map((c) => c[1]);
+  const run = async (settings, away, others) => {
+    const w = await world("voice-rejoin", settings);
+    await inVoice(w);
+    await voice(w, { userId: ME, channelId: "40", guildId: "1" });
+    w.stop();
+    w.D.voice = others ? { "200": { userId: "200", channelId: "40" } } : {};
+    w.D.voiceChannelId = null;
+    await w.wait(away);
+    w.fushicho.plugins.start("equicord-voice-rejoin");
+    await w.dispatch({ type: "CONNECTION_OPEN" });
+    await w.wait(4000);
+    return joins(w);
+  };
+  assert.deepEqual(await run({}, 5000, true), ["40"]);
+  assert.deepEqual(await run({}, 90000, true), [], "too long ago");
+  assert.deepEqual(await run({}, 5000, false), [], "nobody is there");
+  assert.deepEqual(await run({ empty: true }, 5000, false), ["40"]);
+  const left = await world("voice-rejoin");
+  await inVoice(left);
+  await voice(left, { userId: ME, channelId: "40" });
+  await voice(left, { userId: ME, channelId: null });
+  await left.dispatch({ type: "CONNECTION_OPEN" });
+  await left.wait(4000);
+  assert.deepEqual(joins(left), []);
+});
+
+test("voice-stats: how long you were in calls with someone, kept over a restart", async () => {
+  const w = await world("voice-stats");
+  await inVoice(w);
+  w.D.voice = { "200": { userId: "200", channelId: "40" } };
+  await voice(w, { userId: ME, channelId: "40" });
+  await w.wait(90000);
+  await voice(w, { userId: "200", channelId: null, oldChannelId: "40" });
+  await w.wait(60000);
+  assert.match((await w.command("voicetime", { user: "200" })).local[0], /1m 3\ds|1m 29s/);
+  w.stop();
+  w.fushicho.plugins.start("equicord-voice-stats");
+  assert.match((await w.command("voicetime", {})).local[0], /1\. Ada.*1m/);
+  assert.match((await w.command("voicetime", { user: "300" })).local[0], /not/);
+});
+
+test("random-voice: joins a channel that fits, or says there is none", async () => {
+  const w = await world("random-voice", { people: 1 });
+  await inVoice(w);
+  w.D.vocal = [w.D.channels["40"], w.D.channels["41"], { id: "42", type: 13, guild_id: "1", name: "Stage" }];
+  w.D.voice = { "200": { userId: "200", channelId: "41" }, "300": { userId: "300", channelId: "42" } };
+  await w.command("randomvoice");
+  const joins = () => plain(w.D.calls.filter((c) => c[0] === "selectVoiceChannel")).map((c) => c[1]);
+  assert.deepEqual(joins(), ["41"]);
+  w.D.channels["41"].userLimit = 1;
+  assert.match((await w.command("randomvoice")).local[0], /no voice channel/i);
+  assert.equal(joins().length, 1);
+});
+
+test("i-remember-you: people you answered or mentioned, by server", async () => {
+  const w = await world("i-remember-you");
+  w.message({ id: "500" });
+  await w.send("hello <@300> and <@200>");
+  await w.send("yes", { messageReference: { channel_id: "20", message_id: "500" } }, "20");
+  const all = (await w.command("remembered")).local[0];
+  assert.match(all, /\*\*Home\*\*[\s\S]*ada[\s\S]*`200`/);
+  assert.match(all, /\*\*Direct messages\*\*/);
+  assert.ok(!/bob/.test(all), "bots aren't kept");
+  assert.match((await w.command("remembered", { search: "zz" })).local[0], /Nobody/);
+});
+
+test("pin-icon: a pin on pinned messages", async () => {
+  const w = await world("pin-icon");
+  assert.match(w.row({ content: "x", pinned: true }).message.edited, /📌/);
+  assert.equal(w.row(w.message({ id: "2", content: "x" })).message.edited, w.row(w.message({ id: "3", content: "x" })).message.edited);
+});
+
+const STATUS = { modules: [{ id: 6011, code: `var now = "online"; module.exports = { StatusSetting: { getSetting: function () { return now; }, updateSetting: function (v) { now = v; __test.discord.status = v; } }, CustomStatusSetting: {} };` }] };
+test("status-while-active: another status while you're in a call, then the old one", async () => {
+  const w = await world("status-while-active", {}, STATUS);
+  await inVoice(w);
+  await voice(w, { userId: ME, channelId: "40" });
+  assert.equal(w.D.status, "dnd");
+  await voice(w, { userId: "200", channelId: "40" });
+  await voice(w, { userId: ME, channelId: null });
+  assert.equal(w.D.status, "online");
+  await voice(w, { userId: ME, channelId: "40" });
+  w.stop();
+  assert.equal(w.D.status, "online", "also when it's turned off in a call");
+});
+
+test("hop-on: opens your link when someone says the words in the open channel, not again and again", async () => {
+  const w = await world("hop-on", { url: "https://play.example/" });
+  const opened = () => (w.T.opened || []).length;
+  await incoming(w, { content: "Hop on FN!!" });
+  await incoming(w, { content: "hop on fortnite" });
+  assert.equal(opened(), 1);
+  const no = await world("hop-on", {});
+  await incoming(no, { content: "hop on fn", channel_id: "11" });
+  await incoming(no, { content: "hop on fn" }, { optimistic: true });
+  await incoming(no, { content: "hop on" });
+  assert.equal((no.T.opened || []).length, 0);
+});
+
+test("rich-magnet-links: the file's name in place of the long link", async () => {
+  const w = await world("rich-magnet-links");
+  const link = "magnet:?xt=urn:btih:abc&dn=Big+Buck%20Bunny&tr=udp";
+  const nodes = plain(w.row({ content: "get " + link + " now" }).message.content);
+  assert.deepEqual(nodes, [{ type: "text", content: "get " }, { type: "link", target: link, content: [{ type: "text", content: "🧲 Big Buck Bunny" }] }, { type: "text", content: " now" }]);
+  assert.match(textOf(w.row(w.message({ id: "3", content: "magnet:?xt=urn%" })).message.content), /unknown file/);
+  await w.menu({ content: "get " + link });
+  await w.press("Copy magnet link");
+  assert.equal(w.D.copied, link);
+});
+
+test("ignore-calls: for now or for good, from a message in the DM", async () => {
+  const w = await world("ignore-calls");
+  const ring = async () => { await w.dispatch({ type: "CALL_CREATE", channelId: "20", ringing: [ME, "200"] }); return plain(w.D.dispatched.at(-1).ringing); };
+  assert.deepEqual(await ring(), [ME, "200"]);
+  const m = w.message({ id: "600", channel_id: "20" });
+  await w.menu(m);
+  await w.press("Ignore calls for now");
+  assert.deepEqual(await ring(), ["200"]);
+  await w.menu(m);
+  await w.press("Stop ignoring calls");
+  await w.menu(m);
+  await w.press("Always ignore calls");
+  assert.deepEqual(await ring(), ["200"]);
+  assert.deepEqual(Object.keys(await w.menu({ content: "in a server" })), []);
+});
+
+test("friend-tags: your own tags for people, and a list of everyone with one", async () => {
+  const w = await world("friend-tags");
+  assert.match((await w.command("friendtag", { tag: "School", user: "200" })).local[0], /Ada/);
+  await w.command("friendtag", { tag: "Games", user: "200" });
+  await w.command("friendtag", { tag: "games", user: "300" });
+  assert.match((await w.command("friendtags")).local[0], /\*\*School\*\*: Ada\n\*\*Games\*\*: Ada, bob/);
+  assert.match((await w.command("friendtags", { search: "&school" })).local[0], /Ada.*@me\/20/s);
+  await w.command("friendtag", { tag: "school", user: "200" });
+  assert.ok(!/School/.test((await w.command("friendtags")).local[0]), "a second time takes it away");
+});
+
+test("husk: reacts with your emoji, the server's own of that name first", async () => {
+  const modules = [{ id: 6010, code: `var D = __test.discord; module.exports = { addReaction: function (c, m, e) { (D.reacted = D.reacted || []).push([c, m, e.id, e.name]); return Promise.resolve(); }, removeReaction: function () {} };` },
+    { id: 6012, code: `function E() {} E.prototype.getName = function () { return "EmojiStore"; }; E.prototype.getGuildEmoji = function (g) { return g === "1" ? [{ id: "55", name: "husk" }] : []; }; module.exports = new E(); module.exports._dispatchToken = "x"; module.exports.addChangeListener = function () {};` }];
+  const w = await world("husk", {}, { modules });
+  await w.menu({ content: "x" });
+  await w.press("Husk");
+  assert.deepEqual(plain(w.D.reacted), [["10", "500", "55", "husk"]]);
+  await w.menu(w.message({ id: "600", channel_id: "20" }));
+  await w.press("Husk");
+  assert.deepEqual(plain(w.D.reacted.at(-1)), ["20", "600", "1026532993923293184", "husk"]);
+});
+
+test("cancel-friend-request: from the menu of someone you asked", async () => {
+  const w = await world("cancel-friend-request", {}, { modules: [{ id: 6013, code: `module.exports = { cancelFriendRequest: function (id) { __test.discord.cancelled = id; return Promise.resolve(); }, addRelationship: function () {} };` }] });
+  assert.deepEqual(Object.keys(await w.menu(w.message({ id: "2", author: "300" }))), []);
+  w.D.relations = { "300": 4 };
+  await w.menu(w.message({ id: "2", author: "300" }));
+  await w.press("Cancel friend request");
+  assert.equal(w.D.cancelled, "300");
+});
+
+test("github-repos: the projects of someone who linked GitHub", async () => {
+  const w = await world("github-repos", {}, { fetch: answers({ "api.github.com/user/77/repos": [{ name: "small", html_url: "https://github.com/ada/small", stargazers_count: 1, language: null, fork: false }, { name: "engine", html_url: "https://github.com/ada/engine", description: "Counts", stargazers_count: 9, language: "Rust", fork: false }] }) });
+  w.D.http = () => ({ ok: true, body: { connected_accounts: [{ type: "steam", id: "1", name: "x" }, { type: "github", id: "77", name: "ada-l" }] } });
+  const out = (await w.command("githubrepos", { user: "200" })).local[0];
+  assert.match(out, /ada-l/);
+  assert.ok(out.indexOf("engine") < out.indexOf("small"), out);
+  assert.match(out, /Rust.*9|9.*Rust/);
+  w.D.http = () => ({ ok: true, body: { connected_accounts: [] } });
+  assert.match((await w.command("githubrepos", { user: "200" })).local[0], /no GitHub/i);
+});
+
+test("copy-profile-colors: both colours of a profile", async () => {
+  const w = await world("copy-profile-colors");
+  w.D.http = () => ({ ok: true, body: { user_profile: { theme_colors: [255, 0xabcdef] }, guild_member_profile: { theme_colors: null } } });
+  await w.menu({ content: "x" });
+  await w.press("Copy profile colours");
+  assert.equal(w.D.copied, "Primary-color #0000ff, Secondary-Color #abcdef");
+  w.D.http = () => ({ ok: true, body: { user_profile: {} } });
+  await w.press("Copy profile colours");
+  assert.match(w.toasts().at(-1), /no/i);
+});
+
+test("message-translate: other languages become yours on their own, once per message", async () => {
+  let asked = 0;
+  const google = (url, o) => { asked++; const text = decodeURIComponent(o.body.slice(2)); const de = /^Hallo/.test(text); return Promise.resolve({ status: 200, text: () => Promise.resolve(JSON.stringify([[[de ? "Hello" : text, text]], null, de ? "de" : "en", null, null, null, 0.97])) }); };
+  const w = await world("message-translate", {}, { fetch: google });
+  const m = w.message({ id: "500", content: "Hallo" });
+  const chat = w.openChat();
+  w.row(m); w.row(m);
+  await w.draw();
+  assert.equal(asked, 1);
+  assert.match(textOf(chat.rows["500"].message.content), /^Hello/);
+  assert.match(textOf(w.row(m).message.content) + w.row(m).message.edited, /translated/);
+  assert.equal(w.rowText(w.message({ id: "501", content: "Good day" })), "Good day");
+  await w.draw();
+  assert.equal(w.rowText(w.D.messages["501"]), "Good day");
+  w.row(w.message({ id: "502", author: ME, content: "Hallo" }));
+  await w.draw();
+  assert.equal(asked, 2, "your own stay");
+  const both = await world("message-translate", { show: "The original, the translation below" }, { fetch: google });
+  const n = both.message({ id: "500", content: "Hallo" });
+  both.row(n);
+  await both.draw();
+  assert.match(both.rowText(n), /^Hallo\n-# Hello/, "as Discord's small text, so that it formats it");
+});
+
+test("show-message-embeds: asks Discord for the preview a link has none of", async () => {
+  const w = await world("show-message-embeds");
+  w.D.http = (verb, o) => ({ ok: true, body: { embeds: [{ url: "https://a.example/x", title: "X" }], asked: o } });
+  const m = w.message({ id: "500", content: "see <https://a.example/x>" });
+  await w.menu(m);
+  await w.press("Show previews");
+  const call = plain(w.D.calls.filter((c) => c[0] === "http.post").at(-1)[1]);
+  assert.deepEqual([call.url, call.body], ["/unfurler/embed-urls", { urls: ["https://a.example/x"] }]);
+  const update = plain(w.D.dispatched).filter((e) => e.type === "MESSAGE_UPDATE").at(-1);
+  assert.equal(update.message.embeds[0].title, "X");
+  assert.deepEqual(Object.keys(await w.menu(w.message({ id: "501", content: "no link" }))), []);
+  assert.deepEqual(Object.keys(await w.menu(w.message({ id: "502", content: "https://a.example/x", embeds: [{ url: "https://a.example/x" }] }))), []);
+});
+
+test("message-translate: after a failure it rests a minute, then asks again", async () => {
+  let asked = 0, down = true;
+  const google = () => { asked++; return down ? Promise.reject(new Error("offline")) : Promise.resolve({ status: 200, text: () => Promise.resolve(JSON.stringify([[["Hello", "Hallo"]], null, "de", null, null, null, 0.97])) }); };
+  const w = await world("message-translate", {}, { fetch: google });
+  const list = ["500", "501", "502", "503"].map((id) => w.message({ id, content: "Hallo " + id }));
+  list.forEach((m) => w.row(m));
+  await w.wait(1000);
+  const before = asked;
+  assert.ok(before <= 2, "asked " + before + " times while offline");
+  down = false;
+  list.forEach((m) => w.row(m));
+  await w.wait(1000);
+  assert.equal(asked, before, "rests");
+  await w.wait(60000);
+  list.forEach((m) => w.row(m));
+  await w.wait(5000);
+  assert.equal(asked, before + 4);
+  assert.match(w.rowText(list[3]), /Hello/);
+});
+
+test("a call on your computer is not one on this phone: no rejoining, no other status", async () => {
+  const w = await world("voice-rejoin");
+  await inVoice(w);
+  await voice(w, { userId: ME, channelId: "40" });
+  await voice(w, { userId: ME, channelId: null });
+  w.D.voice = { "200": { userId: "200", channelId: "41" } }; // where this phone isn't
+  await w.dispatch({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: ME, channelId: "41" }] });
+  await w.dispatch({ type: "CONNECTION_OPEN" });
+  await w.wait(4000);
+  assert.deepEqual(plain(w.D.calls.filter((c) => c[0] === "selectVoiceChannel")), []);
+  const s = await world("status-while-active", {}, STATUS);
+  await s.dispatch({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: ME, channelId: "41" }] });
+  assert.equal(s.D.status, undefined);
+});

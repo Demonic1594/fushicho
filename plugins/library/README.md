@@ -1,6 +1,6 @@
 # Plugin library
 
-132 plugins written for Fushicho after ones people know from other Discord
+157 plugins written for Fushicho after ones people know from other Discord
 clients. In the app: Settings > Fushicho > Plugins > Plugin library. There you
 browse them by the client they come from and get the ones you want; nothing
 else is downloaded.
@@ -66,31 +66,56 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [User messages pronouns](vencord/user-messages-pronouns.js) | Shows people's pronouns next to the time of their messages.<br>*Different here:* Only for people whose profile Discord has loaded, for example because you opened it once; it doesn't load profiles by itself. | UserMessagesPronouns | Tyman, TheKodeToad, Ven, Elvyra |
 | [View raw](vencord/view-raw.js) **Built in** | Shows a message as it was typed, markdown and all, and copies its raw data.<br>*Different here:* Works on messages only, not on servers, roles or profiles. | ViewRaw | KingFish, Ven, rad, ImLvna |
 
-## After Equicord (20)
+## After Equicord (45)
 
 [Equicord](https://github.com/Equicord/Equicord)
 
 | Plugin | What it does | Original | Made by |
 |---|---|---|---|
 | [@someone](equicord/at-someone.js) | @someone in what you send becomes a random member.<br>*Different here:* @someone isn't in the list Discord shows while you type; write it out. | AtSomeone | Joona |
+| [Block keywords](equicord/block-keywords.js) | Hides messages that contain words you choose.<br>*Different here:* The messages are gone, without the "blocked messages" line. Your own always stay. | BlockKeywords | catcraft, secp192k1 |
+| [Cancel friend request](equicord/cancel-friend-request.js) | Takes back a friend request you sent, from the menu of that person's message.<br>*Different here:* In a message's menu instead of on the profile. | CancelFriendRequest | omaw |
+| [Content warning](equicord/content-warning.js) | Covers messages that contain words you choose, until you tap them.<br>*Different here:* Uses Discord's spoiler cover instead of a blur. Capitals don't matter. | ContentWarning | camila314 |
+| [Copy profile colors](equicord/copy-profile-colors.js) | Copies the two colours of someone's profile.<br>*Different here:* In a message's menu instead of a person's. | CopyProfileColors | Crxa, Cortex, Gir0fa |
 | [Copy user mention](equicord/copy-user-mention.js) | Adds "Copy user mention" to a message's menu.<br>*Different here:* In a message's menu, for the person who wrote it. | CopyUserMention | Cortex, castdrian |
 | [Custom user colors](equicord/custom-user-colors.js) | Gives a person's name the colour you choose.<br>*Different here:* Colours names in the chat, not in the lists of members and messages. | CustomUserColors | mochienya |
 | [Decode Base64](equicord/decode-base64.js) | Adds "Decode Base64" to the menu of messages that hold such a text.<br>*Different here:* Only in the menu of messages where something readable comes out, not on every message. | DecodeBase64 | ThePirateStoner |
 | [Draft navigator](equicord/draft-navigator.js) | /drafts lists the messages you began and didn't send, with a link to each chat.<br>*Different here:* A command instead of a list behind a button. | DraftNavigator | rot |
 | [Export messages](equicord/export-messages.js) | Adds "Export message" to a message's menu: shares it as text, with its files and embeds.<br>*Different here:* Opens Android's share sheet, where you can save it or send it on, instead of saving a file. | ExportMessages | veygax, dat_insanity |
+| [Friend tags](equicord/friend-tags.js) | Give people tags of your own and list everyone with a tag.<br>*Different here:* /friendtags lists and searches them; the original adds them to Discord's search. | FriendTags | Samwich |
 | [Friendship ranks](equicord/friendship-ranks.js) | Shows a rank for how long you have been friends.<br>*Different here:* Next to the name in the chat and with /friendship, instead of a badge on the profile. | FriendshipRanks | Samwich, lucabeyer |
 | [Ghosted](equicord/ghosted.js) | /ghosted lists the direct messages that wait for your answer.<br>*Different here:* A command instead of a button with a number. /unghost takes someone off the list until they write again. | Ghosted | vei, sadan, justjxke, iamme |
+| [GitHub repos](equicord/github-repos.js) | /githubrepos lists the projects of someone who linked GitHub to their profile.<br>*Different here:* A command instead of a card on the profile, and without the projects of their organisations. | GitHubRepos | talhakf, Panniku, benjii |
 | [Google that](equicord/google-that.js) | /googlethat sends a link to a web search. | GoogleThat | Samwich, KrystalSkull |
+| [Hop on](equicord/hop-on.js) | Opens a link of yours when someone in the open chat says the words you set.<br>*Different here:* Opens web links, which start the app that handles them, not the address of a launcher. At most once in 30 seconds. | HopOn | ImLvna |
+| [Husk](equicord/husk.js) | Adds "Husk" to a message's menu: reacts with one emoji of your choice.<br>*Different here:* The menu row has the name of the emoji you set. | Husk | nin0dev |
+| [I remember you](equicord/i-remember-you.js) | Keeps a list of the people you answered or mentioned, by server, in case you lose touch.<br>*Different here:* /remembered shows the list, instead of a page in the settings. It stays on this phone. | IRememberYou | zoodogood, keircn, tt |
+| [Ignore calls](equicord/ignore-calls.js) | Calls from people or groups you pick don't ring, for now or for good.<br>*Different here:* In the menu of a message in that chat. "For now" lasts until Discord restarts. A call that comes in while Discord is closed still rings: Android shows it. | IgnoreCalls | TheArmagan, thororen |
 | [Ingtoninator](equicord/ingtoninator.js) | Adds -ington to a random word of what you send.<br>*Different here:* /ingtoninator turns it on and off, instead of a button by the message box. Names of emojis and code stay. | Ingtoninator | zyqunix |
 | [Invite defaults](equicord/invite-defaults.js) | New server invites expire when you say and can be used as often as you say. | InviteDefaults | VillainsRule |
 | [Last active](equicord/last-active.js) | Jumps to the last message someone wrote in a channel.<br>*Different here:* In a message's menu, and /lastmessage for yours or anyone's. | LastActive | Crxa |
 | [Markdown tables](equicord/markdown-tables.js) | Shows tables written with \| and - lined up.<br>*Different here:* The phone's chat can't draw tables, so they are lined up in a code block; names and bold text in them become plain text. | MarkdownTables | yafyx |
+| [Message fetch timer](equicord/message-fetch-timer.js) | Shows how long a channel's messages took to load.<br>*Different here:* A short note after loading and /fetchtime, instead of a number by the message box. | MessageFetchTimer | GroupXyz |
+| [Message notifier](equicord/message-notifier.js) | Tells you when people you choose write somewhere else.<br>*Different here:* A short note at the bottom of the screen that shows the start of the message; tapping it does nothing. You choose people in a message's menu. | MessageNotifier | cassie, mochienya |
+| [Message translate](equicord/message-translate.js) | Translates messages in other languages on its own as they appear.<br>*Different here:* Servers, channels and people to leave out share one field. | MessageTranslate | creations |
 | [More commands](equicord/more-commands.js) | /choose, /rolldice, /flipcoin, /ask, /randomanimal, /randomnumber, /transform, /wordcount, /countdown and more.<br>*Different here:* Without the commands that tell about a computer, change pictures or only send a face. Morse code, uwu and mocking text are plugins of their own here. | MoreCommands | Arjix, amy, Samu, zyqunix, ShadyGoat, thororen, Korbo, nyx, Samwich |
+| [Pin icon](equicord/pin-icon.js) | Shows a pin on messages that are pinned.<br>*Different here:* After the text, in the place of "(edited)". | PinIcon | iamme |
 | [Polish wording](equicord/polish-wording.js) | Adds missing apostrophes to what you send; also capitals and full stops if you like.<br>*Different here:* Leaves "ill", "shed" and "wed" alone, which are words of their own. English only, like the original. | PolishWording | Samwich, WKoA |
+| [Random voice](equicord/random-voice.js) | /randomvoice joins a random voice channel in one of your servers.<br>*Different here:* A command instead of a button. Filters by how many people are there; without the filters for free places, camera and mute. | RandomVoice | xijexo, omaw, thororen |
 | [Repeat messages](equicord/repeat-messages.js) | Adds "Repeat" to a message's menu: sends the same again.<br>*Different here:* Repeating with a reply is a row of its own in the menu, instead of holding Shift. | RepeatMessages | Tolgchu, thororen |
+| [Reply ping control](equicord/reply-ping-control.js) | Answers to your messages never ping you, always do, or only those of people you pick.<br>*Different here:* Can also leave it to the sender. An answer that names you in its text still counts. Notifications while Discord is closed come from its servers. | ReplyPingControl | ant0n, MrDiamond, keircn |
+| [Rich magnet links](equicord/rich-magnet-links.js) | Shows the file's name instead of a long magnet link.<br>*Different here:* Also a row in the message's menu to copy the link. | RichMagnetLinks | cassie, mochienya, secp192k1 |
 | [Scheduled messages](equicord/scheduled-messages.js) | /schedule sends a message at a later time, while Discord is running.<br>*Different here:* Commands instead of a button and a window: /schedule, /scheduled and /unschedule. Text only, no files. | ScheduledMessages | mmeta, prism |
+| [Show message embeds](equicord/show-message-embeds.js) | Adds "Show previews" to messages with links that have no preview.<br>*Different here:* For all links of a message at once. Only you see them, until the channel is loaded again. | ShowMessageEmbeds | Suffocate |
 | [Signature](equicord/signature.js) | Puts a line of yours under every message you send.<br>*Different here:* /signature or the settings turn it on and off, instead of a button by the message box. A message that would get too long goes out without it. | Signature | Ven, Rini, ImBanana, KrystalSkull |
+| [Silence users](equicord/silence-users.js) | Mentions by people you choose no longer count: no ping, no red number.<br>*Different here:* Works while Discord is open. Notifications that Android shows while it's closed come from Discord's servers. | SilenceUsers | dka |
+| [Status while active](equicord/status-while-active.js) | Changes your status while you are in a call, and back afterwards.<br>*Different here:* Only for calls on this phone. | StatusWhileActive | smuki |
+| [Sticker blocker](equicord/sticker-blocker.js) | Hides stickers you don't want to see.<br>*Different here:* Shows a line of small text in place of the sticker, no picture of a cat. You block stickers in a message's menu, not in the sticker picker. | StickerBlocker | Samwich |
 | [Talk in reverse](equicord/talk-in-reverse.js) | Sends what you type backwards, after /reverse.<br>*Different here:* /reverse turns it on and off, instead of a button by the message box. Mentions, emojis and links keep working. | TalkInReverse | Tolgchu |
+| [Voice channel log](equicord/voice-channel-log.js) | /voicelog shows who joined, left or did something in your call.<br>*Different here:* A command instead of a window. Sounds are named, not played again; activities aren't listed. The log is empty after a restart, like the original's. | VoiceChannelLog | Sqaaakoi, thororen, nyx, Moxxie, Fres, amy |
+| [Voice join messages](equicord/voice-join-messages.js) | Shows a line in a friend's direct messages when they join a voice channel. | VoiceJoinMessages | Sqaaakoi, thororen |
+| [Voice rejoin](equicord/voice-rejoin.js) | Takes you back into your call when Discord restarts. | VoiceRejoin | omaw, keircn |
+| [Voice stats](equicord/voice-stats.js) | /voicetime shows how long you have been in calls with people.<br>*Different here:* A command, with a list of the people you talked with longest, instead of a line on the profile. | VoiceStats | Moowi |
 | [Write upper case](equicord/write-upper-case.js) | Starts each sentence you send with a capital letter.<br>*Different here:* Code stays as you typed it. | WriteUpperCase | Samwich, KrystalSkull |
 
 ## After Aliucord (32)
