@@ -141,6 +141,14 @@ export const DISCORD_MODULES = [
   { id: 5041, code: `${STATE}
     module.exports = { getConstants: function () { return {}; }, updateRows: function (tag, rows) { if (D.shown) D.shown(JSON.parse(rows)); } };
     D.nativeList = module.exports;` },
+  // The chat itself: a memo component that hands the phone's list what to do on taps. It stays on screen, so it is made once.
+  atPath(5044, "modules/messages/native/MessagesRenderer.tsx", `${STATE}
+    var React = require(${IDS.react}), handlers = {};
+    ["onTapLink", "onTapImage", "onTapInlineCode", "onTapMessageReply"].forEach(function (k) { handlers[k] = function (e) { D.tapped.push([k, e.nativeEvent]); }; });
+    D.tapped = [];
+    function Messages(p) { return React.createElement("Fragment", null, [React.createElement("Chat", Object.assign({ key: "chat" }, handlers)), React.createElement("Tracker", { key: "t" })]); }
+    exports.default = { type: Messages, compare: null };
+    D.chatElement = function () { return D.drawnChat = exports.default.type({}).props.children[0]; }`),
   { id: 5021, code: `${STATE}
     module.exports = { openLazy: function (p, key, props) { D.sheet = { promise: p, key: key, props: props }; }, hideActionSheet: function (key) { D.calls.push(["hideActionSheet", key]); } };` },
   { id: 5022, code: `
@@ -268,6 +276,13 @@ export async function discordWorld(o = {}) {
     D.view.update();
     w.chat.changes.length = 0;
     return w.chat;
+  };
+  /** A tap in the chat, as the phone reports it: `prop` such as "onTapLink". Returns what reached Discord's own code. */
+  w.tap = async (prop, nativeEvent) => {
+    const before = D.tapped.length;
+    (D.drawnChat || D.chatElement()).props[prop]({ nativeEvent });
+    await w.settle();
+    return Array.from(D.tapped).slice(before).map((t) => t[1]);
   };
   /** The chat row Discord would draw for a message. */
   w.row = (m, extra = {}) => new D.RowManager().generate({ rowType: 1, message: m.id ? m : w.message(m), ...extra });

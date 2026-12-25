@@ -16,6 +16,7 @@ import { type Cancel, errorMessage, later } from "./util";
  *   onEdit(fn)          before an edit is sent
  *   onReply(fn)         before the reply bar opens
  *   onUpload(fn)        before a file is uploaded
+ *   onTap(what, fn)     when a link, picture, code or reply in the chat is tapped
  *   onRow(fn)           after Discord built a message's chat row
  *   beforeRow(fn)       before it does
  *   addMessageAction()  a row in a message's long-press menu
@@ -73,6 +74,10 @@ const SPOILER_FLAG = 8; // in an attachment's flags
 const SHEET_KEY = "MessageLongPressActionSheet";
 // Android opens the message menu itself, without openLazy (seen on Discord 350).
 const SHEET_PATH = "modules/messages/native/long_press/LongPressMessageActionSheet.tsx";
+// The chat's list, and what it calls when something in it is tapped.
+const CHAT_PATH = "modules/messages/native/MessagesRenderer.tsx";
+const TAPS: Record<string, string> = { link: "onTapLink", image: "onTapImage", code: "onTapInlineCode", reply: "onTapMessageReply" };
+const MAX_CHAT_DEPTH = 6;
 const GROUP_KEY = "fushicho-actions";
 const MAX_SHEET_DEPTH = 12;
 const MAX_TREE_NODES = 4000;
@@ -491,7 +496,65 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     if (!contentOf(row).length) row.content = [{ type: "text", content: "\u200b" }];
   }
 
-  /** The helper for one plugin run. */
+  // ----------------------------------------------------- taps in the chat
+  // A chat keeps the functions it got when it was opened. Ours go in front of them from the first plugin
+  // on, so that one turned on later also works in the chat already on screen.
+  const taps: Record<string, { first: Fn[]; last: Fn[] }> = {};
+  function tapHooks(what: string): Fn[] { return taps[what] ? taps[what].first.concat(taps[what].last) : []; }
+  const fronts = new WeakSet<Fn>();
+  let tapsWatched = false;
+  let reported: any = null; // what the chat drawn last calls on taps
+  function front(what: string, original: Fn): Fn {
+    const ours = function (event: any): void {
+      const asked = tapHooks(what);
+      const native = event && event.nativeEvent;
+      if (!asked.length || !native) return original(event);
+      let passed = event;
+      const ask = function (i: number): void {
+        if (i >= asked.length) return original(passed);
+        const verdict = asked[i](native);
+        if (verdict === false) return;
+        if (!verdict || typeof verdict.then !== "function") return ask(i + 1);
+        passed = { nativeEvent: native }; // React empties the event it gave once this returns
+        verdict.then(function (v: any) { if (v !== false) ask(i + 1); }).then(undefined, function (e: unknown) { deps.log.error("handling a tap failed:", e); });
+      };
+      ask(0);
+    };
+    fronts.add(ours);
+    return ours;
+  }
+  function putInFront(tree: any, depth: number): boolean {
+    if (Array.isArray(tree)) return tree.some(function (t) { return putInFront(t, depth + 1); });
+    if (!isElement(tree) || depth > MAX_CHAT_DEPTH) return false;
+    const p = tree.props;
+    if (typeof p[TAPS.link] !== "function") return putInFront(p.children, depth + 1);
+    Object.keys(TAPS).forEach(function (what) {
+      const now = p[TAPS[what]];
+      if (typeof now === "function" && !fronts.has(now)) p[TAPS[what]] = front(what, now);
+    });
+    reported = p;
+    return true;
+  }
+  function watchTaps(): void {
+    if (tapsWatched) return;
+    tapsWatched = true;
+    deps.scope.waitForPath(CHAT_PATH, function (m) {
+      const holder = m && m.default && typeof m.default === "object" ? m.default : m;
+      const key = holder === m ? "default" : typeof holder.render === "function" ? "render" : "type";
+      if (!holder || typeof holder[key] !== "function") return deps.log.warn("Discord's chat changed: plugins don't see taps in it");
+      deps.scope.patcher.after(holder, key, function (_args, tree) {
+        putInFront(tree, 0);
+        Object.keys(TAPS).forEach(function (what) { if (tapHooks(what).length) missingTap(what); });
+      });
+    });
+  }
+  const tapLogs = new Set<string>();
+  function missingTap(what: string): void {
+    if (!reported || typeof reported[TAPS[what]] === "function" || tapLogs.has(what)) return;
+    tapLogs.add(what);
+    deps.log.warn("Discord's " + TAPS[what] + " was not found: plugins don't see those taps");
+  }
+
   // ------------------------------------------------- drawing rows again
   // An open chat keeps the rows it drew, and only those whose message differs from the one drawn go to
   // the phone's list. What a plugin does to a row is no part of the message, so Discord would only show
@@ -772,7 +835,9 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     if (loading && typeof loading.then === "function") loading.then(undefined, function (e: unknown) { deps.log.warn("the channel could not be loaded again:", errorMessage(e)); });
   }
 
+  /** The helper for one plugin run. */
   function forPlugin(id: string, scope: Scope, log: Logger): any {
+    watchTaps();
     function fail(what: string, e: unknown): void {
       log.error(what + " failed:", e);
       deps.toast(what + " failed: " + errorMessage(e));
@@ -1017,6 +1082,31 @@ export function createDiscordHelpers(deps: DiscordDeps) {
         }
         scope.patcher.before(proto, method, function (this: any) { fn(this); });
       });
+    }
+
+    /**
+     * When something in the chat is tapped, before Discord acts on it: a
+     * "link", "image", "code" (between backticks) or "reply" (the bar above an
+     * answer). `fn(event)` gets what the phone reports; false, or a promise of
+     * false, keeps the tap from Discord and from those asked later. `last`:
+     * asked after the others, for a plugin that takes every tap of a kind.
+     */
+    function onTap(what: string, fn: (event: any) => any, last?: boolean): void {
+      if (!Object.prototype.hasOwnProperty.call(TAPS, what) || typeof fn !== "function") throw new TypeError("onTap needs one of " + Object.keys(TAPS).join(", ") + " and a function");
+      const broken = function (e: unknown): void { log.error("looking at a tapped " + what + " failed:", e); };
+      const own = function (event: any): any {
+        try {
+          const verdict = fn(event);
+          return verdict && typeof verdict.then === "function" ? verdict.then(undefined, broken) : verdict;
+        } catch (e) {
+          return broken(e);
+        }
+      };
+      const order = taps[what] = taps[what] || { first: [], last: [] };
+      const list = last ? "last" : "first";
+      order[list] = order[list].concat(own);
+      missingTap(what);
+      scope.onDispose(function () { order[list] = order[list].filter(function (t) { return t !== own; }); });
     }
 
     // ---------------------------------------------------------------- rows
@@ -1379,7 +1469,7 @@ export function createDiscordHelpers(deps: DiscordDeps) {
     }
 
     return Object.freeze(Object.assign({}, lookups, {
-      onSend: onSend, onEdit: onEdit, onReply: onReply, onUpload: onUpload,
+      onSend: onSend, onEdit: onEdit, onReply: onReply, onUpload: onUpload, onTap: onTap,
       hold: hold, replace: replace, onRequest: onRequest, onSettings: onSettings,
       onRow: onRow, beforeRow: beforeRow, changesChat: changesChat, redrawChat: redrawChat, addTag: addTag, highlight: highlight, addText: addText, addSmallText: addSmallText, addLabel: addLabel, colorName: colorName, spoilerMedia: spoilerMedia, revealSpoilers: revealSpoilers,
       addMessageAction: addMessageAction, addCommand: addCommand,

@@ -24,7 +24,7 @@ import { sha256Hex, utf8Length } from "../compat/sha256";
 
 export const LIBRARY_URL = "https://raw.githubusercontent.com/Demonic1594/fushicho/main/plugins/library/";
 /** What this core offers library plugins; an entry asking for more needs a newer Fushicho. */
-export const LIBRARY_API = 2;
+export const LIBRARY_API = 3;
 const FORMAT = 1;
 const INDEX_LIMIT = 1024 * 1024;
 const FILE_LIMIT = 256 * 1024;

@@ -581,3 +581,60 @@ test("dropMessages: a test that fails on one message still drops the others", as
   assert.deepEqual(plain(w.D.dispatched.at(-1).messages.map((m) => m.id)), ["1"]);
   assert.ok(w.hasLog(/looking at a message failed/));
 });
+
+test("onTap sees taps in the chat before Discord does: false keeps them from it, also later", async () => {
+  const seen = [];
+  let answer;
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onTap("link", (e) => { seen.push(["a", e.data.url]); return answer; });
+    api.discord.onTap("link", (e) => { seen.push(["b", e.data.url]); });
+    api.discord.onTap("reply", () => false);
+  } });
+  const link = { data: { url: "https://example.com/", messageId: "500" } };
+  assert.deepEqual(await w.tap("onTapLink", link), [link], "Discord gets what the phone sent");
+  assert.deepEqual(seen, [["a", "https://example.com/"], ["b", "https://example.com/"]]);
+  answer = false;
+  assert.deepEqual(await w.tap("onTapLink", link), []);
+  assert.equal(seen.length, 3, "nobody after it is asked");
+  answer = Promise.resolve(false);
+  assert.deepEqual(await w.tap("onTapLink", link), []);
+  answer = Promise.resolve(true);
+  assert.deepEqual(await w.tap("onTapLink", link), [link]);
+  assert.deepEqual(await w.tap("onTapMessageReply", { originId: "1" }), []);
+  assert.deepEqual(await w.tap("onTapImage", { id: "1", index: 0 }), [{ id: "1", index: 0 }], "nobody asked for these");
+});
+
+test("onTap: works in a chat that was on screen before the plugin started, and ends with it", async () => {
+  const w = await discordWorld({ plugin(api) { api.discord.onTap("code", () => false); } });
+  w.stop();
+  w.D.chatElement(); // on screen while no plugin asks for taps
+  assert.equal((await w.tap("onTapInlineCode", { node: { content: "x" } })).length, 1);
+  w.fushicho.plugins.start("probe");
+  await w.settle();
+  assert.equal((await w.tap("onTapInlineCode", { node: { content: "x" } })).length, 0);
+  w.stop();
+  assert.equal((await w.tap("onTapInlineCode", { node: { content: "x" } })).length, 1);
+});
+
+test("onTap: a plugin that fails doesn't keep a link from opening, and drawing the chat again doesn't ask twice", async () => {
+  let asked = 0;
+  const w = await discordWorld({ plugin(api) {
+    api.discord.onTap("link", () => { asked++; throw new Error("broken"); });
+    api.discord.onTap("link", () => Promise.reject(new Error("also broken")));
+    assert.throws(() => api.discord.onTap("smell", () => {}), /link, image, code, reply/);
+  } });
+  for (let i = 0; i < 3; i++) w.D.chatElement();
+  assert.equal((await w.tap("onTapLink", { data: { url: "https://example.com/" } })).length, 1);
+  assert.equal(asked, 1);
+  assert.ok(w.hasLog(/looking at a tapped link failed/));
+});
+
+test("onTap: a chat without such taps is left as it is, and the log says so", async () => {
+  const chat = atPath(5045, "modules/messages/native/MessagesRenderer.tsx", `
+    var D = __test.discord, props = { onTapLink: function (e) { D.tapped.push(["onTapLink", e.nativeEvent]); } }; D.tapped = [];
+    exports.default = function () { return { type: "Chat", props: props }; }; D.chatElement = function () { return exports.default({}); };`);
+  const w = await discordWorld({ modules: [chat], without: [5044], plugin(api) { api.discord.onTap("code", () => false); } });
+  assert.equal((await w.tap("onTapLink", { data: {} })).length, 1);
+  assert.deepEqual(Object.keys(w.D.chatElement().props), ["onTapLink"]);
+  assert.ok(w.hasLog(/onTapInlineCode was not found/));
+});

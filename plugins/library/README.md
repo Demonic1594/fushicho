@@ -1,6 +1,6 @@
 # Plugin library
 
-188 plugins written for Fushicho after ones people know from other Discord
+229 plugins written for Fushicho after ones people know from other Discord
 clients. In the app: Settings > Fushicho > Plugins > Plugin library. There you
 browse them by the client they come from and get the ones you want; nothing
 else is downloaded.
@@ -205,40 +205,81 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Reject incoming calls](bluecord/reject-incoming-calls.js) | Rejects every call as soon as it comes in.<br>*Different here:* It works while Discord runs; a call that arrives as a notification while Discord is closed still shows. | Reject Incoming Calls | Blue |
 | [Show edit timestamp](bluecord/show-edit-timestamp.js) | Shows when a message was last edited. | Show Edit Timestamp | Blue |
 
-## After Unbound (29)
+## After Unbound (70)
 
 [Unbound](https://github.com/unbound-mod/client)
 
 | Plugin | What it does | Original | Made by |
 |---|---|---|---|
+| [Anti rickroll](unbound/anti-rickroll.js) | Asks before a link that leads to Never Gonna Give You Up opens, also behind short links. | Anti Rickroll | adrian |
+| [Attachment details](unbound/attachment-details.js) | Shows a message's files with type, size, dimensions, length and alt text, and copies their links.<br>*Different here:* All files of a message in one window. | Attachment Details | adrian |
 | [Aussie speech](unbound/aussie-speech.js) | Turns your messages into Aussie English.<br>*Different here:* Switched with /aussie or in the settings instead of with a button by the message box. | Aussie Speech | adrian |
+| [Badges in chat](unbound/badges-in-chat.js) | Shows a person's profile badge next to their name in chat. | Badges In Chat | Inbestigator, krystalskullofficial, adrian |
+| [Better plus reacts](unbound/better-plus-reacts.js) | ++ and an emoji reacts to the second last message, +++ to the one before, and so on. | Better Plus Reacts | Joona, adrian |
+| [Big download warning](unbound/big-download-warning.js) | Asks before a big picture, video or file opens while you are on mobile data. | Big Download Warning | adrian |
 | [Calculator](unbound/calculator.js) | /calc works out a sum, only for you or sent.<br>*Different here:* A slash command instead of a button that appears by the message box. | Calculator | adrian |
+| [Calendar files](unbound/calendar-files.js) | Shows what is in calendar files (.ics) people send, and makes one with /event. | Calendar Files | adrian |
 | [Call join confirmation](unbound/call-join-confirmation.js) | Asks before you join a voice channel or call someone. | Call Join Confirmation | adrian |
 | [Channel stats](unbound/channel-stats.js) | /channelstats tells who writes most here and when, from the messages you have loaded. | Channel Stats | adrian |
 | [Clean channel names](unbound/clean-channel-names.js) | Shows channel names as plain words, without emoji, lines and fancy letters.<br>*Different here:* One set of settings for all channels and servers. | Clean Channel Names | sapphire, AutumnVN, adrian, Mara-Li |
 | [Client side block](unbound/client-side-block.js) | Hides the messages of people you pick, and those with words you pick, without blocking anyone on Discord. | Client Side Block | adrian |
+| [Copy command mentions](unbound/copy-command-mentions.js) | Copies a tappable mention of the slash command that an app's message answers. | Copy Command Mentions | adrian |
 | [Cron explainer](unbound/cron-explainer.js) | /cron 30 9 * * MON-FRI says when that runs, and its next runs, also in another time zone. | Cron Explainer | adrian |
+| [Currency conversions](unbound/currency-conversions.js) | Shows prices in messages in your currency too, such as $25 (≈ €22.62). | Currency Conversions | adrian |
+| [Custom timestamps](unbound/custom-timestamps.js) | Writes the time of messages in your own format, with another one for older messages. | Custom Timestamps | rini, nvhhr, Suffocate, Obsidian, adrian |
 | [Dice roller](unbound/dice-roller.js) | /roll 2d20kh1+5 rolls dice and shows every die and the total. | Dice Roller | adrian |
+| [Dictionary](unbound/dictionary.js) | Looks up English words with /define or from a message, and keeps a list of the ones you save.<br>*Different here:* A message's words are shown as a line in the chat to tap on. Without the sound of a word. | Dictionary | adrian |
 | [Discord status](unbound/discord-status.js) | Tells you when Discord itself has an outage.<br>*Different here:* The note has no button to the details; /discordstatus gives the link. | Discord Status | adrian |
+| [Edit diff preview](unbound/edit-diff-preview.js) | Shows which words you added and removed before an edit of a long message is saved. | Edit Diff Preview | adrian |
+| [Edit messages locally](unbound/edit-messages-locally.js) | Changes the text of any message on your phone only, until you restore it.<br>*Different here:* You change the text in the message box: what you send next becomes the message's text and isn't sent. | Edit Messages Locally | mantikafasi, adrian |
 | [Find reply](unbound/find-reply.js) | Jumps from a message to the first answer to it. | Find Reply | newwares, adrian |
+| [Flight status](unbound/flight-status.js) | Shows where a flight in a message is now: height, speed, direction and plane.<br>*Different here:* Up to three flights of a message in one window. | Flight Status | adrian |
+| [Follow-up inbox](unbound/follow-up-inbox.js) | Remembers messages you want to answer later. /follow-ups lists them, answering takes them off.<br>*Different here:* The list is a message only you see, with links to the messages. | Follow-Up Inbox | adrian |
+| [Follow voice user](unbound/follow-voice-user.js) | Moves you to the voice channel a friend joins, after /follow.<br>*Different here:* Follows until you use /unfollow or close Discord. | Follow Voice User | TheArmagan, adrian |
+| [Friend markers](unbound/friend-markers.js) | Marks messages of your friends with a small label next to their name. | Friend Markers | adrian |
+| [Friends since](unbound/friends-since.js) | Shows the date you became friends with somebody.<br>*Different here:* In the menu of a friend's message and with /friends-since, in place of the profile. | Friends Since | Elvyra, adrian |
+| [GIF paste](unbound/gif-paste.js) | Puts the link of a GIF you pick into the text box, so that you can write something with it. | GIF Paste | V, adrian |
 | [Highlight replies](unbound/highlight-replies.js) | Marks answers to your messages like mentions, even without a ping.<br>*Different here:* In a colour you pick, and for answers to messages Discord has loaded. | Highlight Replies | mantikafasi, adrian |
+| [Image alt text](unbound/image-alt-text.js) | Shows the descriptions people give their pictures in the message, without a tap on ALT. | Image Alt Text | adrian |
 | [Kaomoji](unbound/kaomoji.js) | /happy, /smug, /crying and more send a kaomoji after your message, like /shrug. | Kaomoji | Jacob.Tm, adrian |
 | [Keyword notify](unbound/keyword-notify.js) | A message with one of your words counts as one that mentions you, and /keywords lists them.<br>*Different here:* A short note and the list of /keywords, instead of an entry among your notifications. The channel you have open counts for neither. | Keyword Notify | camila314, x3rt, benjas333, adrian |
+| [Last message date](unbound/last-message-date.js) | Shows when somebody last wrote in this server or to you, and goes there.<br>*Different here:* In the menu of their messages and with /last-message, in place of the profile. | Last Message Date | fres, adrian |
 | [Link unshortener](unbound/link-unshortener.js) | Shows where a bit.ly or other short link leads before you open it.<br>*Different here:* A row in the message's menu instead of the link's, and the sites on the way are asked, so they see that someone looked. | Link Unshortener | adrian |
+| [Map previews](unbound/map-previews.js) | Shows a small map under messages with coordinates or a link to a place on a map. | Map Previews | adrian |
+| [Math notation](unbound/math-notation.js) | Shows TeX formulas in messages, such as $x^2 \le \pi$, as signs you can read. | Math Notation | adrian |
 | [Mention guard](unbound/mention-guard.js) | Asks before you send a message that pings many people. | Mention Guard | adrian |
+| [Mention haptics](unbound/mention-haptics.js) | Your phone gives a short tap when somebody mentions you or writes to you while Discord is open. | Mention Haptics | adrian |
+| [Message burst](unbound/message-burst.js) | Adds what you send right after your last message to that message, in place of a new one. | Message Burst | port, adrian |
+| [Message delivery receipts](unbound/message-delivery-receipts.js) | Marks your messages: 🕓 while they are sent, ✓ once Discord has them, ⚠ when it failed. | Message Delivery Receipts | adrian |
 | [Message transcript](unbound/message-transcript.js) | Copies messages as readable text: from one to another with their menus, or a whole chat with /transcript.<br>*Different here:* You pick the two ends in the messages' menus instead of on a page of its own. | Message Transcript | adrian |
 | [Minesweeper](unbound/minesweeper.js) | /minesweeper sends a game made of spoilers: tap a tile to uncover it. | Minesweeper | adrian |
 | [Morse code](unbound/morse-code.js) | /morse sends Morse code, and a message in Morse can be read from its menu.<br>*Different here:* It doesn't play the code as sound or vibration. | Morse Code | adrian |
 | [Necro reply warning](unbound/necro-reply-warning.js) | Asks before you reply to an old message. | Necro Reply Warning | adrian |
+| [New member sprout](unbound/new-member-sprout.js) | Shows 🌱 next to people who joined the server in the last week.<br>*Different here:* The sprout is an emoji. A tap on it doesn't explain it. | New Member Sprout | adrian |
+| [Poll results](unbound/poll-results.js) | Shows how a poll stands before you vote. You can still go back and vote. | Poll Results | adrian |
+| [PronounDB](unbound/pronoundb.js) | Shows the pronouns people set at pronoundb.org or in their profile next to the time of their messages. | PronounDB | Tyman, TheKodeToad, V, Elvyra, adrian, eternal |
+| [Quick delete](unbound/quick-delete.js) | Deletes messages at once, without Discord asking whether you are sure. | Quick Delete | The Sun, adrian |
+| [Reply jump back](unbound/reply-jump-back.js) | After you tap the message an answer is about, Discord's arrow takes you back to the answer. | Reply Jump Back | adrian |
 | [Role change alerts](unbound/role-change-alerts.js) | Tells you when you get or lose a role.<br>*Different here:* As a short note at the bottom of the screen. | Role Change Alerts | adrian |
+| [Romanize](unbound/romanize.js) | Writes messages in other scripts in Latin letters, so that you can read them aloud.<br>*Different here:* Korean, Cyrillic and Greek are done on your phone. Messages with other scripts go to Google Translate when you press Romanize. | Romanize | adrian |
+| [Run code blocks](unbound/run-code-blocks.js) | Runs the code in a message at Compiler Explorer and shows what it prints. | Run Code Blocks | adrian |
 | [Sed corrections](unbound/sed-corrections.js) | Send s/typo/fix/ and your last message is corrected, like on IRC. | Sed Corrections | adrian |
 | [Sensitive paste guard](unbound/sensitive-paste-guard.js) | Stops passwords, keys and tokens before you send them.<br>*Different here:* To send it all the same, send the same text again. | Sensitive Paste Guard | adrian |
+| [Show hidden things](unbound/show-hidden-things.js) | Shows who is timed out and that a server's invites are paused, also when you aren't a moderator. | Show Hidden Things | Dolfies, adrian |
+| [Show roles in chat](unbound/show-roles-in-chat.js) | Shows everybody's highest role as a tag next to their name in chat, in the role's color. | Show Roles In Chat | adrian |
 | [Slowmode queue](unbound/slowmode-queue.js) | Write on during slow mode; your message goes out when it ends.<br>*Different here:* A note and /unqueue instead of a countdown with a button. | Slowmode Queue | adrian |
+| [Song link converter](unbound/song-link-converter.js) | Opens songs and albums people link in the music service you use. | Song Link Converter | adrian |
 | [Spell with reactions](unbound/spell-with-reactions.js) | /spell puts a word on a message, letter by letter, as reactions.<br>*Different here:* Pick the message in its menu and type the word with /spell; there is no preview. Without a pick it takes the newest message. | Spell With Reactions | adrian |
 | [Status presets](unbound/status-presets.js) | /status keeps custom statuses to set again later.<br>*Different here:* A slash command instead of a list on Discord's "Set your status" screen. | Status Presets | i am me, adrian |
+| [Tap to copy code](unbound/tap-to-copy-code.js) | Copies `code` in a message with one tap. | Tap To Copy Code | adrian |
 | [Text styles](unbound/text-styles.js) | /mock, /upside, /zalgo and /smallcaps restyle your text. | Text Styles | adrian |
+| [Timezones](unbound/timezones.js) | Shows what time it was for the author next to their messages. /timezone tells and sets it.<br>*Different here:* You see and set somebody's time zone with /timezone, in place of their profile. | Timezones | Syncxv, creations, adrian |
 | [Tone indicators](unbound/tone-indicators.js) | Writes out what /j, /srs and other tone tags mean.<br>*Different here:* The meaning follows the tag as text instead of a pill you can tap. | Tone Indicators | justjxke, adrian |
+| [Twitch live badges](unbound/twitch-live-badges.js) | Shows on the preview of a Twitch link whether the channel is live, and since when. | Twitch Live Badges | adrian |
+| [Undo send](unbound/undo-send.js) | Waits a few seconds before a message goes out. Tap Undo in the chat to take it back.<br>*Different here:* Undo is a line in the chat that only you see, as Discord's own notes can't hold a button here. Files and stickers go out at once. | Undo Send | adrian |
 | [Unit converter](unbound/unit-converter.js) | Adds the other unit to lengths, weights, speeds and temperatures: 5 ft (≈ 1.52 m). | Unit Converter | sadan, adrian |
 | [Uwuifier](unbound/uwuifier.js) | Turns what you send into uwu speak: with /uwu, or all of it.<br>*Different here:* Switched on in the settings instead of with a button by the message box. | Uwuifier | adrian |
+| [Wait for slot](unbound/wait-for-slot.js) | Joins a full voice channel as soon as somebody leaves it, after /wait-for-slot. | Wait For Slot | adrian |
+| [Zip preview](unbound/zip-preview.js) | Lists the files in zip archives people send, without downloading the archive.<br>*Different here:* Loads only the list at the end of the archive, not all of it. | Zip Preview | justjxke, adrian |
 
 This file and `index.json` are made by `node core/scripts/library.mjs`.
