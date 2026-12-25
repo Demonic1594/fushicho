@@ -105,10 +105,12 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - A new tweak, **Keep Discord on React Native** (on by default). Discord's app
   can also start Phoenix, its new app that Fushicho can't run in. Before Discord
   starts, the loader sets Discord's launch choice back to its React Native app
-  and removes Discord's note about Phoenix starts, but only when Discord's
-  setting file exists and says otherwise. `loader.log` gets one `phoenix:` line
-  saying what the file held and what was changed. Not yet tested on a phone with
-  Phoenix.
+  and removes Discord's note about Phoenix starts. It also saves that choice
+  when Discord has none yet, so a new default in a later Discord doesn't bring
+  Phoenix. `loader.log` gets one `phoenix:` line saying what the file held and
+  what was changed, and whether Discord's servers moved the account to Phoenix.
+  Checked in the code of Discord 357.17: this setting alone decides, also after
+  such a move. Not yet tested on a phone with Phoenix.
 - Closing Discord before it has finished starting no longer counts toward
   crash-loop safe mode on Android 11 and newer. The next start asks Android how
   the last one ended, and only a crash, a native crash or a freeze ("app not

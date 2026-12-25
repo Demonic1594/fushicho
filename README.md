@@ -33,10 +33,11 @@
 > Fushicho only runs in the React Native app. Discord's current app holds both,
 > and Fushicho's **Keep Discord on React Native** tweak (on by default) sets
 > Discord's launch choice back to React Native before Discord reads it, so
-> Fushicho keeps working on phones that were switched to Phoenix. This is not
-> yet tested on a phone with Phoenix; `loader.log` has a `phoenix:` line that
-> says what Discord's setting held. If Discord stops shipping the React Native
-> app, or forces Phoenix from its servers, Fushicho stops working.
+> Fushicho keeps working on phones that were switched to Phoenix, by you or by
+> Discord's servers. That is how the code of Discord 357.17 works; it is not
+> yet tested on a phone with Phoenix. `loader.log` has a `phoenix:` line that
+> says what Discord's setting held. Once Discord stops shipping the React
+> Native app, Fushicho stops working.
 
 ## Why
 

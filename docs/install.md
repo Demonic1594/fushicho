@@ -29,9 +29,10 @@ There are two ways to get it there:
 > at launch from a setting in `shared_prefs/discord_fat_client.xml`. Fushicho's **Keep Discord on
 > React Native** tweak (Settings › Fushicho › Tweaks, on by default) sets that choice back to
 > React Native each time Discord starts, before Discord reads it. Turn the tweak off if you want
-> Phoenix. Untested so far on a phone with Phoenix: `loader.log` has one `phoenix:` line saying
-> what the setting held and what was changed. Fushicho stops working if Discord stops shipping the
-> React Native app or forces Phoenix from its servers.
+> Phoenix. In the code of Discord 357.17 that setting alone decides, also when Discord's servers
+> move an account to Phoenix. It is untested so far on a phone with Phoenix: `loader.log` has one
+> `phoenix:` line saying what the setting held and what was changed. Fushicho stops working once
+> Discord stops shipping the React Native app.
 
 ## Downloads
 

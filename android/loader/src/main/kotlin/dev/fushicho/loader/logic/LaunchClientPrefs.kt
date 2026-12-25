@@ -7,10 +7,14 @@ package dev.fushicho.loader.logic
  * (docs/architecture.md section 7). This is the pure part: it reads the file's text and works out
  * the new text.
  *
- * Names (idea from Unbound's loader, 2026-12; unverified on Discord 357.17): the string
- * `launch_client` holds `legacy` (React Native) or `phoenix`, and the int
- * `unhealthy_phoenix_launches` is a marker Discord keeps about Phoenix starts. Other entries
- * (such as `last_launch_client`) are left exactly as they are.
+ * Names (idea from Unbound's loader, 2026-12; checked in the code of Discord 357.17, for an app
+ * start and for a start by a push): Phoenix starts only when the string `launch_client` is
+ * `phoenix`. `legacy` is React Native, which is also what a missing or unknown value means there.
+ * `unhealthy_phoenix_launches` counts Phoenix starts that didn't stay up. When Discord's servers
+ * move an account to Phoenix, the running React Native app writes `launch_client` and
+ * `rollout_client` for the next start, so setting `launch_client` back undoes that too. Other
+ * entries (`rollout_client`, `last_launch_client`) are left exactly as they are: Discord then takes
+ * the move as done and doesn't ask again.
  *
  * The file is Android's SharedPreferences XML: one element per entry inside `<map>`, the entry's
  * name in a `name="..."` attribute, string values as escaped element text, other values in a
@@ -21,13 +25,14 @@ object LaunchClientPrefs {
     const val FILE = "discord_fat_client.xml"
     const val KEY = "launch_client"
     const val MARKER = "unhealthy_phoenix_launches"
+    const val ROLLOUT = "rollout_client"
     const val REACT_NATIVE = "legacy"
 
     /** One top-level entry: its element name, where it starts and ends in the text, and its value. */
     data class Entry(val type: String, val start: Int, val end: Int, val value: String?)
 
-    /** What the file holds: every [KEY] entry and every [MARKER] entry, or null when it isn't a preferences map. */
-    data class Contents(val launchClient: List<Entry>, val marker: List<Entry>)
+    /** What the file holds: every [KEY], [MARKER] and [ROLLOUT] entry. */
+    data class Contents(val launchClient: List<Entry>, val marker: List<Entry>, val rollout: List<Entry>)
 
     data class Plan(
         /** What the file held, for the log: `launch_client=phoenix, unhealthy_phoenix_launches=2`. */
@@ -39,6 +44,8 @@ object LaunchClientPrefs {
         /** Whether [held] shows something these names don't explain (an unknown value or type). */
         val unexpected: Boolean,
     )
+
+    private const val EMPTY = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n"
 
     private val MAP_OPEN = Regex("<map\\s*(/?)>")
 
@@ -74,7 +81,7 @@ object LaunchClientPrefs {
     /** The entries this tweak cares about, or null when [text] has no `<map>` (not a preferences file). */
     fun read(text: String): Contents? {
         if (MAP_OPEN.find(text) == null) return null
-        return Contents(entries(text, KEY), entries(text, MARKER))
+        return Contents(entries(text, KEY), entries(text, MARKER), entries(text, ROLLOUT))
     }
 
     /** True when the file already keeps React Native: one string `launch_client` = `legacy`, and no marker. */
@@ -99,14 +106,18 @@ object LaunchClientPrefs {
         return out.replaceRange(map.range, replacement)
     }
 
-    /** What to do with the file's text ([text] null: the file doesn't exist, so it is left alone). */
+    /**
+     * What to do with the file's text ([text] null: there is no file). Without a saved choice
+     * Discord goes by its own default. That is React Native in 357.17, but Phoenix is to replace it
+     * one day, and Fushicho would then just be gone: so the choice is written in that case too.
+     */
     fun plan(text: String?): Plan {
-        if (text == null) return Plan("no $FILE", null, null, unexpected = false)
+        if (text == null) return Plan("no saved choice", pinned(EMPTY), "set $KEY=$REACT_NATIVE", unexpected = false)
         val c = read(text) ?: return Plan("not a preferences file", null, null, unexpected = true)
         val held = describe(c)
         val known = c.launchClient.all { it.type == "string" && (it.value == REACT_NATIVE || it.value == "phoenix") } &&
             c.marker.all { it.type == "int" }
-        val unexpected = !known || c.launchClient.isEmpty()
+        val unexpected = !known
         if (isPinned(c)) return Plan(held, null, null, unexpected)
         val newText = pinned(text) ?: return Plan(held, null, null, unexpected = true)
         val changes = ArrayList<String>()
@@ -117,12 +128,16 @@ object LaunchClientPrefs {
         return Plan(held, newText, changes.joinToString(" and "), unexpected)
     }
 
-    /** `launch_client=phoenix, unhealthy_phoenix_launches=2`; `no launch_client` when absent. */
+    /**
+     * `launch_client=phoenix, unhealthy_phoenix_launches=2`; `no launch_client` when absent.
+     * `rollout_client=phoenix` means Discord's servers moved this account to Phoenix.
+     */
     fun describe(c: Contents): String {
         val parts = ArrayList<String>()
         if (c.launchClient.isEmpty()) parts += "no $KEY"
         for (e in c.launchClient) parts += "$KEY=" + valueText(e, "string")
         for (e in c.marker) parts += "$MARKER=" + valueText(e, "int")
+        for (e in c.rollout) parts += "$ROLLOUT=" + valueText(e, "string")
         return parts.joinToString(", ")
     }
 

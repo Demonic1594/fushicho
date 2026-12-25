@@ -13,9 +13,9 @@ import java.io.IOException
  *
  * Applied with the other native tweaks, inside the loader's start, which runs before Discord's
  * Application is created and so before Discord reads its preferences. It edits
- * `shared_prefs/discord_fat_client.xml` only when the file exists and doesn't already say React
- * Native (see [LaunchClientPrefs]), writing a staged copy and renaming it over the file. It logs
- * one `phoenix:` line saying what the file held and what was done.
+ * `shared_prefs/discord_fat_client.xml` when it doesn't already say React Native, or writes it when
+ * there is none yet (see [LaunchClientPrefs]), as a staged copy renamed over the file. It logs one
+ * `phoenix:` line saying what the file held and what was done.
  *
  * Android restores `<name>.xml.bak` over the file when it reads preferences (a backup means the
  * last save was cut short), so when a backup exists its text is what counts: the pinned text is
@@ -29,7 +29,7 @@ object PinReactNative : Tweak {
     @Volatile
     var dataDir: File? = null
 
-    private const val UNVERIFIED = "the file and key names are unverified on this Discord"
+    private const val UNEXPECTED = "; unexpected contents, not like Discord 357.17's: this Discord may choose in another way"
 
     override fun apply(classLoader: ClassLoader): TweakResult {
         val dir = dataDir ?: return TweakResult(missing = listOf(LaunchClientPrefs.FILE), note = "Discord's data folder is unknown")
@@ -43,28 +43,24 @@ object PinReactNative : Tweak {
         val source = if (backup.isFile) backup else file
         val name = LaunchClientPrefs.FILE + if (source == backup) " (its .bak, which Android restores)" else ""
 
-        if (!source.isFile) {
-            Logger.i("phoenix: no ${LaunchClientPrefs.FILE} in Discord's shared_prefs; left alone ($UNVERIFIED)")
-            return TweakResult(note = "Discord has no ${LaunchClientPrefs.FILE}: no Phoenix choice to keep on React Native")
-        }
-        val text = source.readText(Charsets.UTF_8)
+        val text = if (source.isFile) source.readText(Charsets.UTF_8) else null
         val plan = LaunchClientPrefs.plan(text)
-        val unverified = if (plan.unexpected) "; unexpected contents: $UNVERIFIED" else ""
+        val unexpected = if (plan.unexpected) UNEXPECTED else ""
 
         val newText = plan.newText
         if (newText == null) {
-            if (LaunchClientPrefs.read(text) == null) {
-                Logger.w("phoenix: $name is not a preferences file; left alone$unverified")
+            if (text == null || LaunchClientPrefs.read(text) == null) {
+                Logger.w("phoenix: $name is not a preferences file; left alone$unexpected")
                 return TweakResult(missing = listOf(LaunchClientPrefs.KEY), note = "${LaunchClientPrefs.FILE} could not be read as preferences; left alone")
             }
-            Logger.i("phoenix: $name held ${plan.held}; already on React Native, nothing to do$unverified")
+            Logger.i("phoenix: $name held ${plan.held}; already on React Native, nothing to do$unexpected")
             return TweakResult(found = listOf("${LaunchClientPrefs.KEY}=${LaunchClientPrefs.REACT_NATIVE}"), note = "Discord already starts its React Native app")
         }
 
         try {
             AtomicFiles.writeText(file, newText)
         } catch (e: IOException) {
-            Logger.w("phoenix: $name held ${plan.held}; could not write it (${e.message}), Discord may start Phoenix$unverified")
+            Logger.w("phoenix: $name held ${plan.held}; could not write it (${e.message}), Discord may start Phoenix$unexpected")
             throw IOException("could not write ${LaunchClientPrefs.FILE}: ${e.message}", e)
         }
         val backupKept = source == backup && !backup.delete()
@@ -73,7 +69,7 @@ object PinReactNative : Tweak {
             backupKept -> ", but could not remove the .bak (Android may restore it)"
             else -> ", removed the .bak"
         }
-        Logger.i("phoenix: $name held ${plan.held}; ${plan.change}$backupNote$unverified")
+        Logger.i("phoenix: $name held ${plan.held}; ${plan.change}$backupNote$unexpected")
         return TweakResult(
             found = listOf("${LaunchClientPrefs.KEY}=${LaunchClientPrefs.REACT_NATIVE}"),
             missing = if (backupKept) listOf("${LaunchClientPrefs.FILE}.bak removed") else emptyList(),
