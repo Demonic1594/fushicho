@@ -10,9 +10,11 @@ import java.util.Locale
 
 /**
  * Keeps the loader's log in a file inside Fushicho's folder, so it can be read on the phone (for
- * example through the Files app when files access is on) without a computer. Each process start
- * moves the last run's file to [PREVIOUS]. Debug lines are left out, and writing stops at
- * [maxBytes] with one closing line. Never throws.
+ * example through the Files app when files access is on) without a computer. The file holds
+ * several process starts, the newest last: Android also starts Discord in the background (for a
+ * push message, say), and a few of those must not push out the start that went wrong. Once it is
+ * longer than a quarter of [maxBytes], the next start moves it to [PREVIOUS] and begins a new one.
+ * Debug lines are left out, and writing stops at [maxBytes] with one closing line. Never throws.
  */
 class LogFile(
     private val dir: File,
@@ -31,23 +33,24 @@ class LogFile(
     private var full = false
     private var ready = false
     private val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val date = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
-    /** Starts this run's file, keeping the last one as [PREVIOUS]. */
+    /** Begins this process start's part of the log: [header], then when it started. */
     @Synchronized
     fun start(header: String) {
         ready = false
         try {
             if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return
-            if (file.isFile) {
+            if (file.length() > maxBytes / 4) {
                 val previous = File(dir, PREVIOUS)
                 previous.delete()
                 if (!file.renameTo(previous)) file.delete()
             }
-            FileOutputStream(file, false).close()
-            written = 0
+            written = file.length() // 0 when there is none
             full = false
             ready = true
-            appendRaw(header.trimEnd('\n') + "\n")
+            val gap = if (written > 0) "\n" else ""
+            appendRaw(gap + header.trimEnd('\n') + "\nStarted: " + synchronized(time) { date.format(Date(clock())) } + "\n")
         } catch (_: Throwable) {
             ready = false
         }

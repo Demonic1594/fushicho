@@ -96,6 +96,20 @@ test("Bunny's newer form and Unbound's are read too, with references and opacity
   assert.equal(u.BACKGROUND_BASE_LOWEST, undefined, "a theme written for today's names isn't added to");
 });
 
+test("an old theme with colours for one look only leaves the other alone, also when it lists base colours", () => {
+  const only = (pick) => ({ ...OLD, semanticColors: Object.fromEntries(Object.entries(OLD.semanticColors).map(([n, c]) => [n, pick ? [null, c[1]] : [c[0]]])), rawColors: { ...OLD.rawColors, WHITE: "#cfe4ee", NEUTRAL_1: "#cfe4ee" } });
+  const dark = readTheme(only(0));
+  assert.equal(dark.light, null);
+  assert.deepEqual([build(only(0), "light").count, build(only(0), "darker").count > 0], [0, true]);
+  assert.deepEqual([build(only(1), "darker").count, build(only(1), "light").count > 0], [0, true]);
+  // One that was kept before this was put right.
+  const kept = { ...dark, light: { semantic: {}, raw: dark.dark.raw } };
+  assert.equal(readTheme(kept).light, null);
+  // Base colours alone, such as another accent, are meant for every look.
+  const accent = readTheme({ name: "Teal", spec: 2, rawColors: { BRAND_500: "#2fb8a0" } });
+  assert.ok(accent.dark && accent.light);
+});
+
 test("what isn't a theme is refused with a reason; broken parts of one are left out and counted", () => {
   for (const [json, why] of [[null, /isn't a theme/], [[], /isn't a theme/], [{ name: "x" }, /isn't a theme/], [{ spec: 2, name: "x", semanticColors: {} }, /no colours/], [{ spec: 9, main: {} }, /isn't a theme/]]) {
     assert.throws(() => readTheme(json), why, JSON.stringify(json));

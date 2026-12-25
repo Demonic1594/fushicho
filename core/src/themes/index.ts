@@ -32,7 +32,7 @@ const HEX = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/;
 /** Larger than any theme published so far, by far. */
 export const THEME_LIMIT = 512 * 1024;
 /** Goes up when colors.ts makes other colours of the same theme: it is built again then. */
-const BUILDER = 1;
+const BUILDER = 2;
 /** Our names in Discord's list of raw colours. */
 const OURS = "FUSHICHO_";
 

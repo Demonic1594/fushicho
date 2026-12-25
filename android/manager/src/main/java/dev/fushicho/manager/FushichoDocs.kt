@@ -9,6 +9,7 @@ import dev.fushicho.manager.core.FushichoFolder
 import dev.fushicho.manager.core.PluginFiles
 import dev.fushicho.manager.core.PluginHeader
 import dev.fushicho.manager.core.PluginInfo
+import dev.fushicho.manager.core.ReplaceFile
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -120,8 +121,7 @@ class FushichoDocs(private val resolver: ContentResolver, val tree: Uri) {
     /**
      * Writes [bytes] as [name] in the folder [parentId], replacing a file of that name. The data is
      * written to a temporary file first and then renamed over the old one (an atomic replace in the
-     * provider), so a failed write never leaves a half-written file behind; if the rename isn't
-     * possible, the old file is overwritten in place.
+     * provider), so a failed write keeps the old file (see [ReplaceFile]).
      */
     fun writeFile(parentId: String, name: String, mime: String, bytes: ByteArray) {
         val existing = children(parentId).firstOrNull { it.name == name && !it.isDir }
@@ -140,18 +140,18 @@ class FushichoDocs(private val resolver: ContentResolver, val tree: Uri) {
             }
             return
         }
-        val tmpName = ".$name.manager-${System.currentTimeMillis()}.tmp"
-        val tmp = runCatching { DocumentsContract.createDocument(resolver, uri(parentId), mime, tmpName) }.getOrNull()
-        if (tmp != null) {
-            try {
-                write(tmp, bytes)
-                if (DocumentsContract.renameDocument(resolver, tmp, name) != null) return
-            } catch (e: Exception) {
-                // Fall through to writing in place.
-            }
-            runCatching { DocumentsContract.deleteDocument(resolver, tmp) }
-        }
-        write(uri(existing.id), bytes)
+        ReplaceFile.replace(object : ReplaceFile.Folder<Uri> {
+            override val old = uri(existing.id)
+            override fun readOld() = readAll(existing.id, Int.MAX_VALUE.toLong())
+
+            // The name the loader gives its own temporary files: it clears away one left behind when
+            // Android ends the manager half-way (AtomicFiles.sweep).
+            override fun createTemp() =
+                DocumentsContract.createDocument(resolver, uri(parentId), mime, ".$name.${System.currentTimeMillis()}.tmp")
+            override fun write(doc: Uri, bytes: ByteArray) = this@FushichoDocs.write(doc, bytes)
+            override fun renameOver(temp: Uri) = DocumentsContract.renameDocument(resolver, temp, name) != null
+            override fun delete(doc: Uri) { DocumentsContract.deleteDocument(resolver, doc) }
+        }, bytes)
     }
 
     private fun displayNameOf(doc: Uri): String? =

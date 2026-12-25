@@ -297,8 +297,8 @@ on Android 17; the core runs inside Discord (its start notice shows).
   a new manager installs over the old one and keeps its patch key. The release
   notes show the certificate's SHA-256.
 - Log files you can read without a computer, in Fushicho's folder inside
-  Discord's files: `logs/loader.log` (this start, with the phone, Android and
-  Discord versions), `logs/loader.previous.log` (the start before),
+  Discord's files: `logs/loader.log` (the last starts, each with its date, the
+  phone, Android and Discord versions), `logs/loader.previous.log` (older ones),
   `logs/core.log` (the core and plugins) and `logs/crash-*.txt` (Java crashes,
   newest five kept).
 - JavaScript tweak `startNotice`: a short "Fushicho <version> loaded." notice
@@ -326,6 +326,7 @@ on Android 17; the core runs inside Discord (its start notice shows).
   given as a plain IP address get a line of their own, and the phone itself and
   local networks are named as such. It is a search of the code's text, so it
   says what was found, not that a plugin is safe.
+
 
 ### Changed
 
@@ -366,6 +367,16 @@ on Android 17; the core runs inside Discord (its start notice shows).
   name the functions they came from.
 
 ### Fixed
+
+**Themes, logs and files**
+
+- A Vendetta theme made for dark looks only no longer changes some colours of
+  Discord's light look (white icons on white with "Cadence"). 13 of 71 published
+  themes did. A theme you already have is put right at the next start.
+- `loader.log` keeps several starts. It held only the last one, so a start that failed
+  was lost as soon as Android started Discord twice in the background.
+- Updating a plugin through the manager on a phone without free space keeps the old
+  copy. It could leave half a plugin.
 
 **From a phone's diagnostics**
 

@@ -178,12 +178,13 @@ jobs:
             notes="Build of ${GITHUB_SHA::7} from main: release build type (not debuggable), signed with a key that changes on every build. It can't be installed over a previous manager: uninstall that first (this deletes its patch key, so the next patch replaces Discord again and logs you out). Not a stable release. See docs/install.md."
           fi
           if gh release view dev >/dev/null 2>&1; then
+            # The files first: if that fails, the page still describes the files it has.
+            gh release upload dev out/* --clobber
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release edit dev --prerelease --title "Development build" --notes "$notes"
           else
-            gh release create dev --prerelease --target "$GITHUB_SHA" --title "Development build" --notes "$notes"
+            gh release create dev out/* --prerelease --target "$GITHUB_SHA" --title "Development build" --notes "$notes"
           fi
-          gh release upload dev out/* --clobber
           # Earlier dev builds were published as debug APKs under other names; remove them.
           for old in fushicho-loader-debug.apk fushicho-manager-debug.apk; do
             gh release delete-asset dev "$old" --yes >/dev/null 2>&1 || true

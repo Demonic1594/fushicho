@@ -129,6 +129,14 @@ export function readTheme(json: any): Theme {
     }
   }
   if (!theme) throw new Error("This isn't a theme that Fushicho can read.");
+  if (theme.old && theme.dark && theme.light) {
+    // Its raw colours are one list. Without other colours for a look, the theme isn't made for that
+    // look: a dark theme's greys alone would leave light text on Discord's white.
+    const dark = Object.keys(theme.dark.semantic).length;
+    const light = Object.keys(theme.light.semantic).length;
+    if (dark && !light) theme.light = null;
+    else if (light && !dark) theme.dark = null;
+  }
   if (!theme.dark && !theme.light) throw new Error("This theme has no colours that Fushicho can read.");
   return theme;
 }

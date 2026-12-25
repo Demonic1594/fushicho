@@ -17,21 +17,44 @@ import org.junit.Test
 class DiagnosticsTest {
     private fun tempDir(): File = Files.createTempDirectory("fushicho-diag").toFile()
 
-    @Test fun logFileKeepsThePreviousRunAndSkipsDebug() {
+    @Test fun logFileHoldsSeveralStartsAndSkipsDebug() {
         val dir = tempDir()
-        val first = LogFile(dir, clock = { 0L })
+        // A start that fails, then two that a push message makes in the background.
+        for (run in 1..3) {
+            val log = LogFile(dir, clock = { 0L })
+            log.start("run $run")
+            log.write(Logger.Level.DEBUG, "not kept", null)
+            if (run == 1) log.write(Logger.Level.ERROR, "boom", IllegalStateException("bad"))
+        }
+        val text = File(dir, LogFile.NAME).readText()
+        assertTrue(text.startsWith("run 1\n") && text.contains("\n\nrun 2\n") && text.contains("\n\nrun 3\n"))
+        assertTrue(text.contains(" E boom") && text.contains("IllegalStateException: bad"))
+        // The times in the lines have no date, so each start says its own.
+        val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(0L))
+        assertEquals(3, text.split("Started: $date\n").size - 1)
+        assertFalse(text.contains("not kept"))
+        assertFalse(File(dir, LogFile.PREVIOUS).exists())
+    }
+
+    @Test fun aLongLogFileBecomesThePreviousOne() {
+        val dir = tempDir()
+        val first = LogFile(dir, maxBytes = 4000, clock = { 0L })
         first.start("run one")
-        first.write(Logger.Level.INFO, "hello", null)
-        val second = LogFile(dir, clock = { 0L })
-        second.start("run two")
-        second.write(Logger.Level.DEBUG, "not kept", null)
-        second.write(Logger.Level.ERROR, "boom", IllegalStateException("bad"))
-        val previous = File(dir, LogFile.PREVIOUS).readText()
+        repeat(30) { first.write(Logger.Level.INFO, "line $it with some padding", null) }
+        LogFile(dir, maxBytes = 4000, clock = { 0L }).start("run two")
+        assertTrue(File(dir, LogFile.PREVIOUS).readText().startsWith("run one\n"))
         val current = File(dir, LogFile.NAME).readText()
-        assertTrue(previous.startsWith("run one\n") && previous.contains(" I hello"))
-        assertTrue(current.startsWith("run two\n"))
-        assertFalse(current.contains("not kept"))
-        assertTrue(current.contains(" E boom") && current.contains("IllegalStateException: bad"))
+        assertTrue(current.startsWith("run two\n") && !current.contains("line 1 "))
+    }
+
+    @Test fun earlierStartsCountForTheLimit() {
+        val dir = tempDir()
+        LogFile(dir, maxBytes = 2000, clock = { 0L }).start("x".repeat(400))
+        val log = LogFile(dir, maxBytes = 2000, clock = { 0L })
+        log.start("run two")
+        repeat(100) { log.write(Logger.Level.INFO, "line $it with some padding", null) }
+        val text = File(dir, LogFile.NAME).readText()
+        assertTrue(text.length <= 2000 + LogFile.FULL_LINE.length && text.contains("\n\nrun two\n") && text.endsWith(LogFile.FULL_LINE))
     }
 
     @Test fun logFileStopsAtItsLimitWithOneClosingLine() {
