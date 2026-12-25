@@ -14,6 +14,7 @@ object ConfigModel {
     const val DISABLED = "disabled"
     const val SETTINGS = "settings"
     const val THEMES = "themes"
+    const val UPDATES = "updates"
     private val THEME_KEY = Regex("[a-z0-9][a-z0-9-]{0,60}")
 
     fun defaults(): MutableMap<String, Any?> = normalize(null).config
@@ -61,6 +62,9 @@ object ConfigModel {
     fun isSafeMode(config: Map<String, Any?>): Boolean = config[SAFE_MODE] == true
 
     fun isDevCore(config: Map<String, Any?>): Boolean = config[DEV_CORE] == true
+
+    /** Whether the loader may ask for a newer core by itself. */
+    fun isAutoUpdate(config: Map<String, Any?>): Boolean = (config[UPDATES] as? Map<*, *>)?.get("auto") != false
 
     /** The theme that is on (a file name without its ending), or null. The core keeps the list (core/src/themes). */
     fun activeTheme(config: Map<String, Any?>): String? =

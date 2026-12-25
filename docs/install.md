@@ -46,6 +46,7 @@ It has:
 | `fushicho-loader.apk` | The loader, for rooted phones (and for the [scripts](#no-root-from-a-computer)) |
 | `fushicho-manager.apk` | The manager, for phones without root |
 | `SHA256SUMS` | SHA-256 checksums of both APKs (`sha256sum -c SHA256SUMS`) |
+| `fushicho-core.zip`, `fushicho-core.json` | The newest core. Installed Fushichos fetch it by themselves; you don't need it |
 
 These builds are signed with Fushicho's fixed key, so a newer build installs over an older one.
 The release notes show the key's certificate SHA-256. Builds from before the fixed key can't be
@@ -269,6 +270,15 @@ Other options: `--no-sigbypass` (`-NoSigBypass`) turns signature spoofing off.
 [files access](#files-access-optional). `--help` lists everything.
 
 ## Updating
+
+**By itself.** Most changes are in Fushicho's core, and that part updates itself: Discord fetches
+the newest one from this repository's `dev` release while it is open, checks that it is signed with
+Fushicho's key, and uses it from the next start on. If Discord doesn't start with it twice, the core
+in your app is used again. **Settings › Fushicho › Updates** shows which one runs, checks at once,
+turns this off, or goes back. It works from the first app that has that page; install that one as
+described below.
+
+Some changes need a new app: Fushicho says "There is a new Fushicho app" then.
 
 **Root.** Install the new `fushicho-loader.apk` over the old one and force-stop Discord.
 Discord updates through the Play Store as usual. Builds signed with Fushicho's fixed key install

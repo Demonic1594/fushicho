@@ -41,7 +41,7 @@ function openPage(w, page, props = {}) {
   return mount(w.T.React.createElement(Screen, { route: page ? { params: { fushichoPage: page } } : { params: undefined }, ...props }), w.T);
 }
 
-test("the main page groups plugins, themes, tweaks, logs and about; safe mode and restart work", async () => {
+test("the main page groups plugins, themes, updates, tweaks, logs and about; safe mode and restart work", async () => {
   const w = createWorld().loadCore();
   w.fushicho.plugins.register({ id: "demo", name: "Demo", description: "A demo", version: "1.2.3", start() {} });
   w.boot();
@@ -52,7 +52,7 @@ test("the main page groups plugins, themes, tweaks, logs and about; safe mode an
   for (const t of ["Fushicho", "Plugins", "Safe mode", "Tweaks", "Logs", "About", "Restart Discord", "1 plugin · 1 running"]) {
     assert.ok(labels.includes(t), "missing " + t + " in " + labels.join(" | "));
   }
-  assert.deepEqual(collectElements(m.tree).filter((e) => e.type === "TableRowGroup").map((g) => g.props.title), ["Plugins", "Themes", "Tweaks", "Logs", "About"]);
+  assert.deepEqual(collectElements(m.tree).filter((e) => e.type === "TableRowGroup").map((g) => g.props.title), ["Plugins", "Themes", "Updates", "Tweaks", "Logs", "About"]);
   // safe mode switch
   byKey(m.tree, "safe", "TableSwitchRow").props.onValueChange(true);
   assert.equal(w.fushicho.app.safeMode, true);

@@ -3,6 +3,7 @@ package dev.fushicho.loader
 import dev.fushicho.loader.bridge.AppHost
 import dev.fushicho.loader.logic.RestartPlan
 import dev.fushicho.loader.bridge.BridgeMethods
+import dev.fushicho.loader.bridge.UpdateHost
 import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.HomeFs
@@ -32,6 +33,22 @@ class BridgeTest {
         assertEquals("also a call that fails", 2, heard)
     }
 
+    @Test fun theCoreCanAskAboutUpdatesAndSwitchThem() {
+        val calls = ArrayList<String>()
+        val updates = object : UpdateHost {
+            override fun state() = mapOf<String, Any?>("supported" to true, "checking" to ("check" in calls))
+            override fun checkNow() { calls += "check" }
+            override fun useBuiltIn() { calls += "back" }
+        }
+        val b = BridgeMethods(HomeFs(home), ConfigStore(File(home, "config.json")), boot, host(), updates)
+        assertEquals(mapOf("supported" to true, "checking" to false), b.invoke("update.state", emptyList()))
+        // It answers at once: the bridge's thread is React Native's, a download must not hold it.
+        assertEquals(mapOf("supported" to true, "checking" to true), b.invoke("update.check", emptyList()))
+        b.invoke("update.useBuiltIn", emptyList())
+        assertEquals(listOf("check", "back"), calls)
+        assertTrue(error("update.state", 1).startsWith("update.state expects"))
+    }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private lateinit var home: File
@@ -52,8 +69,10 @@ class BridgeTest {
         bridge = bridgeOver(ConfigStore(File(home, "config.json")))
     }
 
-    private fun bridgeOver(store: ConfigStore): BridgeMethods {
-        val host = object : AppHost {
+    private fun bridgeOver(store: ConfigStore) = BridgeMethods(HomeFs(home), store, boot, host(), onCall = { heard++ })
+
+    private fun host(): AppHost {
+        return object : AppHost {
             override fun versionName() = "300.0 - Stable"
             override fun versionCode() = 300000L
             override fun restart(ifCannotReopen: RestartPlan.IfCannotReopen): String {
@@ -68,7 +87,6 @@ class BridgeTest {
                 return "ReactHost.reload"
             }
         }
-        return BridgeMethods(HomeFs(home), store, boot, host, onCall = { heard++ })
     }
 
     /** Sends a request map the way React Native hands it over (numbers as Double). */

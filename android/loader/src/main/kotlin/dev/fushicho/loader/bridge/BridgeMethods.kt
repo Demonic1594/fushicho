@@ -27,6 +27,13 @@ interface AppHost {
     fun reload(): String
 }
 
+/** Newer cores for the settings page ([dev.fushicho.loader.io.CoreUpdates]). None of these waits for a download. */
+interface UpdateHost {
+    fun state(): Map<String, Any?>
+    fun checkNow()
+    fun useBuiltIn()
+}
+
 /**
  * The bridge methods of docs/architecture.md section 4. [invoke] returns a plain value or throws;
  * the caller turns a throw into `{ error }`.
@@ -36,14 +43,18 @@ class BridgeMethods(
     private val config: ConfigStore,
     private val boot: BootGuard,
     private val host: AppHost,
+    private val updates: UpdateHost? = null,
     /** Called on every call: only a core that runs can make one. */
     private val onCall: () -> Unit = {},
+    /** Called when Discord finished starting (`boot.ok`). */
+    private val onBootOk: () -> Unit = {},
 ) {
     class BridgeException(message: String) : RuntimeException(message)
 
     val methodNames: List<String> = listOf(
         "bridge.info", "fs.read", "fs.write", "fs.delete", "fs.exists", "fs.list",
         "config.get", "config.set", "boot.ok", "app.restart", "app.reload", "app.info", "log.write",
+        "update.state", "update.check", "update.useBuiltIn",
     )
 
     @Volatile private var firstCallSeen = false
@@ -112,6 +123,7 @@ class BridgeMethods(
         "boot.ok" -> {
             expectArgs(method, args, 0)
             boot.markOk()
+            onBootOk()
             true
         }
         "app.restart" -> {
@@ -136,6 +148,13 @@ class BridgeMethods(
                 "safeMode" to decision.safeMode,
                 "safeModeReason" to decision.reason,
             )
+        }
+        "update.state", "update.check", "update.useBuiltIn" -> {
+            expectArgs(method, args, 0)
+            val u = updates ?: throw BridgeException("updates aren't available")
+            if (method == "update.check") u.checkNow()
+            if (method == "update.useBuiltIn") u.useBuiltIn()
+            u.state()
         }
         else -> throw BridgeException("unknown method: $method")
     }

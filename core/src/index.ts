@@ -42,6 +42,7 @@ import { builtInPlugins } from "./library/builtins";
 import { createLibraryScreens, joinExtensions } from "./library/screens";
 import { createThemes } from "./themes";
 import { createThemeScreens } from "./themes/screens";
+import { createUpdates } from "./updates";
 import { buildDiagnostics } from "./diagnostics";
 import { checkParts } from "./parts";
 import { createToast } from "./ui/toast";
@@ -572,6 +573,7 @@ function main(): void {
         bridgeProblem: bridgeInternals.problem(),
         moduleCount: metro.moduleCount,
         pathCount: metro.pathCount,
+        update: updates.describe(),
         theme: themes.describe() && themes.describe() + "; Android: " + (native.nativeTheme || "nothing reported"),
         tweaks: tweaks.api.list(),
         tweakSummary: summary,
@@ -652,6 +654,15 @@ function main(): void {
     log: createLogger("themes"),
   });
 
+  const updates = createUpdates({
+    bridge: bridge,
+    config: config,
+    storage: createStorage(config, "_updates"),
+    reload: reload,
+    toast: function (t) { toast(t); },
+    log: createLogger("updates"),
+  });
+
   const settingsScope = makeScope("settings");
   const settings = createSettingsUi({
     metro: metro,
@@ -689,7 +700,7 @@ function main(): void {
     crashes: crashHistory.list,
     clearCrashes: crashHistory.clear,
     toast: toast,
-    extensions: joinExtensions([themeScreens, library, compat.screens]),
+    extensions: joinExtensions([themeScreens, updates.screens, library, compat.screens]),
     hiddenRoutes: compat.routes,
   });
   kitFrom = settings;
@@ -796,6 +807,7 @@ function main(): void {
     }
     settings.reportLater();
     crashHistory.load();
+    updates.start();
     later(function () {
       // A Vendetta plugin still starting (its finders may be loading modules)
       // is waited for, a bounded time, so a crash it causes counts towards

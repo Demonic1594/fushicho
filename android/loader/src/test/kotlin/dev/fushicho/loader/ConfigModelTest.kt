@@ -7,6 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConfigModelTest {
+    @Test fun updatesAreOnUnlessSwitchedOff() {
+        assertTrue(ConfigModel.isAutoUpdate(ConfigModel.defaults()))
+        assertTrue(ConfigModel.isAutoUpdate(mapOf("updates" to "x")))
+        assertTrue(ConfigModel.isAutoUpdate(mapOf("updates" to mapOf("auto" to 0))))
+        assertFalse(ConfigModel.isAutoUpdate(mapOf("updates" to mapOf("auto" to false))))
+    }
+
     @Test fun defaultsMatchTheContract() {
         val d = ConfigModel.defaults()
         assertEquals(

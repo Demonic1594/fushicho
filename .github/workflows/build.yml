@@ -29,6 +29,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0 # build-core-update.sh looks up when the apps last changed
 
       - name: Set up the build (core, JDK, Android SDK, Gradle)
         uses: ./.github/actions/android-build-setup
@@ -41,8 +42,15 @@ jobs:
         working-directory: plugins
         run: npm test
 
+      - name: Core update packing (throwaway key)
+        env:
+          KEEP: ${{ runner.temp }}/made-update
+        run: bash scripts/test/build-core-update.test.sh
+
       - name: Loader unit tests and release APK
         working-directory: android
+        env:
+          FUSHICHO_MADE_UPDATE: ${{ runner.temp }}/made-update
         run: ./gradlew --stacktrace :loader:testDebugUnitTest :loader:assembleRelease
 
       - name: Manager unit tests and release APK
@@ -96,6 +104,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0 # build-core-update.sh looks up when the apps last changed
 
       - name: Set up the build (core, JDK, Android SDK, Gradle)
         uses: ./.github/actions/android-build-setup
@@ -154,7 +163,18 @@ jobs:
           sha=$(bash scripts/check-signatures.sh "$apksigner" \
             android/loader/build/outputs/apk/release/loader-release.apk android/manager/build/outputs/apk/release/manager-release.apk)
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
-          rm -f "$RUNNER_TEMP/fushicho.p12"
+
+      # Phones with a published loader fetch this core by themselves (docs/architecture.md section 9).
+      # Only with the fixed key: they accept no other.
+      - name: Pack the core update
+        if: ${{ steps.key.outputs.fixed == 'true' }}
+        env:
+          FUSHICHO_KEYSTORE_PASSWORD: ${{ secrets.FUSHICHO_SIGNING_PASSWORD }}
+        run: bash scripts/build-core-update.sh out
+
+      - name: Remove the signing key
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/fushicho.p12"
 
       - name: Collect the APKs and checksums
         run: |
@@ -162,6 +182,7 @@ jobs:
           cp android/loader/build/outputs/apk/release/loader-release.apk out/fushicho-loader.apk
           cp android/manager/build/outputs/apk/release/manager-release.apk out/fushicho-manager.apk
           (cd out && sha256sum ./*.apk > SHA256SUMS)
+          ls -l out
           cat out/SHA256SUMS
 
       # Release assets don't count against the account's Actions artifact storage, and a release

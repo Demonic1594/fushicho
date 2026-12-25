@@ -5,11 +5,13 @@ import dev.fushicho.loader.bridge.BridgeMethods
 import dev.fushicho.loader.bridge.NativeBridge
 import dev.fushicho.loader.io.AtomicFiles
 import dev.fushicho.loader.io.BootGuard
+import dev.fushicho.loader.io.CoreUpdates
 import dev.fushicho.loader.io.CounterFile
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.ExitReasons
 import dev.fushicho.loader.io.FastCoreFiles
 import dev.fushicho.loader.io.HomeFs
+import dev.fushicho.loader.io.Http
 import dev.fushicho.loader.io.NativeStartGuard
 import dev.fushicho.loader.io.PlainCore
 import android.os.Build
@@ -17,6 +19,7 @@ import dev.fushicho.loader.diagnostics.HookCheck
 import dev.fushicho.loader.diagnostics.NetworkProbe
 import dev.fushicho.loader.logic.BundleIdentity
 import dev.fushicho.loader.logic.ConfigModel
+import dev.fushicho.loader.logic.CoreUpdatePlan
 import dev.fushicho.loader.logic.CrashFiles
 import dev.fushicho.loader.logic.LogFile
 import dev.fushicho.loader.logic.NativeTweakGuard
@@ -34,6 +37,7 @@ import dev.fushicho.loader.tweaks.FastCore
 import dev.fushicho.loader.tweaks.NativeTweaks
 import dev.fushicho.loader.tweaks.PinReactNative
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One Fushicho session inside a Discord process: owns the `home` folder, applies native tweaks,
@@ -58,6 +62,14 @@ class Fushicho(
         Fushicho::class.java.classLoader?.getResourceAsStream(LoaderInfo.CORE_ASSET)
     }
     private val bootGuard = BootGuard(File(home, "boot-count"), ExitReasons)
+    private val packagedCores = modulePath?.let(::File)
+    private val coreUpdates = CoreUpdates(
+        home,
+        CoreUpdatePlan.Info(LoaderInfo.BUILD, LoaderInfo.FULL_VERSION, LoaderInfo.CONTRACT, LoaderInfo.BUILD),
+        LoaderInfo.UPDATE_CERTIFICATE,
+        { name, limit, into -> Http.download(LoaderInfo.UPDATE_URL + name, limit, into) },
+    )
+    private val checkingForUpdates = AtomicBoolean()
 
     /** `System.currentTimeMillis()` when the loader started in this process (the payload's `startedAt`). */
     private val startedAt = System.currentTimeMillis()
@@ -107,7 +119,7 @@ class Fushicho(
         step("hook check") { HookCheck.run() }
         step("native tweaks") { applyNativeTweaks(config, classLoader) }
         step("bridge") {
-            bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host, onCall = fastCore::confirm))
+            bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host, coreUpdates, ::coreHeard, coreUpdates::bootOk))
         }
         step("script injector") { ScriptInjector(::precompiledFailed, ::prepareScripts).install(classLoader) }
         step("bundle info") { DiscordBundle.install(classLoader) }
@@ -259,6 +271,10 @@ class Fushicho(
         val config = loadConfig { configStore.loadForNewCore() }
 
         val devCore = devCorePath(config)
+        // A newer core than the app's own, if one was downloaded. Without the bridge it could never
+        // say that it works, and would count as failed.
+        val update = if (bridgeInstalled) coreUpdates.choose(lastStartCrashed = bootGuard.readCount() > 0) else null
+        takeCoreFrom(update ?: packagedCores)
         val packagedCore = plainCore.find()
         // A start that can never send boot.ok (no bridge, or no core at all) must not count
         // toward the crash loop, or a healthy Discord would end up in safe mode.
@@ -266,7 +282,15 @@ class Fushicho(
         if (!countable) Logger.w("This start cannot confirm boot.ok (bridge installed: $bridgeInstalled); not counted toward crash-loop protection")
         val decision = bootGuard.onInject(ConfigModel.isSafeMode(config), countable, configStore.unreadable)
         if (decision.safeMode) {
-            Logger.w("Safe mode (${decision.reason}): native.js and the packaged core only, no plugins or dev core")
+            Logger.w("Safe mode (${decision.reason}): native.js and the built-in core only, no plugins or dev core")
+        }
+        if (decision.safeMode && update != null) {
+            coreUpdates.notUsed("safe mode runs the built-in core")
+            takeCoreFrom(packagedCores)
+            plainCore.find()
+        }
+        if (checkingForUpdates.compareAndSet(false, true)) {
+            coreUpdates.keepChecking(FIRST_UPDATE_CHECK_MS) { ConfigModel.isAutoUpdate(configStore.load()) && !configStore.unreadable }
         }
         recovery.onInjected(decision.safeMode, decision.reason)
 
@@ -300,6 +324,17 @@ class Fushicho(
 
         val pluginNames = if (corePath == null || decision.safeMode) emptyList() else pluginsDir.list()?.filter { File(pluginsDir, it).isFile }.orEmpty()
         return ScriptPlan.build(nativeFile.absolutePath, corePath, pluginsDir.absolutePath, pluginNames, decision.safeMode, chosenCore.takeIf { it != corePath })
+    }
+
+    private fun takeCoreFrom(source: File?) {
+        plainCore.source = source
+        fastCore.source = source
+    }
+
+    /** Any call from the core: it runs, whichever core it is. */
+    private fun coreHeard() {
+        fastCore.confirm()
+        coreUpdates.heard()
     }
 
     /**
@@ -350,5 +385,8 @@ class Fushicho(
 
     private companion object {
         const val MAX_THEME_BYTES = 2 * 1024 * 1024L
+
+        /** Discord is busy when it starts; an update is for the next start anyway. */
+        const val FIRST_UPDATE_CHECK_MS = 30_000L
     }
 }

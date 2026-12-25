@@ -4,6 +4,9 @@
   "private": true,
   "description": "Fushicho core: the JavaScript that runs inside Discord's Hermes engine before Discord's bundle.",
   "license": "UNLICENSED",
+  "fushicho": {
+    "needsLoader": 1
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "npm run build && node --test \"test/**/*.test.mjs\"",

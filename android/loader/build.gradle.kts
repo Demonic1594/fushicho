@@ -1,3 +1,5 @@
+import java.security.KeyStore
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -12,6 +14,15 @@ val buildSuffix = rootProject.extra["buildSuffix"] as String
 // Fushicho's fixed release key, only when CI passes it in (never stored in the repository).
 val fixedKey: File? = System.getenv("FUSHICHO_KEYSTORE")?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
 
+// Downloaded cores must be signed with the same key: the loader gets its certificate's SHA-256.
+// "" without the fixed key, and that build then never updates its core.
+val updateCertificate: String = fixedKey?.let { file ->
+    val store = KeyStore.getInstance("PKCS12")
+    file.inputStream().use { store.load(it, System.getenv("FUSHICHO_KEYSTORE_PASSWORD").orEmpty().toCharArray()) }
+    val certificate = store.getCertificate("fushicho") ?: throw GradleException("The fixed key has no certificate named fushicho")
+    MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { "%02x".format(it) }
+}.orEmpty()
+
 android {
     namespace = "dev.fushicho.loader"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -23,6 +34,8 @@ android {
         versionCode = 1
         versionName = loaderVersion + buildSuffix
         buildConfigField("String", "BUILD_SUFFIX", "\"$buildSuffix\"")
+        buildConfigField("long", "BUILD_NUMBER", "${rootProject.extra["buildNumber"]}L")
+        buildConfigField("String", "UPDATE_CERTIFICATE", "\"$updateCertificate\"")
     }
 
     buildFeatures {

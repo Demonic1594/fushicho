@@ -173,6 +173,10 @@
       return "ReactHost.reload via Application.getReactHost";
     },
     "app.info": function () { return { versionName: info.versionName, versionCode: info.versionCode, safeMode: false, safeModeReason: null }; },
+    // What the loader says about newer cores (T.update; null: an app from before updates).
+    "update.state": function () { if (!T.update) throw new Error("unknown method: update.state"); return JSON.parse(JSON.stringify(T.update)); },
+    "update.check": function () { if (T.onUpdateCheck) T.onUpdateCheck(); return JSON.parse(JSON.stringify(T.update)); },
+    "update.useBuiltIn": function () { T.update.running = T.update.builtIn; T.update.ready = null; return JSON.parse(JSON.stringify(T.update)); },
     "log.write": function (text) {
       if (T.options.noLogWrite) throw new Error("unknown method log.write");
       String(text).split("\n").forEach(function (l) { T.loaderLog.push(l); });

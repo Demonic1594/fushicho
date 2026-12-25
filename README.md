@@ -99,6 +99,9 @@ Discord would otherwise do.
   safe mode on yourself in Discord's **Settings > Fushicho**, or, when that page
   doesn't show, with the **Fushicho safe mode** shortcut on Discord's icon or a
   two-finger hold right after opening Discord. See [Safe mode](docs/install.md#safe-mode).
+- **Updates itself.** New versions of the part that runs inside Discord arrive by
+  themselves, signed, and are used from the next start on. If one doesn't start,
+  the one in the app takes over again. See [Updating](docs/install.md#updating).
 - **Root and non-root install.** With root, enable the loader as an Xposed
   module in LSPosed (or its fork Vector). Without root, the manager app patches
   Discord with LSPatch.

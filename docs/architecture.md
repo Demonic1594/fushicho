@@ -47,7 +47,8 @@ In a *before* hook, once per React instance, it runs these scripts, then lets Di
 1. `home/native.js` – generated payload (section 2)
 2. `home/fushicho.js` – the core, extracted from the loader APK asset `assets/fushicho.js`
    (or `home/dev/fushicho.js` if `config.devCore` is true, for local testing). When the APK also
-   has the core as bytecode for the version Discord runs, `home/fushicho.hbc` runs instead (below)
+   has the core as bytecode for the version Discord runs, `home/fushicho.hbc` runs instead (below).
+   Both files come from a newer signed core when one was downloaded (section 9)
 3. every `home/plugins/*.js`, sorted by file name
 
 The core file is built minified without renaming (`core/scripts/build-options.mjs`): only
@@ -178,9 +179,13 @@ the loader has read the file again.
   "devCore": false,
   "tweaks": { "<tweakId>": true },
   "plugins": { "disabled": [], "enabled": [], "settings": { "<pluginId>": {} } },
-  "themes": { "on": "<key>", "list": [{ "key": "<key>", "name": "Harbor", "source": "https://…" }] }
+  "themes": { "on": "<key>", "list": [{ "key": "<key>", "name": "Harbor", "source": "https://…" }] },
+  "updates": { "auto": true }
 }
 ```
+
+`updates.auto` false stops the loader from asking for newer cores by itself (section 9); missing
+means on.
 
 `themes` is there once a theme was added (section 8). `on` is the key of the theme that shows,
 `""` for Discord's own look; `source` is `""` for a theme that was pasted.
@@ -230,6 +235,9 @@ Methods (all paths relative to `home`; reject absolute paths and `..`):
 | `app.restart` | – or `{ ifCannotReopen: "fail" \| "close" }` | `"reopening"` or `"closing"` (ends Discord's process; see "Reload and restart" below). Without arguments (older cores) it behaves like `"close"`. With `"fail"`, an error when Discord can't reopen by itself, and Discord keeps running |
 | `app.reload` | – | how React Native's reload was started (Discord's JavaScript runs again in the same process; an error when React Native's reload isn't found) |
 | `app.info` | – | `{ versionName, versionCode, safeMode, safeModeReason }` |
+| `update.state` | – | what the loader knows about newer cores (section 9): `{ supported, note, builtIn, running, ready, checking, checkedAt, newApp, appBuild, error }`; a core is `{ version, build, source: "built-in" \| "update" }` |
+| `update.check` | – | the same, after starting a check in the background |
+| `update.useBuiltIn` | – | the same, after removing the downloaded core; its build is not taken again |
 | `log.write` | `text` | true (adds the core's log lines to `logs/loader.log`, each as `core | <line>`; at most 64 000 characters per call) |
 
 ### Reload and restart
@@ -949,3 +957,54 @@ alone: that is a hot path in Android, with little to gain. Nothing is hooked unt
 **When it stays off.** In safe mode neither side gets the theme. After starts that died before
 Discord's bundle loaded, the loader doesn't hook, like the other native tweaks (section 5).
 Diagnostics have one line, `Theme: Harbor (harbor-0153c3), 286 of 454 colours; Android: 512 colours`.
+
+## 9. Core updates
+
+Most changes to Fushicho are in the core, one script. The loader can take a newer one from GitHub, so
+that a fix doesn't need a new app and patching Discord again. The loader does this and not the core:
+a broken core must not be able to keep itself in place.
+
+**What is published.** `scripts/build-core-update.sh` makes two files, and CI puts them on the `dev`
+release after the APKs:
+
+| File | Holds |
+|---|---|
+| `fushicho-core.json` | `{ "format": 1, "build": 1798189894, "version": "0.1.0+dc48112", "needsLoader": 1, "appBuild": 1798100000 }`. About 100 bytes, so asking costs little. Not signed, so it only tells whether the zip is worth downloading. |
+| `fushicho-core.zip` | The same `core.json`, `assets/fushicho.js` and `assets/fushicho.98.hbc` (the names they have in the loader's APK), signed like a JAR with Fushicho's fixed key. |
+
+- `build` is the time of the commit it was built from, in seconds. The APKs carry it too
+  (`FUSHICHO_BUILD`), so a loader knows whether a core is newer than its own. A core that is older
+  or the same is never taken: nobody can hand out an old one with a known fault.
+- `needsLoader` is `fushicho.needsLoader` in `core/package.json`. Raise it together with
+  `LoaderInfo.CONTRACT` when the core can't work with older loaders any more. Prefer a core that
+  copes with older ones: they answer `unknown method` to what they don't have.
+- `appBuild` is the time of the last commit that changed what is in the APKs besides the core. A
+  phone whose app is older is told that there is a new app; the core can't bring that.
+
+**What the loader does** (`io/CoreUpdates.kt`, decisions in `logic/CoreUpdatePlan.kt`).
+
+1. 30 seconds after Discord's start it reads `fushicho-core.json`, on its own thread, at most every
+   6 hours. Reload or "Check now" asks at once. HTTPS only, also after GitHub's redirect.
+2. For a newer build it downloads the zip (at most 16 MB) and checks it (`io/SignedZip.kt`): every
+   entry is signed, by the certificate whose SHA-256 was built into this loader, and the signed
+   `core.json` says the build is newer. Anything else is deleted. No other certificate counts,
+   whoever issued it.
+3. It keeps it in `home/update/core.zip`. The next start, or a reload, runs that core instead of the
+   one in the APK. Each start checks the signature again, because other code in Discord's process can
+   write there.
+
+**When it doesn't work.** `home/update/state` notes the try before the core runs. The core's first
+bridge call and `boot.ok` clear it. A start that never got there, or that Android calls a crash
+(section 5), counts against the update: the next start uses the core in the APK, the one after
+tries again, and after the second failure the update is deleted and that build isn't taken again
+(`home/update/skip`). Safe mode always runs the core in the APK. "Go back to the built-in core" in
+Settings > Fushicho > Updates does the same by hand.
+
+**Builds without it.** Only builds with the fixed key and a build number can update: the published
+ones. Others say so on the Updates page. `config.devCore` still wins over an update.
+
+**What GitHub sees.** A request for a public file, with the User-Agent `Fushicho`. Nothing about the
+account, the phone or the plugins is sent.
+
+Settings and messages are in `core/src/updates.ts`. The diagnostics have one line, `Updates: runs the
+update core 0.1.0+dc48112`.

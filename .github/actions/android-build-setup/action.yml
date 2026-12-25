@@ -6,6 +6,11 @@ description: Builds the core and sets up JDK, Android SDK and Gradle for the And
 runs:
   using: composite
   steps:
+    # Tells which of two builds is newer (android/build.gradle.kts, scripts/build-core-update.sh).
+    - name: Number the build
+      shell: bash
+      run: echo "FUSHICHO_BUILD=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
     - name: Set up Node.js
       uses: actions/setup-node@v7
       with:

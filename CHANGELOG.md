@@ -12,6 +12,13 @@ on Android 17; the core runs inside Discord (its start notice shows).
 
 ### Added
 
+- **Fushicho updates itself** (Settings > Fushicho > Updates). The part that runs
+  inside Discord is fetched from GitHub when there is a newer one, and used from the
+  next start on: no new app, no patching Discord again. Only a core signed with
+  Fushicho's own key is taken, and never an older one. If Discord doesn't start with
+  it, the one in the app comes back. You can turn it off, check at once, or go back.
+  When a change does need a new app, Fushicho says so. You need to install the app
+  that has this once.
 - **Plugin library**: 112 plugins written for Fushicho after ones from other
   clients (41 Vencord, 32 Aliucord, 10 Bluecord, 29 Unbound). Browse them by
   original client in Settings > Fushicho > Plugins > Plugin library, or search

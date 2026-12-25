@@ -11,7 +11,10 @@ import java.util.zip.ZipFile
  * `home/fushicho.hbc` and keeps the note about its tries in `home/fast-core`. Whatever goes wrong
  * here, the plain core is used.
  */
-class FastCoreFiles(home: File, private val apk: File?) {
+class FastCoreFiles(home: File, apk: File?) {
+    /** Where the precompiled core comes from: the loader's APK, or a downloaded core ([CoreUpdates]). */
+    @Volatile var source: File? = apk
+
     private val target = File(home, "fushicho.hbc")
     private val note = File(home, "fast-core")
 
@@ -46,11 +49,12 @@ class FastCoreFiles(home: File, private val apk: File?) {
     private fun prepare(version: Int?): String? {
         if (version == null) return "Discord's bytecode version could not be read; the plain core is used"
         val name = FastCorePlan.asset(version)
-        val crc = apk?.takeIf { it.isFile }?.let { f -> ZipFile(f).use { it.getEntry(name)?.crc } }
+        val from = source?.takeIf { it.isFile }
+        val crc = from?.let { f -> ZipFile(f).use { it.getEntry(name)?.crc } }
             ?: return "Discord runs bytecode $version, which this Fushicho has no precompiled core for; the plain core is used"
         val step = FastCorePlan.next(FastCorePlan.parse(readNote()), "$version:${crc.toString(16)}")
         if (step.use) {
-            CoreExtractor.fromApk(apk, name, target)
+            CoreExtractor.fromApk(from, name, target)
             val header = target.inputStream().use { CoreExtractor.firstBytes(it, FastCorePlan.HEADER_BYTES) }
             if (FastCorePlan.versionOf(header) != version) return "the packaged bytecode is not version $version; the plain core is used"
         }
