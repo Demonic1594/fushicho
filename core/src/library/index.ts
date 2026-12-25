@@ -36,6 +36,7 @@ const ID_RE = /^([a-z]+)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const CLIENTS = [
   { id: "vencord", name: "Vencord", about: "The desktop client mod with the largest plugin collection" },
+  { id: "equicord", name: "Equicord", about: "Vencord with many more plugins from its community" },
   { id: "aliucord", name: "Aliucord", about: "The mod for Discord's older Android app" },
   { id: "bluecord", name: "Bluecord", about: "The modified Android app by Blue" },
   { id: "unbound", name: "Unbound", about: "A mod for today's mobile app" },

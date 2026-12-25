@@ -1,6 +1,6 @@
 # Plugin library
 
-112 plugins written for Fushicho after ones people know from other Discord
+132 plugins written for Fushicho after ones people know from other Discord
 clients. In the app: Settings > Fushicho > Plugins > Plugin library. There you
 browse them by the client they come from and get the ones you want; nothing
 else is downloaded.
@@ -65,6 +65,33 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Unsuppress embeds](vencord/unsuppress-embeds.js) | Brings a message's removed embeds back, or removes them.<br>*Different here:* On other people's messages only where you may manage messages: Discord refuses it elsewhere. | UnsuppressEmbeds | rad, HypedDomi |
 | [User messages pronouns](vencord/user-messages-pronouns.js) | Shows people's pronouns next to the time of their messages.<br>*Different here:* Only for people whose profile Discord has loaded, for example because you opened it once; it doesn't load profiles by itself. | UserMessagesPronouns | Tyman, TheKodeToad, Ven, Elvyra |
 | [View raw](vencord/view-raw.js) **Built in** | Shows a message as it was typed, markdown and all, and copies its raw data.<br>*Different here:* Works on messages only, not on servers, roles or profiles. | ViewRaw | KingFish, Ven, rad, ImLvna |
+
+## After Equicord (20)
+
+[Equicord](https://github.com/Equicord/Equicord)
+
+| Plugin | What it does | Original | Made by |
+|---|---|---|---|
+| [@someone](equicord/at-someone.js) | @someone in what you send becomes a random member.<br>*Different here:* @someone isn't in the list Discord shows while you type; write it out. | AtSomeone | Joona |
+| [Copy user mention](equicord/copy-user-mention.js) | Adds "Copy user mention" to a message's menu.<br>*Different here:* In a message's menu, for the person who wrote it. | CopyUserMention | Cortex, castdrian |
+| [Custom user colors](equicord/custom-user-colors.js) | Gives a person's name the colour you choose.<br>*Different here:* Colours names in the chat, not in the lists of members and messages. | CustomUserColors | mochienya |
+| [Decode Base64](equicord/decode-base64.js) | Adds "Decode Base64" to the menu of messages that hold such a text.<br>*Different here:* Only in the menu of messages where something readable comes out, not on every message. | DecodeBase64 | ThePirateStoner |
+| [Draft navigator](equicord/draft-navigator.js) | /drafts lists the messages you began and didn't send, with a link to each chat.<br>*Different here:* A command instead of a list behind a button. | DraftNavigator | rot |
+| [Export messages](equicord/export-messages.js) | Adds "Export message" to a message's menu: shares it as text, with its files and embeds.<br>*Different here:* Opens Android's share sheet, where you can save it or send it on, instead of saving a file. | ExportMessages | veygax, dat_insanity |
+| [Friendship ranks](equicord/friendship-ranks.js) | Shows a rank for how long you have been friends.<br>*Different here:* Next to the name in the chat and with /friendship, instead of a badge on the profile. | FriendshipRanks | Samwich, lucabeyer |
+| [Ghosted](equicord/ghosted.js) | /ghosted lists the direct messages that wait for your answer.<br>*Different here:* A command instead of a button with a number. /unghost takes someone off the list until they write again. | Ghosted | vei, sadan, justjxke, iamme |
+| [Google that](equicord/google-that.js) | /googlethat sends a link to a web search. | GoogleThat | Samwich, KrystalSkull |
+| [Ingtoninator](equicord/ingtoninator.js) | Adds -ington to a random word of what you send.<br>*Different here:* /ingtoninator turns it on and off, instead of a button by the message box. Names of emojis and code stay. | Ingtoninator | zyqunix |
+| [Invite defaults](equicord/invite-defaults.js) | New server invites expire when you say and can be used as often as you say. | InviteDefaults | VillainsRule |
+| [Last active](equicord/last-active.js) | Jumps to the last message someone wrote in a channel.<br>*Different here:* In a message's menu, and /lastmessage for yours or anyone's. | LastActive | Crxa |
+| [Markdown tables](equicord/markdown-tables.js) | Shows tables written with \| and - lined up.<br>*Different here:* The phone's chat can't draw tables, so they are lined up in a code block; names and bold text in them become plain text. | MarkdownTables | yafyx |
+| [More commands](equicord/more-commands.js) | /choose, /rolldice, /flipcoin, /ask, /randomanimal, /randomnumber, /transform, /wordcount, /countdown and more.<br>*Different here:* Without the commands that tell about a computer, change pictures or only send a face. Morse code, uwu and mocking text are plugins of their own here. | MoreCommands | Arjix, amy, Samu, zyqunix, ShadyGoat, thororen, Korbo, nyx, Samwich |
+| [Polish wording](equicord/polish-wording.js) | Adds missing apostrophes to what you send; also capitals and full stops if you like.<br>*Different here:* Leaves "ill", "shed" and "wed" alone, which are words of their own. English only, like the original. | PolishWording | Samwich, WKoA |
+| [Repeat messages](equicord/repeat-messages.js) | Adds "Repeat" to a message's menu: sends the same again.<br>*Different here:* Repeating with a reply is a row of its own in the menu, instead of holding Shift. | RepeatMessages | Tolgchu, thororen |
+| [Scheduled messages](equicord/scheduled-messages.js) | /schedule sends a message at a later time, while Discord is running.<br>*Different here:* Commands instead of a button and a window: /schedule, /scheduled and /unschedule. Text only, no files. | ScheduledMessages | mmeta, prism |
+| [Signature](equicord/signature.js) | Puts a line of yours under every message you send.<br>*Different here:* /signature or the settings turn it on and off, instead of a button by the message box. A message that would get too long goes out without it. | Signature | Ven, Rini, ImBanana, KrystalSkull |
+| [Talk in reverse](equicord/talk-in-reverse.js) | Sends what you type backwards, after /reverse.<br>*Different here:* /reverse turns it on and off, instead of a button by the message box. Mentions, emojis and links keep working. | TalkInReverse | Tolgchu |
+| [Write upper case](equicord/write-upper-case.js) | Starts each sentence you send with a capital letter.<br>*Different here:* Code stays as you typed it. | WriteUpperCase | Samwich, KrystalSkull |
 
 ## After Aliucord (32)
 

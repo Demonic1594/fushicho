@@ -319,6 +319,11 @@ export async function discordWorld(o = {}) {
   w.toasts = () => Array.from(w.T.toasts);
   /** Lets `ms` pass, second by second, with what each second starts. */
   w.pass = async (ms) => { for (let t = 0; t < ms; t += 1000) { w.tick(1000); await w.settle(); } };
+  /** The same with the phone's clock going along, which `pass` leaves alone. */
+  w.wait = async (ms) => {
+    w.run("(function (ms) { var was = Date.now; Date.now = function () { return was() + ms; }; })")(ms);
+    await w.pass(ms);
+  };
   w.stop = () => w.fushicho.plugins.stop(id);
   return w;
 }

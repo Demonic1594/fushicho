@@ -15,7 +15,7 @@ import { errorMessage } from "./util";
  */
 
 export interface PluginOrigin {
-  /** "vencord", "aliucord", "bluecord" or "unbound". */
+  /** "vencord", "equicord", "aliucord", "bluecord" or "unbound". */
   client: string;
   plugin: string;
   /** Who made the original. */

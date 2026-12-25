@@ -107,6 +107,7 @@ export const PARTS: Part[] = [
   part("store:GuildMemberStore", "Members of servers", ["getMember", "getMembers"]),
   part("store:GuildMemberCountStore", "Member counts", ["getMemberCount"]),
   part("store:GuildRoleStore", "Roles", ["getRolesSnapshot"]),
+  part("store:DraftStore", "Messages you began and did not send", ["getState"]),
   part("store:UserGuildSettingsStore", "Your settings per server", ["isOptInEnabled"]),
   part("store:PermissionStore", "What you may do in a channel", ["can"]),
   part("store:MessageStore", "Loaded messages", ["getMessage", "getMessages"]),

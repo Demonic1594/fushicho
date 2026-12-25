@@ -16,6 +16,7 @@ import { checkHermesSyntax } from "./check-syntax.mjs";
 export const libraryRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "plugins", "library");
 export const CLIENTS = {
   vencord: { name: "Vencord", home: "https://github.com/Vendicated/Vencord" },
+  equicord: { name: "Equicord", home: "https://github.com/Equicord/Equicord" },
   aliucord: { name: "Aliucord", home: "https://github.com/Aliucord/plugins" },
   bluecord: { name: "Bluecord", home: "https://github.com/bluemods/Bluecord" },
   unbound: { name: "Unbound", home: "https://github.com/unbound-mod/client" },

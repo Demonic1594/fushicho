@@ -236,7 +236,7 @@ export function createLibraryScreens(deps: LibraryScreenDeps): ScreenExtensions 
     page: function (name, k, nav) { return name === LIBRARY_PAGE ? libraryPage(k, nav) : clientPage(name.slice(CLIENT_PAGE.length), k, nav); },
     pluginsTop: function (k, nav) {
       return [k.group("library-group", undefined, [k.row({
-        key: "library", label: "Plugin library", subLabel: "Plugins after Vencord, Aliucord, Bluecord and Unbound, by client",
+        key: "library", label: "Plugin library", subLabel: "Plugins after Vencord, Equicord, Aliucord, Bluecord and Unbound, by client",
         icon: k.icon("DownloadIcon"), arrow: true, onPress: function () { nav.open("compat:" + LIBRARY_PAGE); },
       })])];
     },

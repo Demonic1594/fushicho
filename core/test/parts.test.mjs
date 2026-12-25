@@ -60,7 +60,7 @@ test("the list has every Discord part that api.discord and the library's plugins
   const { PARTS } = await loadSrc("src/parts.ts");
   const known = new Map(PARTS.map((p) => [p.key, p]));
   assert.equal(known.size, PARTS.length, "each once");
-  const files = ["vencord", "aliucord", "bluecord", "unbound"].flatMap((c) => readdirSync(join(repoRoot, "plugins/library", c)).map((f) => join(repoRoot, "plugins/library", c, f)));
+  const files = ["vencord", "equicord", "aliucord", "bluecord", "unbound"].flatMap((c) => readdirSync(join(repoRoot, "plugins/library", c)).map((f) => join(repoRoot, "plugins/library", c, f)));
   const lost = new Set();
   const need = (key, method, where) => {
     // Exports of one module can be asked for in more than one way.
