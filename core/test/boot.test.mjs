@@ -327,7 +327,7 @@ test("core.log: recent log lines are written to logs/core.log after a short dela
   w.tick(2500);
   await w.settle();
   const text = w.T.fs["logs/core.log"];
-  assert.ok(typeof text === "string" && text.startsWith("Fushicho core " + w.fushicho.version + " log, Discord 300.0\n"));
+  assert.ok(typeof text === "string" && /^Fushicho core 0\.1\.0(\+[0-9a-f]{7})? log, Discord 300\.0\n/.test(text));
   assert.match(text, /\d\d:\d\d:\d\d\.\d{3} I .*hello from the test/);
 });
 

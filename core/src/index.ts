@@ -48,8 +48,11 @@ import { createToast } from "./ui/toast";
 import { errorMessage, flushParkedTimers, hasTimers, later } from "./util";
 
 declare const __FUSHICHO_VERSION__: string;
+declare const __FUSHICHO_BUILD__: string;
 
 const VERSION = typeof __FUSHICHO_VERSION__ === "string" ? __FUSHICHO_VERSION__ : "0.0.0-dev";
+/** For people: also says which build this is ("0.1.0+e14ee25"). Plugins get the plain one. */
+const FULL_VERSION = VERSION + (typeof __FUSHICHO_BUILD__ === "string" ? __FUSHICHO_BUILD__ : "");
 const BOOT_OK_DELAY_MS = 10000;
 /** A theme made for another Discord version is made again this long after the start, when things are calm. */
 const THEME_CHECK_DELAY_MS = 3000;
@@ -81,7 +84,7 @@ function startLogFile(bridge: { call(method: string, ...args: unknown[]): Promis
     if (failures >= LOG_FILE_MAX_FAILURES || !bridge.available) return;
     let text: string;
     try {
-      text = "Fushicho core " + VERSION + " log" + (discordVersion ? ", Discord " + discordVersion : "") + "\n" + recentLog().join("\n") + "\n";
+      text = "Fushicho core " + FULL_VERSION + " log" + (discordVersion ? ", Discord " + discordVersion : "") + "\n" + recentLog().join("\n") + "\n";
       bridge.call("fs.write", LOG_FILE, text).then(
         function () { failures = 0; },
         function () { failures++; },
@@ -555,7 +558,7 @@ function main(): void {
       }
       return buildDiagnostics({
         generatedAt: new Date().toISOString(),
-        core: VERSION,
+        core: FULL_VERSION,
         loader: native.loaderVersion,
         discord: discordVersion,
         react: sub(d.react, "version"),
@@ -656,7 +659,7 @@ function main(): void {
     scope: settingsScope,
     snapshot: function () {
       return {
-        version: VERSION,
+        version: FULL_VERSION,
         loaderVersion: native.loaderVersion,
         discordVersion: discordVersion,
         safeMode: safeMode,
@@ -993,7 +996,7 @@ function main(): void {
   if (!safeMode) tweaks.applyEnabled();
   settings.install();
 
-  log.info("core " + VERSION + " loaded (loader " + String(native.loaderVersion) + ", safe mode " + (safeMode ? String(safeModeReason) : "off") + ")");
+  log.info("core " + FULL_VERSION + " loaded (loader " + String(native.loaderVersion) + ", safe mode " + (safeMode ? String(safeModeReason) : "off") + ")");
 }
 
 try {

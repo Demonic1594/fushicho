@@ -47,6 +47,10 @@ class VersionsTest {
     @Test fun anotherBuildOfTheSameVersionIsAnUpdate() {
         assertEquals(LoaderUpdate.OTHER_BUILD, Versions.loaderUpdate(build("0.1.0", "10-aa"), build("0.1.0", "12-bb")))
         assertEquals(LoaderUpdate.UP_TO_DATE, Versions.loaderUpdate(build("0.1.0", "10-aa"), build("0.1.0", "10-aa")))
+        // Published builds also name the commit they were made from, which says nothing about their order.
+        assertEquals(LoaderUpdate.OTHER_BUILD, Versions.loaderUpdate(build("0.1.0+e14ee25", "10-aa"), build("0.1.0+0a757ad", "12-bb")))
+        assertEquals(LoaderUpdate.OTHER_BUILD, Versions.loaderUpdate(build("0.1.0", "10-aa"), build("0.1.0+0a757ad", "12-bb")))
+        assertEquals(LoaderUpdate.UPDATE_AVAILABLE, Versions.loaderUpdate(build("0.1.0+e14ee25", "10-aa"), build("0.2.0+0a757ad", "12-bb")))
         // The same file is up to date even when Android can't read its version.
         assertEquals(LoaderUpdate.UP_TO_DATE, Versions.loaderUpdate(build("unknown", "10-aa"), build("0.1.0", "10-aa")))
         // A higher version decides before the file does; a file that can't be read says nothing.

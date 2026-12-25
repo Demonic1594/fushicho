@@ -8,6 +8,7 @@ plugins {
 sourceSets {
     main {
         java.srcDir("../xposed-api/src/main/java")
+        java.srcDir("stubs") // what the Android build generates
         kotlin.srcDir("../loader/src/main/kotlin")
     }
     test {

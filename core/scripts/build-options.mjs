@@ -10,6 +10,16 @@ const pkg = JSON.parse(readFileSync(join(coreRoot, "package.json"), "utf8"));
 export const version = pkg.version;
 
 /**
+ * "+e14ee25": the commit GitHub builds, as SemVer's build metadata; "" on a computer. Every
+ * development build is version 0.1.0, so without it nobody can tell which one a phone has.
+ * The loader's and the manager's versions end in the same (android/build.gradle.kts).
+ */
+export function buildSuffix(env) {
+  const sha = env.GITHUB_SHA || "";
+  return /^[0-9a-f]{40}$/.test(sha) ? "+" + sha.slice(0, 7) : "";
+}
+
+/**
  * How the core is shrunk:
  * - "names" (the default): only whitespace and comments go. Nothing is
  *   renamed or rewritten, so every function keeps its own name: Hermes stack
@@ -23,7 +33,7 @@ export const version = pkg.version;
  *   name back through a helper call at run time, but Hermes stack traces show
  *   the short names). Only for comparing.
  */
-export function coreBuildOptions(outfile, minify = "names") {
+export function coreBuildOptions(outfile, minify = "names", build = buildSuffix(process.env)) {
   const shrink = minify === "none"
     ? { minify: false }
     : minify === "full"
@@ -44,9 +54,9 @@ export function coreBuildOptions(outfile, minify = "names") {
     legalComments: "none",
     sourcemap: false,
     plugins: [builtinsPlugin()],
-    define: { __FUSHICHO_VERSION__: JSON.stringify(version) },
+    define: { __FUSHICHO_VERSION__: JSON.stringify(version), __FUSHICHO_BUILD__: JSON.stringify(build) },
     // The banner stays on its own first line: the version is readable at the top of the file.
-    banner: { js: "/* Fushicho core " + version + " */" },
+    banner: { js: "/* Fushicho core " + version + build + " */" },
     logLevel: "warning",
   }, shrink);
 }

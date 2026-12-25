@@ -27,7 +27,7 @@ test("dist/fushicho.js is minified but keeps every name (stack traces and functi
   const code = coreSource();
   // Whitespace is gone: the banner, then a few long lines.
   assert.ok(code.split("\n").length < 200, "lines " + code.split("\n").length);
-  assert.match(code, /^\/\* Fushicho core 0\.1\.0 \*\/\n/);
+  assert.match(code, /^\/\* Fushicho core 0\.1\.0(\+[0-9a-f]{7})? \*\/\n/);
   // Identifiers are not renamed: functions and variables keep their source names.
   for (const name of ["function createLogger(", "function createTweaks(", "function createMetro(", "function normalizeSource(", "function main("]) {
     assert.ok(code.includes(name), "keeps " + name);
@@ -60,6 +60,24 @@ test("every function in dist/fushicho.js has the same name as in the unminified 
   const after = functionNames(coreSource());
   assert.ok(before.length > 500, "functions " + before.length);
   assert.deepEqual(after, before);
+});
+
+test("a published build names the commit it was made from, in its log and to nobody else", async () => {
+  const { build } = await import("esbuild");
+  const { buildSuffix, coreBuildOptions } = await import("../scripts/build-options.mjs");
+  assert.equal(buildSuffix({}), "");
+  assert.equal(buildSuffix({ GITHUB_SHA: "e14ee251f0c1b2a3948576aabbccddeeff001122" }), "+e14ee25");
+  for (const bad of ["", "main", "e14ee2", '1234567";alert(1)//']) assert.equal(buildSuffix({ GITHUB_SHA: bad }), "", bad);
+
+  const file = join(mkdtempSync(join(tmpdir(), "fushicho-build-")), "core.js");
+  await build(coreBuildOptions(file, "names", "+e14ee25"));
+  const source = readFileSync(file, "utf8");
+  assert.ok(source.startsWith("/* Fushicho core 0.1.0+e14ee25 */\n"));
+  const w = createWorld().loadCore(source);
+  assert.ok(w.hasLog(/core 0\.1\.0\+e14ee25 loaded \(loader /), w.logs().join("\n").slice(0, 300));
+  // Plugins compare versions: theirs stays plain.
+  assert.equal(w.fushicho.version, "0.1.0");
+  assert.equal(w.fushicho.app.info().version, "0.1.0");
 });
 
 test("an error thrown inside the built core names the core's own function in its stack", () => {

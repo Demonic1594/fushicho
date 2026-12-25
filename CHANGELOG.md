@@ -327,6 +327,9 @@ on Android 17; the core runs inside Discord (its start notice shows).
   local networks are named as such. It is a search of the code's text, so it
   says what was found, not that a plugin is safe.
 
+- **Which build you have**: published builds show the commit they were made from after
+  the version, for example 0.1.0+e14ee25, in Share diagnostics, About, the logs and the
+  manager. The release page names the same one.
 
 ### Changed
 

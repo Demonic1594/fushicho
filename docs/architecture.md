@@ -100,7 +100,7 @@ a crash-loop start skips them (section 7, start guard).
 
 ```js
 globalThis.__fushicho_native = {
-  loaderVersion: "0.1.0",
+  loaderVersion: "0.1.0+e14ee25", // published builds: with the commit they were made from
   config: { ...contents of home/config.json... },
   discord: { versionName: "x", versionCode: 123,
              bundle: { key: "file:41234567:1765000000000", source: "file", path: "/data/.../index.android.bundle",

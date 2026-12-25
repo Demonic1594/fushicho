@@ -96,17 +96,21 @@ test("diagnostics stay under the size limit by dropping the oldest log lines fir
 // ------------------------------------------------------------ in the core
 const CLIPBOARD = { id: 950, code: "module.exports = { setString: function (s) { __test.clipboard = s; }, getString: function () { return __test.clipboard; } };" };
 
-function bootWith(options = {}) {
+function bootWith(options = {}, source) {
   const w = createWorld({ options })
-    .loadCore()
+    .loadCore(source)
     .loadPlugin(join(repoRoot, "plugins", "hello.js"))
     .boot({ extraModules: [CLIPBOARD], mainExtra: "require(950);" });
   return w;
 }
 
 function logsTree(w) {
+  return pageTree(w, "logs");
+}
+
+function pageTree(w, page) {
   const Screen = w.run(`__r(${IDS.rendererConfig}).SETTING_RENDERER_CONFIG`).FUSHICHO_SETTINGS.screen.getComponent();
-  return mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: "logs" } } }), w.T).tree;
+  return mount(w.T.React.createElement(Screen, { route: { params: { fushichoPage: page } } }), w.T).tree;
 }
 
 function press(tree, key) {
@@ -136,6 +140,19 @@ test("Logs page: Copy diagnostics puts the scrubbed text on the clipboard", asyn
   assert.ok(!text.includes(TOKEN) && !text.includes(USER_ID));
   assert.ok(w.T.toasts.some((t) => /Copied the diagnostics/.test(t)), w.T.toasts.join("|"));
   assert.equal((w.T.shared || []).length, 0);
+});
+
+test("Share diagnostics and About name the build", async () => {
+  const { build } = await import("esbuild");
+  const { coreBuildOptions } = await import("../scripts/build-options.mjs");
+  const made = await build(Object.assign(coreBuildOptions(undefined, "names", "+e14ee25"), { write: false }));
+  const w = bootWith(undefined, made.outputFiles[0].text);
+  await w.settle();
+  press(pageTree(w, "logs"), "diag-copy");
+  await w.settle(10);
+  assert.match(w.T.clipboard, /\nFushicho core 0\.1\.0\+e14ee25, loader 0\.1\.0\n/);
+  const row = collectElements(pageTree(w, "about")).find((e) => e.type === "TableRow" && e.props.key === "core");
+  assert.equal(row.props.subLabel, "0.1.0+e14ee25");
 });
 
 test("Share diagnostics says which React, React Native, Hermes and Android this phone runs", async () => {

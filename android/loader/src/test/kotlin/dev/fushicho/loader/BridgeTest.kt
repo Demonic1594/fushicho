@@ -113,7 +113,7 @@ class BridgeTest {
     // --- methods ---
 
     @Test fun bridgeInfo() {
-        assertEquals(mapOf("version" to 1, "loaderVersion" to LoaderInfo.VERSION), result("bridge.info"))
+        assertEquals(mapOf("version" to 1, "loaderVersion" to LoaderInfo.FULL_VERSION), result("bridge.info"))
     }
 
     @Test fun unknownMethodAndWrongArguments() {

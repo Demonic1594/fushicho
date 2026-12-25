@@ -47,8 +47,9 @@ export function createWorld(o = {}) {
     context,
     T,
     run,
-    loadCore() {
-      run(coreSource(), "fushicho.js");
+    /** `source`: another build of the core than dist/fushicho.js. */
+    loadCore(source) {
+      run(source || coreSource(), "fushicho.js");
       return world;
     },
     loadPlugin(path) {

@@ -64,7 +64,7 @@ class BridgeMethods(
     fun invoke(method: String, args: List<Any?>): Any? = when (method) {
         "bridge.info" -> {
             expectArgs(method, args, 0)
-            linkedMapOf("version" to LoaderInfo.BRIDGE_VERSION, "loaderVersion" to LoaderInfo.VERSION)
+            linkedMapOf("version" to LoaderInfo.BRIDGE_VERSION, "loaderVersion" to LoaderInfo.FULL_VERSION)
         }
         "fs.read" -> {
             expectArgs(method, args, 1, "path")

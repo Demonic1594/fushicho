@@ -7,6 +7,7 @@ plugins {
 
 // Must match LoaderInfo.VERSION (checked by verifyLoaderVersion below).
 val loaderVersion = "0.1.0"
+val buildSuffix = rootProject.extra["buildSuffix"] as String
 
 // Fushicho's fixed release key, only when CI passes it in (never stored in the repository).
 val fixedKey: File? = System.getenv("FUSHICHO_KEYSTORE")?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
@@ -20,7 +21,12 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1
-        versionName = loaderVersion
+        versionName = loaderVersion + buildSuffix
+        buildConfigField("String", "BUILD_SUFFIX", "\"$buildSuffix\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     signingConfigs {

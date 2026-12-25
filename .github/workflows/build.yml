@@ -177,6 +177,7 @@ jobs:
           else
             notes="Build of ${GITHUB_SHA::7} from main: release build type (not debuggable), signed with a key that changes on every build. It can't be installed over a previous manager: uninstall that first (this deletes its patch key, so the next patch replaces Discord again and logs you out). Not a stable release. See docs/install.md."
           fi
+          notes="$notes The manager and Settings > Fushicho > About show it as +${GITHUB_SHA::7} after the version."
           if gh release view dev >/dev/null 2>&1; then
             # The files first: if that fails, the page still describes the files it has.
             gh release upload dev out/* --clobber

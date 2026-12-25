@@ -170,7 +170,7 @@ test("logging falls back to console, then print, when nativeLoggingHook is missi
   w.run("delete globalThis.nativeLoggingHook; delete globalThis.console;");
   w.context.print = (t) => lines.push("print:" + t);
   w.loadCore();
-  assert.ok(lines.some((l) => /core 0\.1\.0 loaded/.test(l)), lines.join("\n"));
+  assert.ok(lines.some((l) => /core 0\.1\.0(\+[0-9a-f]{7})? loaded/.test(l)), lines.join("\n"));
   w.context.console = { info: (t) => lines.push("console:" + t), warn: (t) => lines.push("console:" + t) };
   w.fushicho.log.info("hello", { a: 1 }, undefined, null);
   assert.ok(lines.includes('console:[Fushicho] hello {"a":1} undefined null'));

@@ -96,7 +96,7 @@ class Fushicho(
     fun start(classLoader: ClassLoader) {
         if (!home.isDirectory && !home.mkdirs()) Logger.w("Could not create $home")
         startLogFiles()
-        Logger.i("Fushicho loader ${LoaderInfo.VERSION} starting in $packageName")
+        Logger.i("Fushicho loader ${LoaderInfo.FULL_VERSION} starting in $packageName")
         if (!pluginsDir.isDirectory) pluginsDir.mkdirs()
 
         val config = loadConfig { configStore.load() }
@@ -215,7 +215,7 @@ class Fushicho(
 
     /** What every log file and crash report starts with. */
     private fun environment(): List<String> = listOf(
-        "Loader: ${LoaderInfo.VERSION}",
+        "Loader: ${LoaderInfo.FULL_VERSION}",
         // Discord's version can't be read this early; it is logged when the bundle loads.
         "App: $packageName",
         "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}",
@@ -281,7 +281,7 @@ class Fushicho(
         Logger.i("Discord ${versions?.first ?: "?"} (${versions?.second ?: "?"}), safe mode: ${decision.reason ?: "off"}")
         val theme = themeForCore(config, decision.safeMode)
         val payload = PayloadBuilder.build(
-            loaderVersion = LoaderInfo.VERSION,
+            loaderVersion = LoaderInfo.FULL_VERSION,
             bridgeVersion = LoaderInfo.BRIDGE_VERSION,
             config = config,
             versionName = versions?.first,
