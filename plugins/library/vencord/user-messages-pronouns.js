@@ -2,7 +2,7 @@ typeof fushicho === "object" && fushicho.plugins.register({
   id: "vencord-user-messages-pronouns",
   name: "User messages pronouns",
   description: "Shows people's pronouns next to the time of their messages.",
-  version: "1.1.1",
+  version: "1.1.2",
   authors: ["Fushicho"],
   origin: { client: "vencord", plugin: "UserMessagesPronouns", by: ["Tyman", "TheKodeToad", "Ven", "Elvyra"], differs: "Only for people whose profile Discord has loaded, for example because you opened it once; it doesn't load profiles by itself." },
   settings: {
@@ -17,7 +17,8 @@ typeof fushicho === "object" && fushicho.plugins.register({
     // You opened a profile: that person's messages on screen show it now.
     d.on("USER_PROFILE_FETCH_SUCCESS", (event) => {
       const channelId = d.channelId();
-      if (channelId) d.loaded(channelId).forEach((m) => { if (m.author && m.author.id === event.userId) d.redraw(channelId, m.id); });
+      const id = ((event.userProfile || {}).user || {}).id;
+      if (channelId && id) d.loaded(channelId).forEach((m) => { if (m.author && m.author.id === id) d.redraw(channelId, m.id); });
     });
     d.onRow((row, message) => {
       const profiles = d.store("UserProfileStore");

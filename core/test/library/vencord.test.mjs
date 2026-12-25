@@ -794,7 +794,7 @@ test("unindent: also the code blocks you read", async () => {
 test("user-messages-pronouns: not for bots; they appear in the open chat once a profile has loaded", async () => {
   const w = await open("user-messages-pronouns", {}, [{ author: "200" }, { author: "300" }, { author: "100" }]);
   w.D.profiles = { 200: { pronouns: "she/her" }, 300: { pronouns: "it/its" } };
-  await w.dispatch({ type: "USER_PROFILE_FETCH_SUCCESS", userId: "200", userProfile: { user_profile: { pronouns: "she/her" } } });
+  await w.dispatch({ type: "USER_PROFILE_FETCH_SUCCESS", userProfile: { user: { id: "200" }, user_profile: { pronouns: "she/her" } } });
   await w.draw();
   assert.deepEqual(plain(w.chat.changes), [[[2, "500"]]], "only that person's messages are drawn again");
   assert.equal(w.shown("500").timestamp, "Today at 12:00 · she/her");

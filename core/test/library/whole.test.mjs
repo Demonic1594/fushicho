@@ -75,7 +75,7 @@ test("every library plugin's settings page is a valid one", async () => {
 const REF = "175928847299117063";
 const CHAT = [
   { id: REF, content: "old", nick: "Countess" },
-  { content: "||x|| hello", nodes: [{ type: "spoiler", content: [{ type: "text", content: "x" }] }, { type: "codeBlock", content: "  a\n  b" }], editedTimestamp: new Date(1e12), messageReference: { message_id: REF, channel_id: "10" }, nonce: "175928800000000000", id: "175928900000000000" },
+  { content: "||x|| hello", nodes: [{ type: "spoiler", content: [{ type: "text", content: "x" }] }, { type: "codeBlock", content: "  a\n  b" }, { type: "mention", userId: "200", content: [{ type: "text", content: "@Ada" }] }], editedTimestamp: new Date(1e12), messageReference: { message_id: REF, channel_id: "10" }, nonce: "175928800000000000", id: "175928900000000000" },
   { author: "100", attachments: [{ id: "1", url: "a.png", filename: "a.png", flags: 8 }] },
   { noTime: true, author: "300", embeds: [{ image: { url: "b" } }] },
   { type: 7, content: "" },
@@ -88,6 +88,9 @@ test("Vencord and Bluecord plugins that change messages show in an open chat whe
     const settings = p.id === "bluecord-message-colors" ? COLORS : p.id === "vencord-show-me-your-name" ? { inReplies: true } : p.id === "vencord-hide-media" ? { hidden: ["502"] } : {};
     const w = await discordWorld({ library: p.id, settings, setup: `__test.discord.profiles = { 200: { pronouns: "They/Them" } };` });
     w.D.channels["10"].nsfw_ = true;
+    w.D.clients = { 200: { mobile: "online" } };
+    w.D.voice = { 200: { userId: "200", channelId: "11" } };
+    w.D.members["1:200"].communicationDisabledUntil = "2999-01-01T00:00:00Z";
     CHAT.forEach((m, i) => w.message({ id: "50" + i, ...m }));
     const rows = () => JSON.stringify(Object.keys(w.chat.rows).sort().map((id) => ({ ...w.chat.rows[id], changeType: 0 })));
     w.openChat();
@@ -102,8 +105,8 @@ test("Vencord and Bluecord plugins that change messages show in an open chat whe
     w.fushicho.plugins.setEnabled(p.id, true);
     await w.draw();
     if (rows() !== on) problems.push(p.id + " doesn't show at once");
-    // These only act on what happens while they run, or what you pick in the menu; their own tests cover them.
-    const waits = ["vencord-message-logger", "vencord-reveal-all-spoilers", "vencord-translate", "bluecord-anti-message-delete", "bluecord-anti-message-edit"].includes(p.id);
+    // These only act on what happens while they run, what you pick, or what Discord's server answers; their own tests cover them.
+    const waits = ["vencord-edit-users", "vencord-valid-reply", "vencord-valid-user", "vencord-message-logger", "vencord-reveal-all-spoilers", "vencord-translate", "bluecord-anti-message-delete", "bluecord-anti-message-edit"].includes(p.id);
     if (!waits && on === off) problems.push(p.id + " changes nothing in this chat");
   }
   assert.deepEqual(problems, []);

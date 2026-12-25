@@ -1,6 +1,6 @@
 # Plugin library
 
-157 plugins written for Fushicho after ones people know from other Discord
+188 plugins written for Fushicho after ones people know from other Discord
 clients. In the app: Settings > Fushicho > Plugins > Plugin library. There you
 browse them by the client they come from and get the ones you want; nothing
 else is downloaded.
@@ -18,7 +18,7 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 > Discord version moved something a plugin needs, that plugin logs a warning
 > and does nothing.
 
-## After Vencord (41)
+## After Vencord (72)
 
 [Vencord](https://github.com/Vendicated/Vencord)
 
@@ -28,35 +28,61 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Anonymise file names](vencord/anonymise-file-names.js) | Files you send get a random name, so the real one tells nobody anything.<br>*Different here:* On or off for all files; there is no button on each file. Only the name changes, not what is saved inside the file. | AnonymiseFileNames | fawn |
 | [Blur NSFW](vencord/blur-nsfw.js) | Covers pictures in age-restricted channels until you tap them.<br>*Different here:* Uses Discord's spoiler cover instead of a blur. | BlurNSFW | Ven |
 | [Clear URLs](vencord/clear-urls.js) **Built in** | Removes tracking from links you send.<br>*Different here:* The original downloads the ClearURLs rule list at each start. This one has a short list of its own that you can add to, and it cleans edits too. | ClearURLs | adryd, thororen |
+| [Copy emoji markdown](vencord/copy-emoji-markdown.js) | Copies the emojis of a message as text like <:name:id>.<br>*Different here:* In a message's menu, for all emojis in it, instead of in the emoji picker. | CopyEmojiMarkdown | HappyEnderman, Vishnya |
+| [Copy file contents](vencord/copy-file-contents.js) | Copies what is in a text file of a message.<br>*Different here:* In the message's menu instead of on the file. Files up to 500 KB. | CopyFileContents | Obsidian, Nuckyz |
 | [Copy user URLs](vencord/copy-user-urls.js) | Copies the link to someone's profile from their message's menu.<br>*Different here:* In the menu of messages instead of that of people. | CopyUserURLs | castdrian |
 | [Custom commands](vencord/custom-commands.js) | Make your own slash commands that send a text you saved.<br>*Different here:* Create, list and delete are choices of /tags instead of sub-commands, and a tag is written there instead of in a window. | CustomCommands | Ven, Luna |
 | [Custom RPC](vencord/custom-rpc.js) | Shows an activity you write yourself on your profile.<br>*Different here:* One activity instead of several profiles, and without its preview in the settings. | CustomRPC | captain, AutumnVN, nin0dev, c0nnorgg |
+| [Dearrow](vencord/dearrow.js) | Shows calmer titles and pictures for YouTube videos, picked by people who watched them.<br>*Different here:* The switch back to the original is in the message's menu instead of on the preview. | Dearrow | Ven |
 | [Stay in idle calls](vencord/disable-call-idle.js) **Built in** | Discord no longer hangs up a call after a few minutes alone in it.<br>*Different here:* Being moved to a server's AFK channel is decided by Discord's servers and still happens. | DisableCallIdle | Nuckyz |
 | [Don't round my timestamps](vencord/dont-round-my-timestamps.js) | 7.6 years ago shows as 7 years, not 8. | DontRoundMyTimestamps | Lexi |
+| [Edit users](vencord/edit-users.js) | /edituser gives someone another name, picture or colour in the chat. Only you see it.<br>*Different here:* In the chat only, not in lists and on profiles. Without banners and decorations. | EditUsers | Ven |
+| [Favorite emoji first](vencord/favorite-emoji-first.js) | Puts your favourite emojis first in the suggestions while you type. | FavoriteEmojiFirst | Aria, Ven |
 | [Friend invites](vencord/friend-invites.js) | /friendinvite makes a link that adds you as a friend, lists yours, or revokes them all.<br>*Different here:* One command with three choices instead of three commands. | FriendInvites | afn, Dziurwa |
+| [Game activity toggle](vencord/game-activity-toggle.js) | /gameactivity turns showing others what you play on or off.<br>*Different here:* A command instead of a button. Not for Spotify. | GameActivityToggle | Nuckyz, RuukuLada |
+| [Greet sticker picker](vencord/greet-sticker-picker.js) | Lets you pick the sticker that says hello to new people.<br>*Different here:* One sticker at a time, in the menu of "… joined the server". Without the mode that sends a normal message. | GreetStickerPicker | Ven |
 | [Hide media](vencord/hide-media.js) | Hides the pictures, videos and embeds of a message you pick.<br>*Different here:* A row in the long-press menu instead of a button on the message. It remembers the last 500 messages. | HideMedia | Ven, c0nnorgg |
 | [I love spam](vencord/i-love-spam.js) | No question before you jump to a message Discord takes for spam, and no spam mark on members.<br>*Different here:* The original brings back messages that Discord hides in the chat. Discord on Android doesn't hide them there, so only the question and the mark are left to remove. | iLoveSpam | botato, Nyako |
+| [Image filename](vencord/image-filename.js) | Shows the names of pictures and GIFs under them.<br>*Different here:* Small text in the message; there is no mouse to hover with. | ImageFilename | Ven |
 | [Image link](vencord/image-link.js) | Keeps the link visible when a message is only a link to a picture. | ImageLink | Kyuuhachi, Sqaaakoi |
+| [Implicit relationships](vencord/implicit-relationships.js) | /implicitfriends lists people you are often in touch with who aren't your friends.<br>*Different here:* A command instead of a tab on the friends page. Discord decides who is on the list. | ImplicitRelationships | Dolfies |
 | [IRC colors](vencord/irc-colors.js) | Gives everyone a name colour of their own, always the same.<br>*Different here:* Colours names in the chat, not in the member list. | IrcColors | Grzesiek11, jamesbt365 |
+| [Jump to top](vencord/jump-to-top.js) | /top goes to the first message of the channel.<br>*Different here:* A command instead of a button above the chat. | JumpToTop | Kaerion |
 | [Keep current channel](vencord/keep-current-channel.js) | Opens Discord in the channel you were in last, also after switching accounts. | KeepCurrentChannel | Nuckyz |
+| [Member count](vencord/member-count.js) | /membercount shows how many people are online, in the server and in its voice channels.<br>*Different here:* A command instead of a line over the member list. | MemberCount | Ven, Commandtechno, Apexo |
 | [Message latency](vencord/message-latency.js) | Marks messages that took a while to reach Discord.<br>*Different here:* Text after the time instead of an icon, and it doesn't point out old Discord apps. | MessageLatency | arHSM |
+| [Message link embeds](vencord/message-link-embeds.js) | Shows the message behind a link to a message.<br>*Different here:* A card with the text and the first picture. Without the small AutoMod style. | MessageLinkEmbeds | The Sun, Ven, Ryan Cao |
 | [Message logger](vencord/message-logger.js) **Built in** | Keeps deleted messages in the chat, in red, and shows what edited ones said before.<br>*Different here:* Only messages this phone had already loaded can be kept. Only the last 20 texts of a message are kept. | MessageLogger | rushii, Ven, AutumnVN, Nickyux, Kyuuhachi |
+| [Music rich presence](vencord/music-rich-presence.js) | Shows the song that Last.fm or ListenBrainz says you play on your profile.<br>*Different here:* Asks every 30 seconds instead of 16, to save battery. Last.fm needs an API key, and the cover the ID of an app of your own. Without the services' logos. | MusicRichPresence | Rini, Ven, angelcube, RuiNtD, blahajZip, archeruwu |
+| [Mutual group DMs](vencord/mutual-group-dms.js) | /mutualgroups lists the groups that you and someone are both in.<br>*Different here:* A command instead of a tab on the profile. | MutualGroupDMs | amia |
 | [New server settings](vencord/new-guild-settings.js) | Mutes a server when you join it, the way you set here.<br>*Different here:* A slash command for servers you are in already, instead of a row in the server's menu. | NewGuildSettings | Glitch, Nuckyz, carince, Mopi, GabiRP |
 | [No blocked messages](vencord/no-blocked-messages.js) **Built in** | Messages of people you blocked are gone, without the "blocked messages" line.<br>*Different here:* The messages are left out instead of folded away, so they notify nobody either. After you unblock someone, theirs come back at once in the open channel, and in others when Discord loads those again. | NoBlockedMessages | rushii, Samu, jamesbt365 |
 | [No pending count](vencord/no-pending-count.js) | Removes the badges for friend requests and message requests.<br>*Different here:* Without the Nitro offers badge, which was not found on Android. | NoPendingCount | amia |
+| [No profile themes](vencord/no-profile-themes.js) | Takes the colours that people gave their profiles away, except from your own.<br>*Different here:* For profiles loaded after you turn it on. | NoProfileThemes | TheKodeToad |
 | [No reply mention](vencord/no-reply-mention.js) **Built in** | Replies don't ping the other person unless you turn the @ on.<br>*Different here:* There is no Shift key to turn it around; tap the @ in the reply bar. | NoReplyMention | DustyAngel47, rae, pylix, outfoxxed |
+| [No server emojis](vencord/no-server-emojis.js) | Leaves servers' emojis out of the suggestions while you type. | NoServerEmojis | UlyssesZhan |
 | [No unblock to jump](vencord/no-unblock-to-jump.js) | Jump to messages of people you blocked without unblocking them first. | NoUnblockToJump | Rini |
+| [Override forum defaults](vencord/override-forum-defaults.js) | Your own order and look for all forums. You can still choose another in a single forum.<br>*Different here:* Not for media channels, which always are a gallery. | OverrideForumDefaults | Inbestigator |
+| [Pause invites forever](vencord/pause-invites-forever.js) | /pauseinvites pauses a server's invites until you turn them on again.<br>*Different here:* A command instead of a button in the server's settings. | PauseInvitesForever | Dolfies, amia |
+| [Permissions viewer](vencord/permissions-viewer.js) | /permissions shows what someone or a role may do in this server, and which role gives it.<br>*Different here:* A command. For the whole server, without the changes that single channels make. | PermissionsViewer | Nuckyz, Ven |
+| [Platform indicators](vencord/platform-indicators.js) | Shows next to names in the chat whether people are on a computer, a phone or the web.<br>*Different here:* In the chat only, as it was when the message was drawn. | PlatformIndicators | kemo, TheSun, Nuckyz, Ven |
 | [Preview message](vencord/preview-message.js) | /preview shows how a message will look before you send it.<br>*Different here:* A slash command instead of a button by the message box, and text only, without attachments. | PreviewMessage | Aria |
 | [Read all notifications](vencord/read-all-notifications.js) **Built in** | /readall marks every channel of all your servers as read.<br>*Different here:* A slash command instead of a button above the server list. Direct messages stay unread, as in the original. | ReadAllNotificationsButton | kemo |
 | [Relationship notifier](vencord/relationship-notifier.js) | Tells you when a friend removes you, or you are removed from a server or group.<br>*Different here:* Friend requests taken back while Discord was closed aren't noticed. | RelationshipNotifier | nick |
 | [Reply timestamp](vencord/reply-timestamp.js) | Shows when the message above a reply was sent. | ReplyTimestamp | Kyuuhachi |
 | [Reveal all spoilers](vencord/reveal-all-spoilers.js) | Uncovers every spoiler in a message at once, from its menu.<br>*Different here:* A row in the long-press menu instead of a click with Ctrl held. | RevealAllSpoilers | whqwert |
 | [Reverse image search](vencord/reverse-image-search.js) | Looks a picture in a message up on an image search site.<br>*Different here:* Takes the first picture of the message, and the site you chose in the settings. | ReverseImageSearch | Ven, Nuckyz |
+| [ReviewDB](vencord/review-db.js) | /reviews shows what people wrote about someone, or about a server, on ReviewDB.<br>*Different here:* Reading only: writing, voting and reporting need an account there. A command instead of a part of the profile. | ReviewDB | mantikafasi, Ven |
+| [Role color everywhere](vencord/role-color-everywhere.js) | Shows people's role colours on mentions, and on their messages if you like.<br>*Different here:* In the chat; not in lists of members, voice channels, reactions and polls. | RoleColorEverywhere | KingFish, lewisakura, AutumnVN, Kyuuhachi, jamesbt365 |
 | [Send timestamps](vencord/send-timestamps.js) **Built in** | Write a time in backticks, like `18:30`, and everyone sees it in their own time zone.<br>*Different here:* A time that is over for today means tomorrow. There is no calendar button by the message box. | SendTimestamps | Ven, Tyler, Grzesiek11 |
 | [Server info](vencord/server-info.js) | /serverinfo tells who owns this server, how old it is, and how many members, channels and roles it has.<br>*Different here:* A slash command that answers in the chat, only to you, instead of a window. It doesn't list friends and blocked people in the server. | ServerInfo | Ven, Nuckyz |
+| [Show connections](vencord/show-connections.js) | /connections lists the accounts someone linked to their profile, with links to them.<br>*Different here:* A command instead of icons on the small profile. | ShowConnections | TheKodeToad |
+| [Show hidden channels](vencord/show-hidden-channels.js) | /hiddenchannels lists the channels of a server that you can't open.<br>*Different here:* A list from a command, not among the other channels. As with the original, only names and what Discord sends along: never messages. | ShowHiddenChannels | BigDuck, AverageReactEnjoyer, D3SOX, Ven, Nuckyz, Nickyux, Rini |
 | [Show me your name](vencord/show-me-your-name.js) | Shows people's usernames next to their nicknames in the chat. | ShowMeYourName | Rini, TheKodeToad, rae |
+| [Show timeout duration](vencord/show-timeout-duration.js) | Shows next to people who were timed out how much longer it lasts.<br>*Different here:* As it was when the message was drawn; it doesn't count down. | ShowTimeoutDuration | Ven, Sqaaakoi |
 | [Silent message toggle](vencord/silent-message-toggle.js) **Built in** | /silent sends your next message, or all of them, without a notification.<br>*Different here:* A slash command instead of a button by the message box. It is off again after a restart. | SilentMessageToggle | Nuckyz, CatNoir |
 | [Silent typing](vencord/silent-typing.js) **Built in** | Nobody sees that you are typing.<br>*Different here:* Switched with /silenttype or in its settings; there is no button by the message box. | SilentTyping | Ven, Rini, ImBanana |
+| [Sort friend requests](vencord/sort-friend-requests.js) | /friendrequests lists friend requests with their dates, the newest first.<br>*Different here:* A list from a command; Discord's own page keeps its order. | SortFriendRequests | Megu |
 | [Spotify share commands](vencord/spotify-share-commands.js) | /track, /album and /artist send a link to what you listen to on Spotify. | SpotifyShareCommands | katlyn |
 | [Streamer mode on stream](vencord/streamer-mode-on-stream.js) | Turns streamer mode on while you share your screen. | StreamerModeOnStream | IcedMarina |
 | [Text replace](vencord/text-replace.js) | Replaces words in the messages you send, by rules you write.<br>*Different here:* Rules are lines of text instead of a form, and there is no "only if it includes" field: use a pattern for that. | TextReplace | AutumnVN, TheKodeToad |
@@ -64,7 +90,12 @@ they use: [docs/plugin-library.md](../../docs/plugin-library.md).
 | [Unindent](vencord/unindent.js) | Takes the indentation off code blocks when every line has it, in what you read and send. | Unindent | Ven |
 | [Unsuppress embeds](vencord/unsuppress-embeds.js) | Brings a message's removed embeds back, or removes them.<br>*Different here:* On other people's messages only where you may manage messages: Discord refuses it elsewhere. | UnsuppressEmbeds | rad, HypedDomi |
 | [User messages pronouns](vencord/user-messages-pronouns.js) | Shows people's pronouns next to the time of their messages.<br>*Different here:* Only for people whose profile Discord has loaded, for example because you opened it once; it doesn't load profiles by itself. | UserMessagesPronouns | Tyman, TheKodeToad, Ven, Elvyra |
+| [User voice show](vencord/user-voice-show.js) | Shows a speaker next to people in the chat who are in a voice channel, and takes you there.<br>*Different here:* In the chat only, as it was when the message was drawn. The channel's name is in the message's menu. | UserVoiceShow | Nuckyz, LordElias |
+| [Valid reply](vencord/valid-reply.js) | Loads the message an answer is about when Discord says it could not be loaded.<br>*Different here:* On its own when you see the answer; there is no mouse to hover with. | ValidReply | newwares |
+| [Valid user](vencord/valid-user.js) | Shows the name of people whose mention says @unknown-user.<br>*Different here:* On its own when you see the mention; there is no mouse to hover with. | ValidUser | Ven, Dolfies |
+| [View icons](vencord/view-icons.js) | Opens people's and servers' pictures in full size.<br>*Different here:* "View avatar" in a message's menu and /viewicon. They open in your browser, where you can keep them. | ViewIcons | Ven, TheKodeToad, Nuckyz, nyx |
 | [View raw](vencord/view-raw.js) **Built in** | Shows a message as it was typed, markdown and all, and copies its raw data.<br>*Different here:* Works on messages only, not on servers, roles or profiles. | ViewRaw | KingFish, Ven, rad, ImLvna |
+| [Voice download](vencord/voice-download.js) | Adds a download to voice messages.<br>*Different here:* In the message's menu; opens the file in your browser, like the original. | VoiceDownload | puv |
 
 ## After Equicord (45)
 
