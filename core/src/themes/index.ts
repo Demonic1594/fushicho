@@ -20,6 +20,7 @@ import type { Logger } from "../logger";
 import { httpsUrl, str, type FetchText } from "../compat/install";
 import { sha256Hex } from "../compat/sha256";
 import { errorMessage } from "../util";
+import { makeTheme, readMade, type Made } from "./make";
 import { buildColors, nativeColors, readTheme, type Base, type Built, type Definitions, type Hex, type Theme } from "./colors";
 
 const FOLDER = "themes/";
@@ -36,7 +37,8 @@ const BUILDER = 2;
 /** Our names in Discord's list of raw colours. */
 const OURS = "FUSHICHO_";
 
-export interface ThemeInfo { key: string; name: string; source: string; on: boolean }
+/** `made`: the colours it was made from here. */
+export interface ThemeInfo { key: string; name: string; source: string; on: boolean; made?: Made }
 /** A theme that was read, but not kept yet. */
 export interface ThemeCandidate {
   key: string; name: string; by: string; source: string;
@@ -45,6 +47,7 @@ export interface ThemeCandidate {
   /** How many of its colours couldn't be read. */
   skipped: number;
   theme: Theme;
+  made?: Made;
 }
 /** Colours to show a theme by. */
 export interface Preview { background: Hex; raised: Hex; text: Hex; muted: Hex; link: Hex; accent: Hex }
@@ -103,7 +106,7 @@ export function savedColor(s: SavedColors, name: string, base: Base): Hex | unde
 }
 
 /** The link of the file itself, when someone copied the link of GitHub's page about it. */
-function fileLink(input: string): string {
+export function fileLink(input: string): string {
   const url = httpsUrl(input, "theme");
   const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/.exec(url);
   return m ? "https://raw.githubusercontent.com/" + m[1] + "/" + m[2] + "/" + m[3] : url;
@@ -117,6 +120,12 @@ function keyFor(name: string, unique: string): string {
 function authorsOf(json: any): string {
   const from = isObject(json.display) ? json.display.authors : json.authors || json.author;
   return (Array.isArray(from) ? from : [from]).map(function (a: any) { return str(isObject(a) ? a.name : a, 40); }).filter(Boolean).slice(0, 5).join(", ");
+}
+
+/** The three colours of a theme made here, if they are all there. */
+function madeOf(v: any): Made | undefined {
+  const made = isObject(v) ? readMade(v) : "";
+  return typeof made === "object" ? made : undefined;
 }
 
 export function createThemes(deps: ThemesDeps) {
@@ -136,13 +145,13 @@ export function createThemes(deps: ThemesDeps) {
   let outcome = "not used in this start";
 
   // ---------------------------------------------------------------- config
-  function state(): { on: string; list: Array<{ key: string; name: string; source: string }> } {
+  function state(): { on: string; list: Array<{ key: string; name: string; source: string; made?: Made }> } {
     const t: any = isObject(config.data.themes) ? config.data.themes : {};
     const seen: Record<string, boolean> = Object.create(null);
     const list = (Array.isArray(t.list) ? t.list : []).filter(function (x: any) {
       if (!isObject(x) || typeof x.key !== "string" || !KEY.test(x.key) || typeof x.name !== "string" || seen[x.key]) return false;
       return (seen[x.key] = true);
-    }).map(function (x: any) { return { key: x.key, name: str(x.name, 60) || "Unnamed theme", source: str(x.source, 500) }; });
+    }).map(function (x: any) { return { key: x.key, name: str(x.name, 60) || "Unnamed theme", source: str(x.source, 500), made: madeOf(x.made) }; });
     return { on: typeof t.on === "string" && seen[t.on] ? t.on : "", list: list };
   }
   function store(next: { on: string; list: any[] }): Promise<void> {
@@ -387,7 +396,11 @@ export function createThemes(deps: ThemesDeps) {
 
     list: function (): ThemeInfo[] {
       const s = state();
-      return s.list.map(function (x) { return { key: x.key, name: x.name, source: x.source, on: x.key === s.on }; });
+      return s.list.map(function (x) {
+        const t: ThemeInfo = { key: x.key, name: x.name, source: x.source, on: x.key === s.on };
+        if (x.made) t.made = x.made;
+        return t;
+      });
     },
     restartNeeded: function (): boolean { return startText !== nextText; },
     /** The theme that is on and how it went, for the diagnostics; "" when none is. */
@@ -425,6 +438,11 @@ export function createThemes(deps: ThemesDeps) {
         });
       });
     },
+    /** A theme from three colours (make.ts), not kept yet; `key` is the one it takes the place of. */
+    make: function (name: string, colors: Made, key: string): ThemeCandidate {
+      const theme = readTheme(makeTheme(name.trim().slice(0, 60) || "My theme", colors));
+      return { key: key || keyFor(theme.name, "made " + Date.now()), name: theme.name, by: "", source: "", dark: true, light: true, skipped: 0, theme: theme, made: colors };
+    },
     /** How a theme looks on one of Discord's looks; null when it has no colours for it, or none that can be read. */
     preview: function (theme: Theme, base: Base): Preview | null {
       const t = table();
@@ -441,7 +459,8 @@ export function createThemes(deps: ThemesDeps) {
       return inTurn(function () {
         return write(FOLDER + c.key + ".json", JSON.stringify(c.theme)).then(function () {
           const s = state();
-          const item = { key: c.key, name: c.name, source: c.source };
+          const item: any = { key: c.key, name: c.name, source: c.source };
+          if (c.made) item.made = c.made;
           const at = s.list.map(function (x) { return x.key; }).indexOf(c.key);
           if (at < 0) s.list.push(item);
           else s.list[at] = item;

@@ -52,7 +52,7 @@ test("the main page groups plugins, themes, updates, tweaks, logs and about; saf
   for (const t of ["Fushicho", "Plugins", "Safe mode", "Tweaks", "Logs", "About", "Restart Discord", "1 plugin · 1 running"]) {
     assert.ok(labels.includes(t), "missing " + t + " in " + labels.join(" | "));
   }
-  assert.deepEqual(collectElements(m.tree).filter((e) => e.type === "TableRowGroup").map((g) => g.props.title), ["Plugins", "Themes", "Updates", "Tweaks", "Logs", "About"]);
+  assert.deepEqual(collectElements(m.tree).filter((e) => e.type === "TableRowGroup").map((g) => g.props.title), ["Plugins", "Looks", "Updates", "Tweaks", "Logs", "About"]);
   // safe mode switch
   byKey(m.tree, "safe", "TableSwitchRow").props.onValueChange(true);
   assert.equal(w.fushicho.app.safeMode, true);

@@ -145,7 +145,12 @@
     "bridge.info": function () { return { version: 1, loaderVersion: "0.1.0" }; },
     "fs.read": function (p) { p = safePath(p); return Object.prototype.hasOwnProperty.call(T.fs, p) ? T.fs[p] : null; },
     "fs.write": function (p, text) { T.fs[safePath(p)] = String(text); return true; },
-    "fs.delete": function (p) { p = safePath(p); var had = Object.prototype.hasOwnProperty.call(T.fs, p); delete T.fs[p]; return had; },
+    "fs.delete": function (p) {
+      p = safePath(p);
+      var had = Object.keys(T.fs).filter(function (k) { return k === p || k.indexOf(p + "/") === 0; });
+      had.forEach(function (k) { delete T.fs[k]; });
+      return had.length > 0;
+    },
     "fs.exists": function (p) { return Object.prototype.hasOwnProperty.call(T.fs, safePath(p)); },
     "fs.list": function (dir) {
       var prefix = safePath(dir).replace(/\/$/, "") + "/";
@@ -177,6 +182,14 @@
     "update.state": function () { if (!T.update) throw new Error("unknown method: update.state"); return JSON.parse(JSON.stringify(T.update)); },
     "update.check": function () { if (T.onUpdateCheck) T.onUpdateCheck(); return JSON.parse(JSON.stringify(T.update)); },
     "update.useBuiltIn": function () { T.update.running = T.update.builtIn; T.update.ready = null; return JSON.parse(JSON.stringify(T.update)); },
+    // Fonts: T.fontError refuses, T.fontWeights is what the file says it has.
+    "fonts.download": function (url, path, sha) {
+      if (T.fontError) throw new Error(T.fontError);
+      (T.fonts = T.fonts || []).push([url, path, sha]);
+      T.fs[safePath(path)] = "font";
+      var w = T.fontWeights || [400, 400];
+      return { size: 4, sha256: sha || "", min: w[0], max: w[1] };
+    },
     "log.write": function (text) {
       if (T.options.noLogWrite) throw new Error("unknown method log.write");
       String(text).split("\n").forEach(function (l) { T.loaderLog.push(l); });

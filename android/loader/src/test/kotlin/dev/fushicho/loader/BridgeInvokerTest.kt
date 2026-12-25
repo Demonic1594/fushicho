@@ -6,6 +6,7 @@ import dev.fushicho.loader.bridge.BridgeInvoker
 import dev.fushicho.loader.bridge.BridgeMethods
 import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
+import dev.fushicho.loader.io.FontFiles
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.logic.InjectionTracker
 import org.junit.Assert.assertEquals
@@ -57,6 +58,18 @@ object FakeArguments {
 }
 
 class BridgeInvokerTest {
+    companion object {
+        fun methods(home: File, fonts: FontFiles): BridgeMethods {
+            val host = object : AppHost {
+                override fun versionName(): String? = null
+                override fun versionCode(): Long? = null
+                override fun restart(ifCannotReopen: RestartPlan.IfCannotReopen) = ""
+                override fun reload() = ""
+            }
+            return BridgeMethods(HomeFs(home), ConfigStore(File(home, "config.json")), BootGuard(File(home, "boot-count")), host, fonts = fonts)
+        }
+    }
+
     @get:Rule val tmp = TemporaryFolder()
     private lateinit var invoker: BridgeInvoker
 

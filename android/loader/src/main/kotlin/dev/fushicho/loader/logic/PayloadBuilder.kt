@@ -28,6 +28,8 @@ object PayloadBuilder {
         nativeTheme: String? = null,
         /** Android confirmed that the start before this one crashed before `boot.ok` ([dev.fushicho.loader.io.BootGuard.takeCrash]). */
         lastStartCrashed: Boolean = false,
+        /** [dev.fushicho.loader.CustomFonts]: its key and note, or null while no font is on. */
+        nativeFonts: Map<String, Any?>? = null,
     ): String {
         val payload = linkedMapOf<String, Any?>(
             "loaderVersion" to loaderVersion,
@@ -42,6 +44,7 @@ object PayloadBuilder {
         if (syscolors != null) payload["syscolors"] = syscolors
         if (lastStartCrashed) payload["lastStartCrashed"] = true
         if (nativeTheme != null) payload["nativeTheme"] = nativeTheme
+        if (nativeFonts != null) payload["nativeFonts"] = nativeFonts
         // Parsed with JSON.parse rather than written as an object literal, so a stored "__proto__"
         // key stays an ordinary key. U+2028/U+2029 are escaped for engines older than ES2019.
         // The config is one level down here, so every config that could be stored still fits.

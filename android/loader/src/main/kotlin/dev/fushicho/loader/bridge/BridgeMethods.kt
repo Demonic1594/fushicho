@@ -3,6 +3,7 @@ package dev.fushicho.loader.bridge
 import dev.fushicho.loader.LoaderInfo
 import dev.fushicho.loader.io.BootGuard
 import dev.fushicho.loader.io.ConfigStore
+import dev.fushicho.loader.io.FontFiles
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.logic.BridgeProtocol
 import dev.fushicho.loader.logic.JsonValues
@@ -48,14 +49,18 @@ class BridgeMethods(
     private val onCall: () -> Unit = {},
     /** Called when Discord finished starting (`boot.ok`). */
     private val onBootOk: () -> Unit = {},
+    private val fonts: FontFiles? = null,
 ) {
     class BridgeException(message: String) : RuntimeException(message)
 
     val methodNames: List<String> = listOf(
         "bridge.info", "fs.read", "fs.write", "fs.delete", "fs.exists", "fs.list",
         "config.get", "config.set", "boot.ok", "app.restart", "app.reload", "app.info", "log.write",
-        "update.state", "update.check", "update.useBuiltIn",
+        "update.state", "update.check", "update.useBuiltIn", "fonts.download",
     )
+
+    /** Calls that wait for the network; the answer comes later, from another thread. */
+    fun isSlow(method: Any?): Boolean = method == "fonts.download"
 
     @Volatile private var firstCallSeen = false
 
@@ -155,6 +160,10 @@ class BridgeMethods(
             if (method == "update.check") u.checkNow()
             if (method == "update.useBuiltIn") u.useBuiltIn()
             u.state()
+        }
+        "fonts.download" -> {
+            expectArgs(method, args, 3, "url, path, sha256")
+            (fonts ?: throw BridgeException("fonts aren't available")).download(args[0], args[1], args[2])
         }
         else -> throw BridgeException("unknown method: $method")
     }

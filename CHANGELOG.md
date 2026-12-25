@@ -27,6 +27,11 @@ on Android 17; the core runs inside Discord (its start notice shows).
 - **Library plugins update by themselves**, twice a day at most, and each keeps the
   version from before, to go back to on its page. You can turn it off on the library
   page. Vendetta plugins still update only when you tap Update.
+- **Fonts, icon packs, a list of themes, and making your own** (Settings > Fushicho).
+  19 fonts for text and 5 for code, or one from a link; 11 icon packs made for the
+  Themes+ plugin; 13 themes to pick from; and a theme of your own from three colours,
+  with Discord's colour picker. Fonts need the newest Fushicho app. Run inside the
+  real code of Discord 357.17 on a PC, not on a phone yet.
 - **Plugin library**: 112 plugins written for Fushicho after ones from other
   clients (41 Vencord, 32 Aliucord, 10 Bluecord, 29 Unbound). Browse them by
   original client in Settings > Fushicho > Plugins > Plugin library, or search

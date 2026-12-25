@@ -15,6 +15,8 @@ class BridgeInvoker(
     promiseClass: Class<*>,
     argumentsClass: Class<*>,
     private val methods: BridgeMethods,
+    /** Runs a call that takes long ([BridgeMethods.isSlow]) off React Native's thread. */
+    private val background: (() -> Unit) -> Unit = { job -> Thread(job, "fushicho-bridge").apply { isDaemon = true }.start() },
 ) {
     private val hasKey: Method = readableMapClass.getMethod("hasKey", String::class.java)
     private val toHashMap: Method = readableMapClass.getMethod("toHashMap")
@@ -29,8 +31,17 @@ class BridgeInvoker(
      */
     fun handle(map: Any?, promise: Any?): Boolean {
         if (!isOurs(map)) return false
-        resolve(promise, respond(map!!))
+        val request = map!!
+        if (isSlow(request)) background { resolve(promise, respond(request)) } else resolve(promise, respond(request))
         return true
+    }
+
+    private fun isSlow(map: Any): Boolean = try {
+        @Suppress("UNCHECKED_CAST")
+        val call = (toHashMap.invoke(map) as Map<String, Any?>)[BridgeProtocol.KEY] as? Map<*, *>
+        methods.isSlow(call?.get("method"))
+    } catch (_: Throwable) {
+        false // respond() says what is wrong with it
     }
 
     /** True when [map] is a ReadableMap with a `fushicho` key. */

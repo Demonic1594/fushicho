@@ -1,0 +1,61 @@
+{
+  "themes": [
+    { "name": "Catppuccin Mocha", "by": "Catppuccin", "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/mocha/mauve.json" },
+    { "name": "Catppuccin Mocha, pink", "by": "Catppuccin", "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/mocha/pink.json" },
+    { "name": "Catppuccin Mocha, blue", "by": "Catppuccin", "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/mocha/blue.json" },
+    { "name": "Catppuccin Macchiato", "by": "Catppuccin", "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/macchiato/mauve.json" },
+    { "name": "Catppuccin Frappé", "by": "Catppuccin", "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/frappe/mauve.json" },
+    { "name": "Catppuccin Latte", "by": "Catppuccin", "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/latte/mauve.json" },
+    { "name": "Rosé Pine", "by": "Rosé Pine", "url": "https://raw.githubusercontent.com/rose-pine/discord-mobile/main/rosepine.json" },
+    { "name": "Rosé Pine Moon", "by": "Rosé Pine", "url": "https://raw.githubusercontent.com/rose-pine/discord-mobile/main/rosepinemoon.json" },
+    { "name": "Rosé Pine Dawn", "by": "Rosé Pine", "url": "https://raw.githubusercontent.com/rose-pine/discord-mobile/main/rosepinedawn.json" },
+    { "name": "Glorious Sunset", "by": "eeriemyxi", "url": "https://raw.githubusercontent.com/eeriemyxi/glorious-sunset/main/theme.json" },
+    { "name": "Cadence", "by": "Moodzz1", "url": "https://raw.githubusercontent.com/Moodzz1/DT/main/vendetta/cadence.json" },
+    { "name": "CityFog", "by": "Moodzz1", "url": "https://raw.githubusercontent.com/Moodzz1/DT/main/vendetta/cityfog/cityfog.json" },
+    { "name": "Eye Candy", "by": "Moodzz1", "url": "https://raw.githubusercontent.com/Moodzz1/DT/main/vendetta/eyecandy.json" }
+  ],
+  "googleFonts": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+  "fonts": [
+    { "id": "inter", "name": "Inter", "about": "Clear at small sizes", "use": "text", "google": "ofl/inter" },
+    { "id": "lexend", "name": "Lexend", "about": "Made to be read faster", "use": "text", "google": "ofl/lexend" },
+    { "id": "atkinson-hyperlegible", "name": "Atkinson Hyperlegible", "about": "Letters that are hard to mix up, for low vision", "use": "text", "google": "ofl/atkinsonhyperlegiblenext" },
+    { "id": "opendyslexic", "name": "OpenDyslexic", "about": "Heavy at the bottom, for people with dyslexia", "use": "text", "licence": "OFL", "faces": [
+      { "url": "https://raw.githubusercontent.com/antijingoist/opendyslexic/1824da5c0e41dc3e13ffc7f3a636dcaf695d61b7/compiled/OpenDyslexic-Regular.otf", "weight": 400 },
+      { "url": "https://raw.githubusercontent.com/antijingoist/opendyslexic/1824da5c0e41dc3e13ffc7f3a636dcaf695d61b7/compiled/OpenDyslexic-Bold.otf", "weight": 700 },
+      { "url": "https://raw.githubusercontent.com/antijingoist/opendyslexic/1824da5c0e41dc3e13ffc7f3a636dcaf695d61b7/compiled/OpenDyslexic-Italic.otf", "weight": 400, "italic": true }
+    ] },
+    { "id": "nunito", "name": "Nunito", "about": "Soft and round", "use": "text", "google": "ofl/nunito" },
+    { "id": "quicksand", "name": "Quicksand", "about": "Light and round", "use": "text", "google": "ofl/quicksand" },
+    { "id": "comfortaa", "name": "Comfortaa", "about": "Very round", "use": "text", "google": "ofl/comfortaa" },
+    { "id": "fredoka", "name": "Fredoka", "about": "Bold and playful", "use": "text", "google": "ofl/fredoka" },
+    { "id": "poppins", "name": "Poppins", "about": "Geometric", "use": "text", "google": "ofl/poppins", "take": ["Regular", "Medium", "SemiBold", "Bold", "Italic"] },
+    { "id": "montserrat", "name": "Montserrat", "about": "Wide and geometric", "use": "text", "google": "ofl/montserrat" },
+    { "id": "outfit", "name": "Outfit", "about": "Geometric and even", "use": "text", "google": "ofl/outfit" },
+    { "id": "figtree", "name": "Figtree", "about": "Simple and friendly", "use": "text", "google": "ofl/figtree" },
+    { "id": "geist", "name": "Geist", "about": "Plain and modern", "use": "text", "google": "ofl/geist" },
+    { "id": "comic-neue", "name": "Comic Neue", "about": "A tidier Comic Sans", "use": "text", "google": "ofl/comicneue", "take": ["Regular", "Bold", "Italic", "BoldItalic"] },
+    { "id": "pangolin", "name": "Pangolin", "about": "Handwriting", "use": "text", "google": "ofl/pangolin" },
+    { "id": "pixelify-sans", "name": "Pixelify Sans", "about": "Pixels", "use": "text", "google": "ofl/pixelifysans" },
+    { "id": "m-plus-rounded", "name": "M PLUS Rounded 1c", "about": "Round, with Japanese", "use": "text", "google": "ofl/mplusrounded1c", "take": ["Regular", "Bold"] },
+    { "id": "zen-maru-gothic", "name": "Zen Maru Gothic", "about": "Soft and round, with Japanese", "use": "text", "google": "ofl/zenmarugothic", "take": ["Regular", "Bold"] },
+    { "id": "noto-sans-jp", "name": "Noto Sans JP", "about": "Plain, with Japanese", "use": "text", "google": "ofl/notosansjp" },
+    { "id": "jetbrains-mono", "name": "JetBrains Mono", "about": "Tall letters", "use": "code", "google": "ofl/jetbrainsmono" },
+    { "id": "fira-code", "name": "Fira Code", "about": "Joins signs such as => and !=", "use": "code", "google": "ofl/firacode" },
+    { "id": "cascadia-code", "name": "Cascadia Code", "about": "From Windows' terminal", "use": "code", "google": "ofl/cascadiacode" },
+    { "id": "ibm-plex-mono", "name": "IBM Plex Mono", "about": "Like a typewriter", "use": "code", "google": "ofl/ibmplexmono", "take": ["Regular", "Bold", "Italic"] },
+    { "id": "geist-mono", "name": "Geist Mono", "about": "Plain and modern", "use": "code", "google": "ofl/geistmono" }
+  ],
+  "icons": [
+    { "id": "plumpy", "name": "Plumpy", "about": "Thick and round", "by": "Rosie, samara and Rairof", "from": "icons8.com", "repo": "Rairof/discord-iconpacks", "at": "Packs/Plumpy/" },
+    { "id": "solar", "name": "Solar", "about": "Filled and round", "by": "mudrhiod", "from": "Solar Icon Set", "repo": "Moodzz1/discord-iconpacks", "at": "plus/solar/" },
+    { "id": "solar-duotone", "name": "Solar, two tones", "about": "Filled, in two shades", "by": "mudrhiod", "from": "Solar Icon Set", "repo": "Moodzz1/discord-iconpacks", "at": "plus/solar-duotone/" },
+    { "id": "solar-broken", "name": "Solar, broken lines", "about": "Thin lines with gaps", "by": "mudrhiod", "from": "Solar Icon Set", "repo": "Moodzz1/discord-iconpacks", "at": "plus/solar-broken/" },
+    { "id": "iconsax", "name": "Iconsax", "about": "Rounded lines", "by": "Rosie and Flower", "from": "iconsax.io", "repo": "Moodzz1/discord-iconpacks", "at": "plus/iconsax/" },
+    { "id": "iconsax-bulk", "name": "Iconsax, two tones", "about": "Filled, in two shades", "by": "doraa and Moodle", "from": "iconsax.io", "repo": "dora727/doraa-pyoncordstuff", "at": "Packs/IconsaxBulk/" },
+    { "id": "material-two-tone", "name": "Material, two tones", "about": "Google's icons, in two shades", "by": "doraa", "from": "Material Icons", "repo": "dora727/doraa-pyoncordstuff", "at": "Packs/MaterialTwoTone/" },
+    { "id": "deco", "name": "Deco", "about": "Soft and filled", "by": "doraa", "from": "icons8.com", "repo": "dora727/doraa-pyoncordstuff", "at": "Packs/Deco/" },
+    { "id": "liquid-glass", "name": "Liquid Glass", "about": "Like glass", "by": "doraa", "from": "icons8.com", "repo": "dora727/doraa-pyoncordstuff", "at": "Packs/LiquidGlass/" },
+    { "id": "puffy", "name": "Puffy", "about": "Blown up", "by": "doraa", "from": "icons8.com", "repo": "dora727/doraa-pyoncordstuff", "at": "Packs/Puffy/" },
+    { "id": "sci-fi", "name": "Sci-Fi", "about": "Thin and technical", "by": "doraa", "from": "icons8.com", "repo": "dora727/doraa-pyoncordstuff", "at": "Packs/SciFi/" }
+  ]
+}

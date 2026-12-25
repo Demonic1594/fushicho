@@ -1,0 +1,889 @@
+{
+ "v": 1,
+ "themes": [
+  {
+   "name": "Catppuccin Mocha",
+   "by": "Catppuccin",
+   "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/mocha/mauve.json",
+   "colors": [
+    "#1e1e2e",
+    "#cba6f7"
+   ]
+  },
+  {
+   "name": "Catppuccin Mocha, pink",
+   "by": "Catppuccin",
+   "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/mocha/pink.json",
+   "colors": [
+    "#1e1e2e",
+    "#f5c2e7"
+   ]
+  },
+  {
+   "name": "Catppuccin Mocha, blue",
+   "by": "Catppuccin",
+   "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/mocha/blue.json",
+   "colors": [
+    "#1e1e2e",
+    "#89b4fa"
+   ]
+  },
+  {
+   "name": "Catppuccin Macchiato",
+   "by": "Catppuccin",
+   "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/macchiato/mauve.json",
+   "colors": [
+    "#24273a",
+    "#c6a0f6"
+   ]
+  },
+  {
+   "name": "Catppuccin Frappé",
+   "by": "Catppuccin",
+   "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/frappe/mauve.json",
+   "colors": [
+    "#303446",
+    "#ca9ee6"
+   ]
+  },
+  {
+   "name": "Catppuccin Latte",
+   "by": "Catppuccin",
+   "url": "https://raw.githubusercontent.com/catppuccin/vendetta/main/themes/latte/mauve.json",
+   "colors": [
+    "#eff1f5",
+    "#8839ef"
+   ]
+  },
+  {
+   "name": "Rosé Pine",
+   "by": "Rosé Pine",
+   "url": "https://raw.githubusercontent.com/rose-pine/discord-mobile/main/rosepine.json",
+   "colors": [
+    "#191724",
+    "#9ccfd8"
+   ]
+  },
+  {
+   "name": "Rosé Pine Moon",
+   "by": "Rosé Pine",
+   "url": "https://raw.githubusercontent.com/rose-pine/discord-mobile/main/rosepinemoon.json",
+   "colors": [
+    "#232136",
+    "#9ccfd8"
+   ]
+  },
+  {
+   "name": "Rosé Pine Dawn",
+   "by": "Rosé Pine",
+   "url": "https://raw.githubusercontent.com/rose-pine/discord-mobile/main/rosepinedawn.json",
+   "colors": [
+    "#faf4ed",
+    "#56949f"
+   ]
+  },
+  {
+   "name": "Glorious Sunset",
+   "by": "eeriemyxi",
+   "url": "https://raw.githubusercontent.com/eeriemyxi/glorious-sunset/main/theme.json",
+   "colors": [
+    "#1d2021",
+    "#fe8019"
+   ]
+  },
+  {
+   "name": "Cadence",
+   "by": "Moodzz1",
+   "url": "https://raw.githubusercontent.com/Moodzz1/DT/main/vendetta/cadence.json",
+   "colors": [
+    "#0a0a12",
+    "#7176ab"
+   ]
+  },
+  {
+   "name": "CityFog",
+   "by": "Moodzz1",
+   "url": "https://raw.githubusercontent.com/Moodzz1/DT/main/vendetta/cityfog/cityfog.json",
+   "colors": [
+    "#324151",
+    "#be7aa1"
+   ]
+  },
+  {
+   "name": "Eye Candy",
+   "by": "Moodzz1",
+   "url": "https://raw.githubusercontent.com/Moodzz1/DT/main/vendetta/eyecandy.json",
+   "colors": [
+    "#4b4957",
+    "#ffe1c1"
+   ]
+  }
+ ],
+ "fonts": [
+  {
+   "id": "inter",
+   "name": "Inter",
+   "about": "Clear at small sizes",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf",
+     "file": "inter/all.ttf",
+     "size": 876576,
+     "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+     "min": 100,
+     "max": 900
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/inter/Inter-Italic%5Bopsz%2Cwght%5D.ttf",
+     "file": "inter/all-italic.ttf",
+     "size": 906596,
+     "sha256": "acd98e64795781b2058f07b18475e0ecee2a0fe2b42a49e2f9e37d0d6bf66ce6",
+     "min": 100,
+     "max": 900,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "lexend",
+   "name": "Lexend",
+   "about": "Made to be read faster",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/lexend/Lexend%5Bwght%5D.ttf",
+     "file": "lexend/all.ttf",
+     "size": 175756,
+     "sha256": "3add53e641fbc81da64da4bb254285e2831b52b029527bc0714e2b9610832ee6",
+     "min": 100,
+     "max": 900
+    }
+   ]
+  },
+  {
+   "id": "atkinson-hyperlegible",
+   "name": "Atkinson Hyperlegible",
+   "about": "Letters that are hard to mix up, for low vision",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext%5Bwght%5D.ttf",
+     "file": "atkinson-hyperlegible/all.ttf",
+     "size": 114552,
+     "sha256": "5a455d1cfa099b601ab70751bb9673e8fe1854dc4500c80e1a220d0d75e31745",
+     "min": 200,
+     "max": 800
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext-Italic%5Bwght%5D.ttf",
+     "file": "atkinson-hyperlegible/all-italic.ttf",
+     "size": 123916,
+     "sha256": "ce9cffed32742ad2d9238c561a93220385e5934cdc02b8eb4097a50efa957dc6",
+     "min": 200,
+     "max": 800,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "opendyslexic",
+   "name": "OpenDyslexic",
+   "about": "Heavy at the bottom, for people with dyslexia",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/antijingoist/opendyslexic/1824da5c0e41dc3e13ffc7f3a636dcaf695d61b7/compiled/OpenDyslexic-Regular.otf",
+     "file": "opendyslexic/400.otf",
+     "size": 175872,
+     "sha256": "32f5840fb2bf844bdabafe372591ddfb9286e98117f5b21950aaf54ea856919a",
+     "min": 400,
+     "max": 400
+    },
+    {
+     "url": "https://raw.githubusercontent.com/antijingoist/opendyslexic/1824da5c0e41dc3e13ffc7f3a636dcaf695d61b7/compiled/OpenDyslexic-Bold.otf",
+     "file": "opendyslexic/700.otf",
+     "size": 184472,
+     "sha256": "5d690ea4c87ccb0d5d5d81487826a395e9b20a6c1d606f1f262c060d2bef4f03",
+     "min": 700,
+     "max": 700
+    },
+    {
+     "url": "https://raw.githubusercontent.com/antijingoist/opendyslexic/1824da5c0e41dc3e13ffc7f3a636dcaf695d61b7/compiled/OpenDyslexic-Italic.otf",
+     "file": "opendyslexic/400-italic.otf",
+     "size": 190448,
+     "sha256": "dfa0185bb0d47cb76cb5d082531822d0dca03152f5b6ec6c9f6e3f8d00b71782",
+     "min": 400,
+     "max": 400,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "nunito",
+   "name": "Nunito",
+   "about": "Soft and round",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/nunito/Nunito%5Bwght%5D.ttf",
+     "file": "nunito/all.ttf",
+     "size": 276932,
+     "sha256": "bb55a5ca5c2042335b3991af27c4d0705d0ef41cac6164ac737fd8f2a1e85207",
+     "min": 200,
+     "max": 1000
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/nunito/Nunito-Italic%5Bwght%5D.ttf",
+     "file": "nunito/all-italic.ttf",
+     "size": 281832,
+     "sha256": "b520cc871868b0acfca1beda875df7f4a44ebce914f8a89f83977fc9c09529c8",
+     "min": 200,
+     "max": 1000,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "quicksand",
+   "name": "Quicksand",
+   "about": "Light and round",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/quicksand/Quicksand%5Bwght%5D.ttf",
+     "file": "quicksand/all.ttf",
+     "size": 124824,
+     "sha256": "39c9b64223561f56aaff6062a6f04063c4fc86809ad6768722c06614d977e1cc",
+     "min": 300,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "comfortaa",
+   "name": "Comfortaa",
+   "about": "Very round",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/comfortaa/Comfortaa%5Bwght%5D.ttf",
+     "file": "comfortaa/all.ttf",
+     "size": 201756,
+     "sha256": "0fc3f45dc48b614db9c39181502544b37217ecbf8bee2fb35886992bc96c5bd3",
+     "min": 300,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "fredoka",
+   "name": "Fredoka",
+   "about": "Bold and playful",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/fredoka/Fredoka%5Bwdth%2Cwght%5D.ttf",
+     "file": "fredoka/all.ttf",
+     "size": 159184,
+     "sha256": "2ba02e68b152868aef9ba28e24b3648c7d457fe6f25c761f2c2c53fb61a73fc8",
+     "min": 300,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "poppins",
+   "name": "Poppins",
+   "about": "Geometric",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/poppins/Poppins-Regular.ttf",
+     "file": "poppins/400.ttf",
+     "size": 160316,
+     "sha256": "7e65201e9b79159e2300267cc885e16c8dcef2424cdfa09a29bfb0980a94a7ba",
+     "min": 400,
+     "max": 400
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/poppins/Poppins-Italic.ttf",
+     "file": "poppins/400-italic.ttf",
+     "size": 184544,
+     "sha256": "4fa76ae75b40f926420514044722cb97f32186cafd3b38263cc34dad7174d46d",
+     "min": 400,
+     "max": 400,
+     "italic": true
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/poppins/Poppins-Medium.ttf",
+     "file": "poppins/500.ttf",
+     "size": 158576,
+     "sha256": "90373e7d838d32468438fc3e152dca0bdb12edcab99ea639f158790b1ba1fd05",
+     "min": 500,
+     "max": 500
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/poppins/Poppins-SemiBold.ttf",
+     "file": "poppins/600.ttf",
+     "size": 157312,
+     "sha256": "d3bf1bdaf0550e83da9ac0b1d1d9fe6db086835a83aa28578e609a394b9a0286",
+     "min": 600,
+     "max": 600
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/poppins/Poppins-Bold.ttf",
+     "file": "poppins/700.ttf",
+     "size": 155996,
+     "sha256": "983676516167748b74de6f4771fb384c664fd913acb8b471122ecacf5da5ea6c",
+     "min": 700,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "montserrat",
+   "name": "Montserrat",
+   "about": "Wide and geometric",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/montserrat/Montserrat%5Bwght%5D.ttf",
+     "file": "montserrat/all.ttf",
+     "size": 744936,
+     "sha256": "0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7",
+     "min": 100,
+     "max": 900
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/montserrat/Montserrat-Italic%5Bwght%5D.ttf",
+     "file": "montserrat/all-italic.ttf",
+     "size": 762376,
+     "sha256": "51607f316bc020e59f03cbf51543eecffbea501c0b31d73e5b82927c5cca442c",
+     "min": 100,
+     "max": 900,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "outfit",
+   "name": "Outfit",
+   "about": "Geometric and even",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/outfit/Outfit%5Bwght%5D.ttf",
+     "file": "outfit/all.ttf",
+     "size": 110884,
+     "sha256": "fc7287273e66929776e2ba54f144fe699080bec29f61bf649d70d871468aeade",
+     "min": 100,
+     "max": 900
+    }
+   ]
+  },
+  {
+   "id": "figtree",
+   "name": "Figtree",
+   "about": "Simple and friendly",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/figtree/Figtree%5Bwght%5D.ttf",
+     "file": "figtree/all.ttf",
+     "size": 62712,
+     "sha256": "26ad3db9b31ff7dde67a91ff515d022d2f495cd506590699cf264f0bfe6fb714",
+     "min": 300,
+     "max": 900
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/figtree/Figtree-Italic%5Bwght%5D.ttf",
+     "file": "figtree/all-italic.ttf",
+     "size": 62632,
+     "sha256": "94dec1f18b9275d69e8b4a91b6514bdc18199048347e1c36e1285b11b0b87653",
+     "min": 300,
+     "max": 900,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "geist",
+   "name": "Geist",
+   "about": "Plain and modern",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/geist/Geist%5Bwght%5D.ttf",
+     "file": "geist/all.ttf",
+     "size": 169056,
+     "sha256": "73894e0448cae90a92b6c2f8732b7bb9acb7b94c418bff559dad4a18e1de9659",
+     "min": 100,
+     "max": 900
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/geist/Geist-Italic%5Bwght%5D.ttf",
+     "file": "geist/all-italic.ttf",
+     "size": 174584,
+     "sha256": "a464348abe41a6392f18d04c0ac2ad3c26619357ff5fdd76aff3059116f45e62",
+     "min": 100,
+     "max": 900,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "comic-neue",
+   "name": "Comic Neue",
+   "about": "A tidier Comic Sans",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/comicneue/ComicNeue-Regular.ttf",
+     "file": "comic-neue/400.ttf",
+     "size": 57248,
+     "sha256": "a0ee5a37c8b27c4db0700137d928598b1e23b0089e1546a8961909176b779360",
+     "min": 400,
+     "max": 400
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/comicneue/ComicNeue-Italic.ttf",
+     "file": "comic-neue/400-italic.ttf",
+     "size": 54392,
+     "sha256": "e06bfd1552f5c9464c5665733ffd69239b0593885dbb9e059688a5900f78cf98",
+     "min": 400,
+     "max": 400,
+     "italic": true
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/comicneue/ComicNeue-Bold.ttf",
+     "file": "comic-neue/700.ttf",
+     "size": 55716,
+     "sha256": "3e7e5fccfd7e0788f317b43312151c1bd5cf058c9697a8d83eac3939050bd61e",
+     "min": 700,
+     "max": 700
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/comicneue/ComicNeue-BoldItalic.ttf",
+     "file": "comic-neue/700-italic.ttf",
+     "size": 55928,
+     "sha256": "5c312c2a2fa64eee82f3b87fcfab8f3b12a5e59b043124401d322eb323cfbf16",
+     "min": 700,
+     "max": 700,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "pangolin",
+   "name": "Pangolin",
+   "about": "Handwriting",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/pangolin/Pangolin-Regular.ttf",
+     "file": "pangolin/400.ttf",
+     "size": 593408,
+     "sha256": "cf4f0a46704c7859d4943320fce6c6d06cc7dc450ef971c3676ef36f9f482299",
+     "min": 400,
+     "max": 400
+    }
+   ]
+  },
+  {
+   "id": "pixelify-sans",
+   "name": "Pixelify Sans",
+   "about": "Pixels",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/pixelifysans/PixelifySans%5Bwght%5D.ttf",
+     "file": "pixelify-sans/all.ttf",
+     "size": 79160,
+     "sha256": "9ba86cd010a4de309d263ceff8e8044092c9db7efda869620cb9ff1c4389e8a5",
+     "min": 400,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "m-plus-rounded",
+   "name": "M PLUS Rounded 1c",
+   "about": "Round, with Japanese",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/mplusrounded1c/MPLUSRounded1c-Regular.ttf",
+     "file": "m-plus-rounded/400.ttf",
+     "size": 3389564,
+     "sha256": "fd003ca21668b7f1ab5665accd1a785587b75e18b8edff65c663fa6facefd882",
+     "min": 400,
+     "max": 400
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/mplusrounded1c/MPLUSRounded1c-Bold.ttf",
+     "file": "m-plus-rounded/700.ttf",
+     "size": 3542384,
+     "sha256": "c698330e24aadd0da80cab1f321eee9c052d41b66ef84e7e5379e81fb084a890",
+     "min": 700,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "zen-maru-gothic",
+   "name": "Zen Maru Gothic",
+   "about": "Soft and round, with Japanese",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zenmarugothic/ZenMaruGothic-Regular.ttf",
+     "file": "zen-maru-gothic/400.ttf",
+     "size": 3832756,
+     "sha256": "a0c0b53543e0993ae2225e629c833f3d51495ad31720694ff112ce4ce11111ef",
+     "min": 400,
+     "max": 400
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zenmarugothic/ZenMaruGothic-Bold.ttf",
+     "file": "zen-maru-gothic/700.ttf",
+     "size": 3779008,
+     "sha256": "fe24426b9c8b5523a0146a8235c8674eccf0493af354a53ec895c3596d9eb745",
+     "min": 700,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "noto-sans-jp",
+   "name": "Noto Sans JP",
+   "about": "Plain, with Japanese",
+   "use": "text",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
+     "file": "noto-sans-jp/all.ttf",
+     "size": 9589900,
+     "sha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f",
+     "min": 100,
+     "max": 900
+    }
+   ]
+  },
+  {
+   "id": "jetbrains-mono",
+   "name": "JetBrains Mono",
+   "about": "Tall letters",
+   "use": "code",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf",
+     "file": "jetbrains-mono/all.ttf",
+     "size": 187208,
+     "sha256": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda",
+     "min": 100,
+     "max": 800
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/jetbrainsmono/JetBrainsMono-Italic%5Bwght%5D.ttf",
+     "file": "jetbrains-mono/all-italic.ttf",
+     "size": 191556,
+     "sha256": "85ae2a5cd3f56baf1ce1c21a851322c58e3d8fbe8e8ad4a4d090a820dd7fe558",
+     "min": 100,
+     "max": 800,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "fira-code",
+   "name": "Fira Code",
+   "about": "Joins signs such as => and !=",
+   "use": "code",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/firacode/FiraCode%5Bwght%5D.ttf",
+     "file": "fira-code/all.ttf",
+     "size": 260364,
+     "sha256": "9335b082b3c7850d98a64b584f3417f65355f3471278bb5eeb8c6c0e8657aeeb",
+     "min": 300,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "cascadia-code",
+   "name": "Cascadia Code",
+   "about": "From Windows' terminal",
+   "use": "code",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/cascadiacode/CascadiaCode%5Bwght%5D.ttf",
+     "file": "cascadia-code/all.ttf",
+     "size": 727940,
+     "sha256": "30f2e14a5c389b346b1fce110c4ddcf0dc5ce8265faf5eca2ab7323f49dba590",
+     "min": 200,
+     "max": 700
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/cascadiacode/CascadiaCode-Italic%5Bwght%5D.ttf",
+     "file": "cascadia-code/all-italic.ttf",
+     "size": 530444,
+     "sha256": "33559b4beb60523b824e25a416b5de2779a9bc7c7ce32ce128490b42acbf4681",
+     "min": 200,
+     "max": 700,
+     "italic": true
+    }
+   ]
+  },
+  {
+   "id": "ibm-plex-mono",
+   "name": "IBM Plex Mono",
+   "about": "Like a typewriter",
+   "use": "code",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/ibmplexmono/IBMPlexMono-Regular.ttf",
+     "file": "ibm-plex-mono/400.ttf",
+     "size": 135580,
+     "sha256": "6a3412f058c7d8dfd9170c41e85ade48e5156ecb89356110ca57a0a27734af46",
+     "min": 400,
+     "max": 400
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/ibmplexmono/IBMPlexMono-Italic.ttf",
+     "file": "ibm-plex-mono/400-italic.ttf",
+     "size": 143920,
+     "sha256": "3362fc791b0652193328b862c1c5f23a789bc7288b1617fa63302f88689a2a34",
+     "min": 400,
+     "max": 400,
+     "italic": true
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/ibmplexmono/IBMPlexMono-Bold.ttf",
+     "file": "ibm-plex-mono/700.ttf",
+     "size": 137784,
+     "sha256": "ac27abd6450a64dd94467580a02fe6235156d5b92f2926ebbc8e7489df64e0be",
+     "min": 700,
+     "max": 700
+    }
+   ]
+  },
+  {
+   "id": "geist-mono",
+   "name": "Geist Mono",
+   "about": "Plain and modern",
+   "use": "code",
+   "licence": "OFL",
+   "faces": [
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/geistmono/GeistMono%5Bwght%5D.ttf",
+     "file": "geist-mono/all.ttf",
+     "size": 171948,
+     "sha256": "d00e590b8eb3a59acc329b2d044fd143ae935090b7da33199ebee27cc7de8196",
+     "min": 100,
+     "max": 900
+    },
+    {
+     "url": "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/geistmono/GeistMono-Italic%5Bwght%5D.ttf",
+     "file": "geist-mono/all-italic.ttf",
+     "size": 182656,
+     "sha256": "70c15be47d55f637197f7e38570dbca16b35777ea647dc3598f61bf3961d2b0d",
+     "min": 100,
+     "max": 900,
+     "italic": true
+    }
+   ]
+  }
+ ],
+ "icons": [
+  {
+   "id": "plumpy",
+   "name": "Plumpy",
+   "about": "Thick and round",
+   "by": "Rosie, samara and Rairof",
+   "from": "icons8.com",
+   "repo": "Rairof/discord-iconpacks",
+   "size": 34137,
+   "sha256": "4544d3e26f8b4e3b2e916a7d70dc8053ffaa506233011b543704dc03d22ece7e",
+   "samples": [
+    "https://raw.githubusercontent.com/Rairof/discord-iconpacks/25311086e2bb8b4b2218d0918ce29348d2c5ffa1/Packs/Plumpy/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/Rairof/discord-iconpacks/25311086e2bb8b4b2218d0918ce29348d2c5ffa1/Packs/Plumpy/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/Rairof/discord-iconpacks/25311086e2bb8b4b2218d0918ce29348d2c5ffa1/Packs/Plumpy/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "solar",
+   "name": "Solar",
+   "about": "Filled and round",
+   "by": "mudrhiod",
+   "from": "Solar Icon Set",
+   "repo": "Moodzz1/discord-iconpacks",
+   "size": 18478,
+   "sha256": "eb251ed9bf0b519fcde436e3845e3cd72d32059d3c37e190214cb229db5860f8",
+   "samples": [
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "solar-duotone",
+   "name": "Solar, two tones",
+   "about": "Filled, in two shades",
+   "by": "mudrhiod",
+   "from": "Solar Icon Set",
+   "repo": "Moodzz1/discord-iconpacks",
+   "size": 18705,
+   "sha256": "ce20725449ab4ac79a5fbd59c1fba656a19ca00e907305eabdb5e60a4d043ba1",
+   "samples": [
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar-duotone/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar-duotone/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar-duotone/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "solar-broken",
+   "name": "Solar, broken lines",
+   "about": "Thin lines with gaps",
+   "by": "mudrhiod",
+   "from": "Solar Icon Set",
+   "repo": "Moodzz1/discord-iconpacks",
+   "size": 19346,
+   "sha256": "ce9997cbfbb057a9c4ee05eae0a96dc53eab17b4e45fdcd8e7e5a20acd15ce48",
+   "samples": [
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar-broken/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar-broken/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/solar-broken/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "iconsax",
+   "name": "Iconsax",
+   "about": "Rounded lines",
+   "by": "Rosie and Flower",
+   "from": "iconsax.io",
+   "repo": "Moodzz1/discord-iconpacks",
+   "size": 12399,
+   "sha256": "abf1cc61327b6f2605e7deb8c31a34eac2b9a568d865d1b3e8e36dde4f4ac094",
+   "samples": [
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/iconsax/design/components/Icon/native/redesign/generated/images/BellIcon@3x.png",
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/iconsax/design/components/Icon/native/redesign/generated/images/SettingsIcon@3x.png",
+    "https://raw.githubusercontent.com/Moodzz1/discord-iconpacks/6e32a7678531d1be32bb59aa1b6d282f6fb73e8a/plus/iconsax/design/components/Icon/native/redesign/generated/images/ChatIcon@3x.png"
+   ]
+  },
+  {
+   "id": "iconsax-bulk",
+   "name": "Iconsax, two tones",
+   "about": "Filled, in two shades",
+   "by": "doraa and Moodle",
+   "from": "iconsax.io",
+   "repo": "dora727/doraa-pyoncordstuff",
+   "size": 21015,
+   "sha256": "0b40850f25933c4b286730afad9428ef5a5ebda4de860dc3f7322217c22074bb",
+   "samples": [
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/IconsaxBulk/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/IconsaxBulk/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/IconsaxBulk/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "material-two-tone",
+   "name": "Material, two tones",
+   "about": "Google's icons, in two shades",
+   "by": "doraa",
+   "from": "Material Icons",
+   "repo": "dora727/doraa-pyoncordstuff",
+   "size": 20119,
+   "sha256": "24438e9f5d26d9d36ac0ae2d45deb2ac5442ac33ffd556005dcfb1e1fa6ba5fa",
+   "samples": [
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/MaterialTwoTone/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/MaterialTwoTone/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/MaterialTwoTone/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "deco",
+   "name": "Deco",
+   "about": "Soft and filled",
+   "by": "doraa",
+   "from": "icons8.com",
+   "repo": "dora727/doraa-pyoncordstuff",
+   "size": 20845,
+   "sha256": "5db9e0e57a43ca24fc22d4a895626bd6b9780bd1e9727d4a18f63bc458e11710",
+   "samples": [
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/Deco/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/Deco/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/Deco/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "liquid-glass",
+   "name": "Liquid Glass",
+   "about": "Like glass",
+   "by": "doraa",
+   "from": "icons8.com",
+   "repo": "dora727/doraa-pyoncordstuff",
+   "size": 28681,
+   "sha256": "0a2c9ed9a58b3ff03eeed69df1c48881ff3a50365e06092fc942932cdbebe32b",
+   "samples": [
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/LiquidGlass/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/LiquidGlass/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/LiquidGlass/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "puffy",
+   "name": "Puffy",
+   "about": "Blown up",
+   "by": "doraa",
+   "from": "icons8.com",
+   "repo": "dora727/doraa-pyoncordstuff",
+   "size": 18401,
+   "sha256": "7fe82f7df00cacbdffbfe48765f9ab4c4fce5bd68744b332e3494786390ba9f8",
+   "samples": [
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/Puffy/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/Puffy/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/Puffy/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  },
+  {
+   "id": "sci-fi",
+   "name": "Sci-Fi",
+   "about": "Thin and technical",
+   "by": "doraa",
+   "from": "icons8.com",
+   "repo": "dora727/doraa-pyoncordstuff",
+   "size": 31898,
+   "sha256": "a468672a792e32c45b1b7e008b357a199882b57a2c4db6d51fc33f7067d2fda7",
+   "samples": [
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/SciFi/design/components/Icon/native/redesign/generated/images/BellIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/SciFi/design/components/Icon/native/redesign/generated/images/SettingsIcon.png",
+    "https://raw.githubusercontent.com/dora727/doraa-pyoncordstuff/e9379142258cac9e72296bf50e0af16b2439bc13/Packs/SciFi/design/components/Icon/native/redesign/generated/images/ChatIcon.png"
+   ]
+  }
+ ]
+}

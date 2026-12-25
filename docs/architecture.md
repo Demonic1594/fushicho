@@ -121,6 +121,7 @@ globalThis.__fushicho_native = {
     neutral1: ["#ffffff", "#fcfcfc", ...13 entries], neutral2: [...], accent1: [...], accent2: [...], accent3: [...]
   },
   nativeTheme: "512 colours",           // only while a theme is on (section 8); left out otherwise
+  nativeFonts: { key: "lexend+fira-code", note: "Lexend for text (…)" }, // only while a font is on (section 8)
   lastStartCrashed: true                // only when Android says the start before crashed (section 5)
 };
 globalThis.__fushicho_theme = "...";    // only while a theme is on: the text of home/themes/active.json
@@ -238,6 +239,7 @@ Methods (all paths relative to `home`; reject absolute paths and `..`):
 | `app.info` | – | `{ versionName, versionCode, safeMode, safeModeReason }` |
 | `update.state` | – | what the loader knows about newer cores (section 9): `{ supported, note, builtIn, running, ready, checking, checkedAt, newApp, appBuild, error }`; a core is `{ version, build, source: "built-in" \| "update" }` |
 | `update.check` | – | the same, after starting a check in the background |
+| `fonts.download` | `url, path, sha256?` | `{ size, sha256, min, max }` of the font saved as `fonts/…`; answered once it is there |
 | `update.useBuiltIn` | – | the same, after removing the downloaded core; its build is not taken again |
 | `log.write` | `text` | true (adds the core's log lines to `logs/loader.log`, each as `core | <line>`; at most 64 000 characters per call) |
 
@@ -984,6 +986,44 @@ alone: that is a hot path in Android, with little to gain. Nothing is hooked unt
 **When it stays off.** In safe mode neither side gets the theme. After starts that died before
 Discord's bundle loaded, the loader doesn't hook, like the other native tweaks (section 5).
 Diagnostics have one line, `Theme: Harbor (harbor-0153c3), 286 of 454 colours; Android: 512 colours`.
+
+### Themes made on the phone (`core/src/themes/make.ts`)
+
+Three colours become a theme file in the old Vendetta format, which then goes the way of any other
+theme: `colors.ts` fills in the rest. The three colours are kept as `made` in the theme's entry in
+`config.json`, so that the page can open them again.
+
+### Lists of themes, fonts and icon packs (`looks/`, `core/src/looks/list.ts`)
+
+`looks/index.json` and `looks/icons/<pack>.json` in this repository are read from `main` when a page
+needs them. They hold links, sizes and fingerprints of what other people publish, never the thing
+itself. `node core/scripts/looks.mjs` makes them from `looks/sources.json`, which is written by hand:
+it asks for every file, reads every theme with the app's own code and stops at anything that can't be
+used. Fonts and icon packs are pinned to a commit. Themes follow their authors.
+
+### Fonts (`core/src/looks/fonts.ts`, `loader/.../CustomFonts.kt`)
+
+React Native draws text with typefaces that Android makes from Discord's files, such as
+`fonts/ggsans-Medium.ttf`. Discord's own classes in between have other names in every version, so the
+loader hooks where Android makes them: `Typeface.createFromAsset` and, from Android 10,
+`Font.Builder(AssetManager, String)`. `logic/FontPlan.kt` says which file takes the place of which:
+the closest weight, upright or italic, or a variable font set to the weight asked for. When a file
+can't be read, Discord's own font is used.
+
+- The core downloads through the bridge (`fonts.download`), because its own `fetch` can't write
+  binary files: https only, at most 24 MB, checked for being a font and against the SHA-256.
+- `fonts/active.json` says what is on: `{ "v": 1, "key": "lexend+", "text": { "id", "name", "source",
+  "faces": [{ "file": "fonts/lexend/all.ttf", "min": 100, "max": 900 }] }, "code": null }`. The loader
+  reads it once per start. `key` comes back in `nativeFonts`: when it differs from the file's, the page
+  asks for a restart.
+- Not in safe mode, and not after starts that died early (section 5).
+
+### Icon packs (`core/src/looks/icons.ts`)
+
+React Native asks a list of functions where a picture is (`addCustomSourceTransformer`). Fushicho's
+answers with the pack's link when the pack has a picture of that folder and name, and with nothing
+otherwise. The pack's list is kept in `looks/icons.json`, so a start asks the internet for nothing.
+Answers are remembered per picture: Discord asks each time it draws one.
 
 ## 9. Core updates
 

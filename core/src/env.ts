@@ -35,6 +35,8 @@ export interface NativePayload {
   nativeTweaks: Record<string, NativeTweakReport> | null;
   /** What the loader made of the theme that is on, in words. */
   nativeTheme: string | null;
+  /** The fonts the loader started with (CustomFonts.kt): the core's key for them, and how it went. */
+  nativeFonts: { key: string; note: string } | null;
   /** Date.now() when the loader started in Discord's process, if it said. */
   startedAt: number | null;
   /** True when `globalThis.__fushicho_native` was present at all. */
@@ -131,6 +133,7 @@ export function readNativePayload(): NativePayload {
     bridgeVersion: num(bridge.version),
     nativeTweaks: parseNativeTweaks(n.nativeTweaks),
     nativeTheme: str(n.nativeTheme),
+    nativeFonts: n.nativeFonts == null ? null : { key: str(obj(n.nativeFonts).key) || "", note: str(obj(n.nativeFonts).note) || "" },
     startedAt: num(n.startedAt),
   };
 }

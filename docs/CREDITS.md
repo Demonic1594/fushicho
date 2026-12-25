@@ -74,6 +74,23 @@ Fushicho's versions.
 | [Bluecord](https://github.com/bluemods/Bluecord) | MIT |
 | [Unbound](https://github.com/unbound-mod/client) | GPL-3.0 |
 
+## Themes, fonts and icons
+
+The lists in [`looks`](../looks/sources.json) link to what these people publish.
+Nothing of it is part of Fushicho; the app gets it from their own pages when
+you pick it.
+
+| What | By | License |
+|---|---|---|
+| Themes | [Catppuccin](https://github.com/catppuccin/vendetta), [Rosé Pine](https://github.com/rose-pine/discord-mobile) | MIT |
+| Themes | [Moodzz1](https://github.com/Moodzz1/DT) | GPL-3.0 |
+| Theme | [eeriemyxi](https://github.com/eeriemyxi/glorious-sunset) | see its repository |
+| Fonts | [Google Fonts](https://github.com/google/fonts) and each font's authors, [OpenDyslexic](https://github.com/antijingoist/opendyslexic) | OFL-1.1 |
+| Icon packs | [Moodzz1/discord-iconpacks](https://github.com/Moodzz1/discord-iconpacks) (mudrhiod, Rosie, Flower), [Rairof/discord-iconpacks](https://github.com/Rairof/discord-iconpacks) (Rosie, samara, Rairof), [dora727](https://github.com/dora727/doraa-pyoncordstuff) (doraa, Moodle); pictures from Solar Icon Set, Iconsax, Material Icons and icons8.com | see each repository |
+
+How it works was learned from Themes+ by nexpid (icon packs), Unbound (hooking
+Android's fonts) and Bunny (the format of font files). No code was copied.
+
 ## Sample plugins
 
 The sample plugins in `plugins/` target the same Discord modules as these

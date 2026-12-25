@@ -35,6 +35,8 @@ export interface DiagnosticsInput {
   pathCount?: number;
   /** The theme that is on, and how much of it Discord shows. */
   theme?: string;
+  /** Fonts and icon packs that are on. */
+  looks?: string;
   /** Which core runs and whether a newer one waits. */
   update?: string;
   tweaks: Array<{ id: string; enabled: boolean; state: string; stateText: string; status?: string }>;
@@ -102,6 +104,7 @@ export function buildDiagnostics(input: DiagnosticsInput, max?: number): string 
   head.push("Link to the loader: " + (input.bridgeProblem ? "not working: " + oneLine(input.bridgeProblem) : "ok"));
   head.push("Discord modules seen: " + v(input.moduleCount) + (input.pathCount ? " (" + input.pathCount + " with paths)" : ""));
   if (input.theme) head.push("Theme: " + oneLine(input.theme));
+  if (input.looks) head.push("Looks: " + oneLine(input.looks));
   if (input.update) head.push("Updates: " + oneLine(input.update));
   head.push("");
   head.push("== Tweaks");

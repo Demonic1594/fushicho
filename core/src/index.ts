@@ -40,6 +40,10 @@ import { createDiscordHelpers } from "./discord";
 import { createLibrary } from "./library";
 import { builtInPlugins } from "./library/builtins";
 import { createLibraryScreens, joinExtensions } from "./library/screens";
+import { createFonts } from "./looks/fonts";
+import { createIcons } from "./looks/icons";
+import { createLists } from "./looks/list";
+import { createLookScreens } from "./looks/screens";
 import { createThemes } from "./themes";
 import { createThemeScreens } from "./themes/screens";
 import { createUpdates } from "./updates";
@@ -58,6 +62,8 @@ const FULL_VERSION = VERSION + (typeof __FUSHICHO_BUILD__ === "string" ? __FUSHI
 const BOOT_OK_DELAY_MS = 10000;
 /** A theme made for another Discord version is made again this long after the start, when things are calm. */
 const THEME_CHECK_DELAY_MS = 3000;
+/** For one font file: up to 24 MB, on a slow connection. */
+const FONT_DOWNLOAD_MS = 300000;
 /** How much longer boot.ok waits for Vendetta plugins that are still starting. */
 const BOOT_OK_EXTRA_WAIT_MS = 20000;
 /** native.safeModeReason when the loader could not read config.json (contract section 5). */
@@ -272,6 +278,22 @@ function main(): void {
   });
   themes.start();
   onReady(function () { later(themes.afterStart, THEME_CHECK_DELAY_MS); });
+  const icons = createIcons({
+    bridge: bridge,
+    fetchText: makeFetchText(),
+    storage: createStorage(config, "_looks"),
+    waitFor: function (callback) { metro.waitFor(metro.filters.byProps("addCustomSourceTransformer"), callback); },
+    safeMode: function () { return safeMode; },
+    log: createLogger("icons"),
+  });
+  icons.start();
+  const fonts = createFonts({
+    bridge: bridge,
+    fetchText: makeFetchText(),
+    download: function (url, path, sha256) { return bridgeInternals.callWithTimeout("fonts.download", [url, path, sha256], FONT_DOWNLOAD_MS); },
+    shown: native.nativeFonts ? native.nativeFonts.key : "",
+    log: createLogger("fonts"),
+  });
 
   // ---------------------------------------------------------------- tweaks
   const discordVersion = native.discord.versionName
@@ -578,6 +600,7 @@ function main(): void {
         pathCount: metro.pathCount,
         update: updates.describe(),
         theme: themes.describe() && themes.describe() + "; Android: " + (native.nativeTheme || "nothing reported"),
+        looks: [native.nativeFonts && "fonts: " + native.nativeFonts.note, icons.describe() && "icons: " + icons.describe()].filter(Boolean).join("; "),
         tweaks: tweaks.api.list(),
         tweakSummary: summary,
         plugins: inUse(plugins.api.list()).map(function (p) { return Object.assign({}, p, { times: p.running ? plugins.api.speed(p.id) : [] }); }),
@@ -652,8 +675,27 @@ function main(): void {
     log: createLogger("library"),
   });
 
+  const lists = createLists(makeFetchText());
+  const lookScreens = createLookScreens({
+    lists: lists,
+    fonts: fonts,
+    icons: icons,
+    safeMode: function () { return safeMode; },
+    restart: function () { restart(); },
+    reload: function () { reload(); },
+    toast: function (t) { toast(t); },
+    log: createLogger("looks"),
+  });
   const themeScreens = createThemeScreens({
     themes: themes,
+    lists: lists,
+    more: lookScreens.rows,
+    pickColor: function (color, onPick) {
+      const m = metro.findByPath("modules/color_picker/native/showCustomColorPickerActionSheet.tsx");
+      if (!m || typeof m.default !== "function") return false;
+      m.default({ color: parseInt(color.slice(1, 7), 16) || 0, onSelect: function (n: any) { if (typeof n === "number") onPick("#" + ("00000" + n.toString(16)).slice(-6)); } });
+      return true;
+    },
     safeMode: function () { return safeMode; },
     restart: function () { restart(); },
     toast: function (t) { toast(t); },
@@ -721,7 +763,7 @@ function main(): void {
     crashes: crashHistory.list,
     clearCrashes: crashHistory.clear,
     toast: toast,
-    extensions: joinExtensions([finder.screens, themeScreens, updates.screens, library, compat.screens]),
+    extensions: joinExtensions([finder.screens, themeScreens, lookScreens.screens, updates.screens, library, compat.screens]),
     hiddenRoutes: compat.routes,
   });
   kitFrom = settings;

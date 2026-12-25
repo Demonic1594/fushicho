@@ -10,6 +10,7 @@ import dev.fushicho.loader.io.CounterFile
 import dev.fushicho.loader.io.ConfigStore
 import dev.fushicho.loader.io.ExitReasons
 import dev.fushicho.loader.io.FastCoreFiles
+import dev.fushicho.loader.io.FontFiles
 import dev.fushicho.loader.io.HomeFs
 import dev.fushicho.loader.io.Http
 import dev.fushicho.loader.io.NativeStartGuard
@@ -80,6 +81,9 @@ class Fushicho(
     /** The theme that is on, in what Discord draws natively. */
     private val nativeTheme = NativeTheme(themesDir)
 
+    /** The fonts that are on. */
+    private val customFonts = CustomFonts(home)
+
     /** Discord's class loader once this start may hook for a theme, see [applyNativeTweaks]. */
     private var themeHooks: ClassLoader? = null
 
@@ -119,7 +123,7 @@ class Fushicho(
         step("hook check") { HookCheck.run() }
         step("native tweaks") { applyNativeTweaks(config, classLoader) }
         step("bridge") {
-            bridgeInstalled = NativeBridge.install(classLoader, BridgeMethods(HomeFs(home), configStore, bootGuard, host, coreUpdates, ::coreHeard, coreUpdates::bootOk))
+            bridgeInstalled = NativeBridge.install(classLoader, bridgeMethods())
         }
         step("script injector") { ScriptInjector(::precompiledFailed, ::prepareScripts).install(classLoader) }
         step("bundle info") { DiscordBundle.install(classLoader) }
@@ -143,6 +147,12 @@ class Fushicho(
         // Its hooks are native changes too: not after starts that failed, nor in safe mode.
         if (skip == null) themeHooks = classLoader
         if (!ConfigModel.isSafeMode(config)) nativeTheme.use(ConfigModel.activeTheme(config), themeHooks)
+        if (skip == null && !ConfigModel.isSafeMode(config)) step("fonts") { customFonts.install() }
+    }
+
+    private fun bridgeMethods(): BridgeMethods {
+        val fs = HomeFs(home)
+        return BridgeMethods(fs, configStore, bootGuard, host, coreUpdates, ::coreHeard, coreUpdates::bootOk, FontFiles(fs, Http::download))
     }
 
     /** The colours of the theme that is on for the core, and the same theme natively; none in safe mode. */
@@ -320,6 +330,7 @@ class Fushicho(
             theme = theme,
             nativeTheme = nativeTheme.note,
             lastStartCrashed = bootGuard.takeCrash(),
+            nativeFonts = customFonts.note?.let { linkedMapOf("key" to customFonts.key, "note" to it) },
         )
         AtomicFiles.writeText(nativeFile, payload, sync = false)
 

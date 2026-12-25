@@ -85,7 +85,9 @@ Discord would otherwise do.
 - **Themes.** Fushicho reads the colour themes made for Vendetta, Bunny, Revenge, Kettu
   and Unbound: paste a link in Settings > Fushicho > Themes, look at it, use it.
   Themes written for Discord's older colour names are translated, so they reach most
-  of today's Discord. Not yet confirmed on a phone. See [Themes](docs/themes.md).
+  of today's Discord. Or pick one from the list, or make your own from three colours.
+  Fonts and icon packs can be changed too. Not yet confirmed on a phone. See
+  [Themes, fonts and icons](docs/themes.md).
 - **Vendetta plugins.** Plugins made for Vendetta, Bunny, Revenge and Kettu
   can be added in Settings > Fushicho > Plugins, from their URL or from a public
   list you can search there. Fushicho shows
