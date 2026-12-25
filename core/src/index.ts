@@ -8,6 +8,7 @@
  * Nothing here may break Discord: every step that touches Discord is guarded,
  * and a failure is logged (logcat, tag ReactNativeJS, prefix "[Fushicho]").
  */
+import { createBackup } from "./backup";
 import { createBridge } from "./bridge";
 import { createConfigStore } from "./config";
 import { createCrashHistory } from "./crashes";
@@ -726,6 +727,18 @@ function main(): void {
     log: createLogger("updates"),
   });
 
+  const backup = createBackup({
+    bridge: bridgeInternals,
+    config: config,
+    unreadable: configUnreadable,
+    metro: metro,
+    flushStorage: compat.flushStorage,
+    restart: function () { restart(); },
+    toast: function (t) { toast(t); },
+    version: FULL_VERSION,
+    log: createLogger("backup"),
+  });
+
   const settingsScope = makeScope("settings");
   const settings = createSettingsUi({
     metro: metro,
@@ -763,7 +776,7 @@ function main(): void {
     crashes: crashHistory.list,
     clearCrashes: crashHistory.clear,
     toast: toast,
-    extensions: joinExtensions([finder.screens, themeScreens, lookScreens.screens, updates.screens, library, compat.screens]),
+    extensions: joinExtensions([finder.screens, themeScreens, lookScreens.screens, updates.screens, backup.screens, library, compat.screens]),
     hiddenRoutes: compat.routes,
   });
   kitFrom = settings;

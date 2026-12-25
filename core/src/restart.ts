@@ -1,7 +1,7 @@
 import type { Bridge } from "./bridge";
-import { G } from "./env";
 import type { Logger } from "./logger";
 import type { Metro } from "./metro";
+import { nativeModule } from "./nativeModule";
 import { errorMessage } from "./util";
 
 /**
@@ -39,33 +39,12 @@ export const RELOADING_INSTEAD = "Discord can't restart by itself right now, so 
 export function createAppActions(deps: AppActionsDeps) {
   const log = deps.log;
 
-  /** Discord's BundleUpdaterManager native module, if it has reload(). */
-  function bundleUpdater(): any {
-    const tries: Array<() => any> = [
-      function () { return typeof G.__turboModuleProxy === "function" ? G.__turboModuleProxy("BundleUpdaterManager") : null; },
-      function () { const p = G.nativeModuleProxy; return p != null ? p.BundleUpdaterManager : null; },
-      function () {
-        const rn = deps.metro.find(deps.metro.filters.byProps("NativeModules"));
-        return rn && rn.NativeModules ? rn.NativeModules.BundleUpdaterManager : null;
-      },
-    ];
-    for (let i = 0; i < tries.length; i++) {
-      try {
-        const m = tries[i]();
-        if (m != null && typeof m.reload === "function") return m;
-      } catch (_) {
-        /* next place */
-      }
-    }
-    return null;
-  }
-
   function reloadNow(): Promise<void> {
     return (deps.beforeReload ? deps.beforeReload() : Promise.resolve()).then(startReload);
   }
 
   function startReload(): Promise<void> {
-    const bu = bundleUpdater();
+    const bu = nativeModule(deps.metro, "BundleUpdaterManager", "reload"); // Discord's own
     if (bu) {
       try {
         log.info("reload: using Discord's BundleUpdaterManager.reload");

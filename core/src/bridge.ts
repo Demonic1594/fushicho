@@ -1,6 +1,7 @@
-import { G, type NativePayload } from "./env";
+import type { NativePayload } from "./env";
 import type { Logger } from "./logger";
 import type { Metro } from "./metro";
+import { nativeModule } from "./nativeModule";
 import { errorMessage, hasTimers, jsonClone, later } from "./util";
 
 /**
@@ -9,28 +10,16 @@ import { errorMessage, hasTimers, jsonClone, later } from "./util";
  * The loader hooks React Native's FileReaderModule.readAsDataURL on the Java
  * side. A call whose argument has a `fushicho` key is answered by the loader
  * with `{ result }` or `{ error }`; any other call reaches the original.
- *
- * Where the JS object for that native module lives depends on the React
- * Native architecture, so we look in several places, in this order:
- *  1. global.__turboModuleProxy(name)  - new architecture with the bridge
- *  2. global.nativeModuleProxy[name]   - bridgeless, and legacy modules
- *  3. NativeModules[name] from React Native's own module, found through Metro
  */
 
 const MODULE = "FileReaderModule";
 export const BRIDGE_VERSION = 1;
 const DEFAULT_TIMEOUT_MS = 15000;
+/** For the files of a backup, which can be large. */
+const HOLD_TIMEOUT_MS = 30000;
 
 interface FileReaderLike {
   readAsDataURL(data: unknown): unknown;
-}
-
-function usable(m: unknown): m is FileReaderLike {
-  try {
-    return m != null && typeof (m as any).readAsDataURL === "function";
-  } catch (_) {
-    return false;
-  }
 }
 
 export interface Bridge {
@@ -43,34 +32,27 @@ export interface BridgeInternals {
   callWithTimeout(method: string, args: unknown[], timeoutMs: number): Promise<any>;
   /** Why the bridge can't be used right now, or null if it looks usable. */
   problem(): string | null;
+  /** From now on only the returned `call` may save the config or change the files `covers` names (backup.ts), until `release`. */
+  hold(covers: (path: string) => boolean): Hold;
+}
+
+export interface Hold {
+  call(method: string, ...args: unknown[]): Promise<any>;
+  release(): void;
 }
 
 export function createBridge(native: NativePayload, metro: Metro, log: Logger): BridgeInternals {
   let cached: FileReaderLike | null = null;
+  let held: ((path: string) => boolean) | null = null;
+
+  /** Whether this call would change something that is being put back. */
+  function isHeld(method: string, args: unknown[]): boolean {
+    if (!held) return false;
+    return method === "config.set" || ((method === "fs.write" || method === "fs.delete") && held(String(args[0])));
+  }
 
   function lookup(): FileReaderLike | null {
-    if (cached) return cached;
-    const tries: Array<() => unknown> = [
-      function () { return typeof G.__turboModuleProxy === "function" ? G.__turboModuleProxy(MODULE) : null; },
-      function () { const p = G.nativeModuleProxy; return p != null ? p[MODULE] : null; },
-      function () {
-        const rn = metro.find(metro.filters.byProps("NativeModules"));
-        return rn && rn.NativeModules ? rn.NativeModules[MODULE] : null;
-      },
-    ];
-    for (let i = 0; i < tries.length; i++) {
-      let m: unknown = null;
-      try {
-        m = tries[i]();
-      } catch (_) {
-        m = null;
-      }
-      if (usable(m)) {
-        cached = m;
-        return m;
-      }
-    }
-    return null;
+    return cached || (cached = nativeModule(metro, MODULE, "readAsDataURL"));
   }
 
   function problem(): string | null {
@@ -83,6 +65,11 @@ export function createBridge(native: NativePayload, metro: Metro, log: Logger): 
   }
 
   function callWithTimeout(method: string, args: unknown[], timeoutMs: number): Promise<any> {
+    if (isHeld(method, args)) return Promise.reject(new Error("a backup is being put back, so nothing else is saved until Discord restarts"));
+    return send(method, args, timeoutMs);
+  }
+
+  function send(method: string, args: unknown[], timeoutMs: number): Promise<any> {
     return new Promise(function (resolve, reject) {
       if (typeof method !== "string" || !method) {
         reject(new TypeError("bridge.call needs a method name"));
@@ -157,5 +144,13 @@ export function createBridge(native: NativePayload, metro: Metro, log: Logger): 
   };
 
   log.debug("bridge client ready");
-  return { api: api, callWithTimeout: callWithTimeout, problem: problem };
+  function hold(covers: (path: string) => boolean): Hold {
+    held = covers;
+    return {
+      call: function (method: string) { return send(method, Array.prototype.slice.call(arguments, 1), HOLD_TIMEOUT_MS); },
+      release: function () { held = null; },
+    };
+  }
+
+  return { api: api, callWithTimeout: callWithTimeout, problem: problem, hold: hold };
 }
