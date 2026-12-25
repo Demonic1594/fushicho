@@ -633,17 +633,20 @@ function main(): void {
   });
 
   // ------------------------------------------------- plugin library (library/)
+  const pluginLibrary = createLibrary({
+    fetchText: makeFetchText(),
+    bridge: bridge,
+    storage: createStorage(config, "_library"),
+    plugins: plugins.api.list,
+    removePlugin: plugins.remove,
+    setEnabled: function (id, on) { plugins.api.setEnabled(id, on); },
+    pluginFilesSkipped: pluginFilesSkipped,
+    hold: function () { return finder.searching(); },
+    updated: function (names) { toast("Fushicho updated " + names.join(", ") + ". Reload Discord to use " + (names.length === 1 ? "it." : "them.")); },
+    log: createLogger("library"),
+  });
   const library = createLibraryScreens({
-    library: createLibrary({
-      fetchText: makeFetchText(),
-      bridge: bridge,
-      storage: createStorage(config, "_library"),
-      plugins: plugins.api.list,
-      removePlugin: plugins.remove,
-      setEnabled: function (id, on) { plugins.api.setEnabled(id, on); },
-      pluginFilesSkipped: pluginFilesSkipped,
-      log: createLogger("library"),
-    }),
+    library: pluginLibrary,
     reload: function () { reload(); },
     toast: function (t) { toast(t); },
     log: createLogger("library"),
@@ -662,6 +665,7 @@ function main(): void {
     plugins: plugins.api.list,
     setEnabled: function (id, on) { plugins.api.setEnabled(id, on); },
     setError: plugins.setError,
+    versionBefore: pluginLibrary.before,
     leaveSafeMode: function () { if (config.data.safeMode) config.setSafeMode(false); },
     safeMode: function () { return safeMode; },
     safeModeReason: function () { return safeModeReason; },
@@ -830,6 +834,7 @@ function main(): void {
     settings.reportLater();
     crashHistory.load();
     updates.start();
+    pluginLibrary.start();
     later(function () {
       // A Vendetta plugin still starting (its finders may be loading modules)
       // is waited for, a bounded time, so a crash it causes counts towards

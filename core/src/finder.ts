@@ -29,6 +29,8 @@ export interface FinderDeps {
   /** Changes the user's own switch of a plugin. */
   setEnabled(id: string, on: boolean): void;
   setError(id: string, message: string | null): void;
+  /** A version of the plugin it can go back to, or null. */
+  versionBefore(id: string): string | null;
   /** Turns the stored safe mode off, so that the next start runs plugins. */
   leaveSafeMode(): void;
   safeMode(): boolean;
@@ -45,6 +47,7 @@ export interface Finder {
   beforeStart(): void;
   /** The start worked: Discord ran for a while with these plugins. */
   worked(): void;
+  searching(): boolean;
   /** Whether the search keeps this plugin from running for now. */
   holds(id: string): boolean;
   screens: ScreenExtensions;
@@ -148,7 +151,8 @@ export function createFinder(deps: FinderDeps): Finder {
     const names = fresh.map(function (p) { return p.name; }).join(", ");
     const all = notes();
     fresh.forEach(function (p) {
-      all[p.id] = "Turned off: Discord kept crashing after " + (fresh.length === 1 ? "this plugin was added or updated" : "it and " + count(fresh.length - 1, "other plugin") + " were added or updated") + ". Turn it on to try again.";
+      const before = deps.versionBefore(p.id);
+      all[p.id] = "Turned off: Discord kept crashing after " + (fresh.length === 1 ? "this plugin was added or updated" : "it and " + count(fresh.length - 1, "other plugin") + " were added or updated") + ". Turn it on to try again" + (before ? ", or go back to version " + before + " below." : ".");
       deps.setEnabled(p.id, false);
     });
     store.set("notes", all);
@@ -258,6 +262,7 @@ export function createFinder(deps: FinderDeps): Finder {
   return {
     beforeStart: beforeStart,
     worked: worked,
+    searching: function () { return search !== null; },
     holds: holds,
     screens: {
       pageTitle: function () { return null; },

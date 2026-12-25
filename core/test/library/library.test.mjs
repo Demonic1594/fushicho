@@ -301,3 +301,121 @@ test("library: after a start in safe mode an installed plugin still counts as in
   const m = await show(w, "compat:library-vencord");
   assert.match(byKey(m.tree, "lib:" + id).props.subLabel, /\nInstalled$/);
 });
+
+// ------------------------------------------------- updating by itself, going back
+const V2 = (id) => code(id, "/* new */").replace('version: "1.0.0"', 'version: "1.1.0"');
+const installedOld = (id) => ({ files: [code(id)], plugins: { settings: { _library: { installed: { [id]: { version: "1.0.0", sha: sha(code(id)) } } } } } });
+/** Discord open for a while, in steps so that requests and saves get through. */
+const wait = async (w, s) => { for (let i = 0; i < s; i++) { w.tick(1000); await w.settle(); } };
+const saved = (w) => plain(w.savedConfig().plugins.settings._library);
+
+test("library: an update comes by itself, runs after a reload, and the version before is kept", async () => {
+  const id = "vencord-row-count";
+  const w = await world({ [BASE + "index.json"]: index(entry(id, { version: "1.1.0", code: V2(id) })), [url(id)]: V2(id) }, installedOld(id));
+  w.T.fs["plugins/lib-" + id + ".js"] = code(id);
+  await wait(w, 20);
+  assert.deepEqual(w.fetched, [], "not while Discord is still busy starting");
+  await wait(w, 120);
+  assert.deepEqual(w.fetched, [BASE + "index.json", url(id)]);
+  assert.equal(w.T.fs["plugins/lib-" + id + ".js"], V2(id));
+  assert.equal(w.T.fs["library/before/" + id + ".js"], code(id));
+  assert.match(JSON.stringify(w.T.toasts), /updated Row count\. Reload Discord/);
+  assert.equal(info(w, id).version, "1.0.0", "nothing is swapped while it runs");
+  await wait(w, 600);
+  assert.equal(w.fetched.length, 2, "asked once in this time");
+});
+
+test("library: nothing is asked for when no plugin came from the library, it was asked a short time ago, or it is turned off", async () => {
+  const id = "vencord-row-count";
+  const served = { [BASE + "index.json"]: index(entry(id, { version: "1.1.0", code: V2(id) })), [url(id)]: V2(id) };
+  const none = await world(served);
+  await wait(none, 200);
+  assert.deepEqual(none.fetched, []);
+
+  const recent = installedOld(id);
+  recent.plugins.settings._library.checkedAt = Date.now() - 3600e3;
+  const w = await world(served, recent);
+  await wait(w, 200);
+  assert.deepEqual(w.fetched, []);
+
+  const off = await world(served, installedOld(id));
+  const m = await show(off, "compat:library");
+  const row = byKey(m.tree, "lib-auto");
+  const sw = collectElements(row).concat(row).find((e) => e.props && typeof e.props.onValueChange === "function");
+  assert.equal(sw.props.value, true);
+  sw.props.onValueChange(false);
+  await wait(off, 200);
+  assert.deepEqual(off.fetched, [BASE + "index.json"], "only what the page itself reads");
+  assert.equal(saved(off).auto, false);
+});
+
+test("library: a plugin can go back to the version before, and stays there until a newer one than the one it left", async () => {
+  const id = "vencord-row-count";
+  const first = await world({ [BASE + "index.json"]: index(entry(id, { version: "1.1.0", code: V2(id) })), [url(id)]: V2(id) }, installedOld(id));
+  first.T.fs["plugins/lib-" + id + ".js"] = code(id);
+  await wait(first, 150);
+
+  const w = await world(first.served, { files: [V2(id)], plugins: plain(first.savedConfig().plugins) });
+  Object.assign(w.T.fs, plain(first.T.fs));
+  let m = await show(w, "plugin:" + id);
+  const row = byKey(m.tree, "lib-back");
+  assert.match(row.props.label, /1\.0\.0/);
+  row.props.onPress();
+  await answer(w, m, "Go back");
+  await wait(w, 3);
+  assert.equal(w.T.fs["plugins/lib-" + id + ".js"], code(id));
+  assert.equal(saved(w).installed[id].version, "1.0.0");
+  m.rerender();
+  assert.ok(byKey(m.tree, "lib-reload"));
+
+  // The next day it isn't updated to the same version again…
+  const config = plain(w.savedConfig().plugins);
+  config.settings._library.checkedAt = 0;
+  const later = await world(first.served, { files: [code(id)], plugins: config });
+  Object.assign(later.T.fs, plain(w.T.fs));
+  await wait(later, 150);
+  assert.equal(later.T.fs["plugins/lib-" + id + ".js"], code(id));
+  // …unless asked for by hand, and a newer one comes by itself again.
+  m = await show(later, "plugin:" + id);
+  assert.ok(byKey(m.tree, "lib-update"));
+  const v3 = V2(id).replace("1.1.0", "1.2.0");
+  config.settings._library.checkedAt = 0;
+  const third = await world({ [BASE + "index.json"]: index(entry(id, { version: "1.2.0", code: v3 })), [url(id)]: v3 }, { files: [code(id)], plugins: config });
+  Object.assign(third.T.fs, plain(w.T.fs));
+  await wait(third, 150);
+  assert.equal(third.T.fs["plugins/lib-" + id + ".js"], v3);
+});
+
+test("library: no update while Fushicho looks for a bad plugin; a plugin that is blamed says which version it can go back to", async () => {
+  const id = "vencord-row-count";
+  const served = { [BASE + "index.json"]: index(entry(id, { version: "1.1.0", code: V2(id) })), [url(id)]: V2(id) };
+  const search = installedOld(id);
+  search.plugins.settings._finder = { search: { order: [id], lo: -1, hi: 1, on: 0, step: 1 } };
+  const w = await world(served, search);
+  await wait(w, 200);
+  assert.deepEqual(w.fetched, []);
+
+  const blamed = await world(served, { files: [V2(id)], plugins: { settings: {
+    _library: { checkedAt: Date.now(), installed: { [id]: { version: "1.1.0", sha: sha(V2(id)), before: { version: "1.0.0", sha: sha(code(id)) } } } },
+    _finder: { good: [id + "@1.0.0"], loop: true } } } });
+  assert.equal(info(blamed, id).enabled, false);
+  assert.match(info(blamed, id).error, /go back to version 1\.0\.0/);
+});
+
+test("library: in safe mode nothing updates by itself; removing a plugin removes its version before too", async () => {
+  const id = "vencord-row-count";
+  const served = { [BASE + "index.json"]: index(entry(id, { version: "1.1.0", code: V2(id) })), [url(id)]: V2(id) };
+  const safe = await world(served, { ...installedOld(id), files: [], native: { safeModeReason: "user" } });
+  await wait(safe, 200);
+  assert.deepEqual(safe.fetched, []);
+
+  const w = await world(served, installedOld(id));
+  w.T.fs["plugins/lib-" + id + ".js"] = code(id);
+  await wait(w, 150);
+  assert.ok(w.T.fs["library/before/" + id + ".js"]);
+  const m = await show(w, "plugin:" + id);
+  byKey(m.tree, "lib-remove").props.onPress();
+  await answer(w, m, "Remove");
+  await wait(w, 3);
+  assert.equal(w.T.fs["library/before/" + id + ".js"], undefined);
+});

@@ -24,6 +24,9 @@ on Android 17; the core runs inside Discord (its start notice shows).
   and Fushicho names the one that causes it. A crash counts as an answer. When Discord
   keeps crashing right after you added or updated a plugin, that one is turned off by
   itself.
+- **Library plugins update by themselves**, twice a day at most, and each keeps the
+  version from before, to go back to on its page. You can turn it off on the library
+  page. Vendetta plugins still update only when you tap Update.
 - **Plugin library**: 112 plugins written for Fushicho after ones from other
   clients (41 Vencord, 32 Aliucord, 10 Bluecord, 29 Unbound). Browse them by
   original client in Settings > Fushicho > Plugins > Plugin library, or search

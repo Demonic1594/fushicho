@@ -163,7 +163,10 @@ export function createLibraryScreens(deps: LibraryScreenDeps): ScreenExtensions 
       key: "client:vendetta", label: "Vendetta, Bunny, Revenge and Kettu", subLabel: "Their own plugins, as their authors publish them, from the public list",
       icon: k.icon("PuzzlePieceIcon"), arrow: true, onPress: function () { nav.open("compat:" + BROWSE_PAGE); },
     }));
-    return parts.concat(k.group("clients", "By client", rows));
+    return parts.concat(k.group("clients", "By client", rows), k.group("auto", undefined, [k.switchRow({
+      key: "lib-auto", label: "Update these plugins by themselves", subLabel: "Twice a day at most, while Discord is open. The version before is kept, to go back to.",
+      icon: k.icon("DownloadIcon"), value: lib.auto(), onValueChange: function (v) { lib.setAuto(v); nav.rerender(); },
+    })]));
   }
 
   function clientPage(client: string, k: Kit, nav: Nav): any[] {
@@ -200,6 +203,17 @@ export function createLibraryScreens(deps: LibraryScreenDeps): ScreenExtensions 
         rows.push(k.row({ key: "lib-update", label: "Update to " + e.version, subLabel: "Version " + have.version + " is installed", icon: k.icon("DownloadIcon"), onPress: function () { get(e, nav); } }));
       } else {
         rows.push(k.row({ key: "lib-current", label: "Up to date", subLabel: "Version " + have.version }));
+      }
+      const before = have.before;
+      if (before) {
+        rows.push(k.row({
+          key: "lib-back", label: "Go back to " + before.version, subLabel: "The version from before the last update", icon: k.icon("ArrowLargeLeftIcon"),
+          onPress: function () {
+            ask(k, "Go back to " + before.version + "?", "It runs after a reload. Fushicho won't update this plugin by itself again until there is a version newer than " + have.version + ".", "Go back", false, function () {
+              work(id, "Going back…", function () { return lib.goBack(id); }, "", nav);
+            });
+          },
+        }));
       }
       rows.push(k.row({
         key: "lib-remove", label: "Remove", subLabel: "Stops it and deletes its file and its saved settings", danger: true, icon: k.icon("TrashIcon", "danger"),

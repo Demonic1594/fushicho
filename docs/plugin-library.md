@@ -21,8 +21,12 @@ they work the way each original does.
   on. Until then nothing of them runs.
 - **The rest is downloaded one at a time.** Get downloads that one file; it
   starts after Reload Discord. The list itself is downloaded when you open the
-  library, once per session. Nothing is downloaded before that, and nothing
-  updates by itself: an update shows on the page and waits for your tap.
+  library, and twice a day at most to update what you got from it. While you have
+  nothing from the library, nothing is downloaded.
+- **Updates come by themselves** and run after the next reload; a message says
+  which plugins. The switch for that is at the end of the library page. Each
+  plugin keeps the version from before the last update: its page has **Go back**.
+  The version you leave that way doesn't come by itself again.
 - **What the check covers.** A downloaded file must have the size and SHA-256
   the list gives, or it is refused. That catches damaged and half-updated
   downloads. It is no protection against someone who can change this

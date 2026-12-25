@@ -2,7 +2,7 @@ import type { Bridge } from "../bridge";
 import type { Logger } from "../logger";
 import type { PluginInfo } from "../plugins";
 import type { Storage } from "../storage";
-import { errorMessage, hasOwn, isPlainObject } from "../util";
+import { errorMessage, hasOwn, isPlainObject, later } from "../util";
 import { str, type FetchText } from "../compat/install";
 import { sha256Hex, utf8Length } from "../compat/sha256";
 
@@ -12,8 +12,9 @@ import { sha256Hex, utf8Length } from "../compat/sha256";
  * downloaded one at a time, when the user taps Get.
  *
  * index.json lists them (made by scripts/library.mjs). It is fetched when a
- * library page opens, once per session; nothing is fetched before that and
- * nothing updates by itself. A plugin's address is made from its id, never
+ * library page opens, and twice a day at most to update the plugins that came
+ * from it (switch on the library page; nothing is fetched while there are
+ * none). The version before an update is kept, to go back to. A plugin's address is made from its id, never
  * read from the list. The file must have the size and SHA-256 the list gives,
  * which catches broken and half-updated downloads (not a changed repository:
  * list and files come from the same place). It is written to
@@ -28,6 +29,9 @@ const FORMAT = 1;
 const INDEX_LIMIT = 1024 * 1024;
 const FILE_LIMIT = 256 * 1024;
 const MAX_ENTRIES = 1000;
+/** Discord has other things to do right after its start. */
+const FIRST_CHECK_MS = 100 * 1000;
+const CHECK_EVERY_MS = 12 * 3600 * 1000;
 const ID_RE = /^([a-z]+)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const CLIENTS = [
@@ -51,7 +55,8 @@ export interface LibraryEntry {
   sha256: string;
 }
 
-interface Installed { version: string; sha: string }
+/** `before`: the version it was updated from, kept in library/before. `left`: the file the user went back from; it doesn't come by itself again. */
+interface Installed { version: string; sha: string; before?: { version: string; sha: string }; left?: string }
 export type State = "built-in" | "installed" | "update" | "reload" | "newer" | "none";
 
 export interface LibraryDeps {
@@ -65,6 +70,10 @@ export interface LibraryDeps {
   setEnabled(id: string, on: boolean): void;
   /** Discord started in safe mode: no plugin file ran, so an installed plugin isn't in `plugins()`. */
   pluginFilesSkipped: boolean;
+  /** True while files should stay as they are (the search for a bad plugin compares starts). */
+  hold(): boolean;
+  /** Plugins were updated by themselves: these are their names. */
+  updated(names: string[]): void;
   log: Logger;
 }
 
@@ -98,6 +107,10 @@ function fileOf(id: string): string {
   return "plugins/lib-" + id + ".js";
 }
 
+function beforeOf(id: string): string {
+  return "library/before/" + id + ".js";
+}
+
 export function createLibrary(deps: LibraryDeps) {
   const bridge = deps.bridge;
   let entries: LibraryEntry[] | null = null; // kept for the session
@@ -124,8 +137,8 @@ export function createLibrary(deps: LibraryDeps) {
     return deps.plugins().filter(function (p) { return p.id === id; })[0];
   }
 
-  function load(): Promise<void> {
-    if (entries) return Promise.resolve();
+  function load(again?: boolean): Promise<void> {
+    if (entries && !again) return Promise.resolve();
     if (loading) return loading;
     error = null;
     loading = deps.fetchText(LIBRARY_URL + "index.json", INDEX_LIMIT).then(readIndex).then(function (l) {
@@ -148,19 +161,85 @@ export function createLibrary(deps: LibraryDeps) {
     return e.api > LIBRARY_API ? "newer" : "none";
   }
 
+  /** Copies the installed file aside, if it is the one that was downloaded. Without a copy the update still goes on. */
+  function keepBefore(id: string): Promise<Installed["before"]> {
+    const r = record(id);
+    if (!r) return Promise.resolve(undefined);
+    return bridge.call("fs.read", fileOf(id)).then(function (old: unknown) {
+      if (typeof old !== "string" || sha256Hex(old) !== r.sha) return r.before;
+      return bridge.call("fs.write", beforeOf(id), old).then(function () { return { version: r.version, sha: r.sha }; });
+    }).then(undefined, function (err: unknown) {
+      deps.log.warn("library: the version before of " + id + " couldn't be kept:", errorMessage(err));
+      return r.before;
+    });
+  }
+
+  /** Puts the version from before the last update back; it runs after a reload. */
+  function goBack(id: string): Promise<void> {
+    const r = record(id);
+    const b = r && r.before;
+    if (!r || !b) return Promise.reject(new Error("There is no version before this one"));
+    return bridge.call("fs.read", beforeOf(id)).then(function (old: unknown) {
+      if (typeof old !== "string" || sha256Hex(old) !== b.sha) {
+        setRecord(id, { version: r.version, sha: r.sha });
+        throw new Error("The file of version " + b.version + " isn't there any more");
+      }
+      return bridge.call("fs.write", fileOf(id), old);
+    }).then(function (written: unknown) {
+      if (written === false) throw new Error("The loader could not write the plugin's file");
+      changed[id] = true;
+      setRecord(id, { version: b.version, sha: b.sha, left: r.sha });
+      deps.log.info("library: " + id + " went back from " + r.version + " to " + b.version);
+      return bridge.call("fs.delete", beforeOf(id)).then(function () {}, function () {});
+    });
+  }
+
+  const auto = function (): boolean { return deps.storage.get("auto") !== false; };
+
+  /** Updates what came from the library, one after the other. */
+  function updateAll(): Promise<void> {
+    deps.storage.set("checkedAt", Date.now());
+    return load(true).then(function () {
+      const due = (entries || []).filter(function (e) {
+        const r = record(e.id);
+        return stateOf(e) === "update" && !!r && r.left !== e.sha256;
+      });
+      const done: string[] = [];
+      return due.reduce(function (before: Promise<void>, e) {
+        return before.then(function () { return get(e); }).then(function () { done.push(e.name); }, function (err: unknown) {
+          deps.log.warn("library: updating " + e.id + ":", errorMessage(err));
+        });
+      }, Promise.resolve()).then(function () { if (done.length) deps.updated(done); });
+    });
+  }
+  function keepUpdating(waitMs: number): void {
+    later(function () {
+      const last = deps.storage.get("checkedAt");
+      const due = typeof last !== "number" || last > Date.now() || Date.now() - last >= CHECK_EVERY_MS;
+      if (auto() && due && !deps.hold()) {
+        updateAll().then(undefined, function (e: unknown) { deps.log.warn("library: the check for updates failed:", errorMessage(e)); });
+      }
+      keepUpdating(CHECK_EVERY_MS);
+    }, waitMs);
+  }
+
   /** Downloads a plugin's file, checks it and writes it; it runs after a reload. */
   function get(e: LibraryEntry): Promise<void> {
     if (e.api > LIBRARY_API) return Promise.reject(new Error("This plugin needs a newer Fushicho"));
+    let kept: Installed["before"];
     return deps.fetchText(LIBRARY_URL + e.client + "/" + e.id.slice(e.client.length + 1) + ".js", FILE_LIMIT).then(function (code) {
       if (utf8Length(code) !== e.size || sha256Hex(code) !== e.sha256) {
         throw new Error("The downloaded file doesn't match the list. If the library was just updated, try again in a few minutes.");
       }
-      return bridge.call("fs.write", fileOf(e.id), code);
+      return keepBefore(e.id).then(function (b) {
+        kept = b;
+        return bridge.call("fs.write", fileOf(e.id), code);
+      });
     }).then(function (written: unknown) {
       if (written === false) throw new Error("The loader could not write the plugin's file");
       const isNew = !plugin(e.id) && !changed[e.id];
       changed[e.id] = true;
-      setRecord(e.id, { version: e.version, sha: e.sha256 });
+      setRecord(e.id, kept ? { version: e.version, sha: e.sha256, before: kept } : { version: e.version, sha: e.sha256 });
       if (isNew) deps.setEnabled(e.id, true); // it may have been off before it was removed
       deps.log.info("library: got " + e.id + " " + e.version);
     });
@@ -172,6 +251,7 @@ export function createLibrary(deps: LibraryDeps) {
       changed[id] = true;
       setRecord(id, null);
       deps.removePlugin(id);
+      bridge.call("fs.delete", beforeOf(id)).then(undefined, function () {});
       deps.log.info("library: removed " + id);
     });
   }
@@ -184,11 +264,18 @@ export function createLibrary(deps: LibraryDeps) {
     stateOf: stateOf,
     /** Installed from the library (its record is there), also when its file hasn't run yet. */
     installed: function (id: string) { return record(id); },
+    /** The version it can go back to, or null. */
+    before: function (id: string): string | null { const r = record(id); return r && r.before ? r.before.version : null; },
     updates: function () { return (entries || []).filter(function (e) { return stateOf(e) === "update"; }); },
     needsReload: function () { return Object.keys(changed).length > 0; },
     changed: function (id: string) { return !!changed[id]; },
     get: get,
+    goBack: goBack,
     remove: remove,
+    auto: auto,
+    setAuto: function (on: boolean) { deps.storage.set("auto", on); },
+    /** Once Discord is up (not in safe mode, where no plugin file ran). Without library plugins there is no timer either. */
+    start: function () { if (!deps.pluginFilesSkipped && bridge.available && Object.keys(records()).length) keepUpdating(FIRST_CHECK_MS); },
   };
 }
 

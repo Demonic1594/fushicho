@@ -499,6 +499,13 @@ User view and how to add a plugin: [plugin-library.md](plugin-library.md).
   reload. The hash guards against damaged or mismatched downloads, not against a changed repository.
 - **`api`.** An entry whose `api` is above the core's `LIBRARY_API` is shown, but can't be got.
 
+**Updates.** 100 seconds after the start, and then every 12 hours, the core reads the list again and
+updates what came from the library, one file at a time (switch on the library page; nothing is asked
+for while no plugin came from there, in safe mode, or during a search for a bad plugin). The file from
+before is copied to `library/before/<id>.js`, and the plugin's page offers to go back to it. The
+version the user left that way (`left`) doesn't come by itself again; a newer one does. Vendetta
+plugins never update by themselves: other people write them, and the preview shows what changed.
+
 ### Vendetta compatibility (`core/src/compat/`)
 
 Runs plugins in the Vendetta format (also used by Bunny, Revenge and Kettu); user guide in
